@@ -114788,7 +114788,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -114824,7 +114824,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -115933,7 +115933,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -115972,7 +115972,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -123234,7 +123234,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_BY_V0_1000",
     "assembly": "by1 * $4096",
     "bytes": [
       252,
@@ -123262,7 +123262,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -131260,7 +131260,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_BY_V0_1000",
     "assembly": "by1 * $4096",
     "bytes": [
       252,
@@ -131288,7 +131288,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -139286,7 +139286,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_BY_V0_1000",
     "assembly": "by1 * $4096",
     "bytes": [
       252,
@@ -139314,7 +139314,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -147312,7 +147312,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_BY_V0_1000",
     "assembly": "by1 * $4096",
     "bytes": [
       252,
@@ -147340,7 +147340,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -154561,7 +154561,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_H_V1_1000",
     "assembly": "h1 * $4096",
     "bytes": [
       252,
@@ -161879,7 +161879,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_H_V1_1000",
     "assembly": "h1 * $4096",
     "bytes": [
       252,
@@ -169197,7 +169197,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_H_V1_1000",
     "assembly": "h1 * $4096",
     "bytes": [
       252,
@@ -176515,7 +176515,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_H_V1_1000",
     "assembly": "h1 * $4096",
     "bytes": [
       252,
@@ -184793,7 +184793,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_W_V2_1000",
     "assembly": "w1 * $4096",
     "bytes": [
       108,
@@ -193196,7 +193196,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_W_V2_1000",
     "assembly": "w1 * $4096",
     "bytes": [
       108,
@@ -201599,7 +201599,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_W_V2_1000",
     "assembly": "w1 * $4096",
     "bytes": [
       108,
@@ -210002,7 +210002,7 @@
     "maxInstructions": 1
   },
   {
-    "name": "Mul_MulOverflow_1000",
+    "name": "Mul_MulOverflow_W_V2_1000",
     "assembly": "w1 * $4096",
     "bytes": [
       108,
@@ -214897,7 +214897,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -214933,7 +214933,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -216042,7 +216042,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -216081,7 +216081,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -299802,7 +299802,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -299838,7 +299838,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -300984,7 +300984,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -301023,7 +301023,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -426108,7 +426108,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -426144,7 +426144,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -427253,7 +427253,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -427292,7 +427292,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -436201,7 +436201,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -436239,7 +436239,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -437408,7 +437408,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -437449,7 +437449,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -437878,7 +437878,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "Add3D_Normal",
@@ -438012,7 +438013,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "FloatExact_ADD3_F_0",
@@ -439115,7 +439117,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -439155,7 +439157,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -440413,7 +440415,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -440457,7 +440459,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -446471,7 +446473,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "Div2F_Underflow",
@@ -446498,7 +446501,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "Div2F_DivByZero",
@@ -446649,7 +446653,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "Div2D_Underflow",
@@ -446678,7 +446683,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "Div2D_DivByZero",
@@ -447754,7 +447760,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -447792,7 +447798,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -449000,7 +449006,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -449041,7 +449047,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -449608,7 +449614,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "Div3F_Underflow",
@@ -449637,7 +449644,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "Div3F_DivByZero",
@@ -449802,7 +449810,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "Div3D_Underflow",
@@ -449834,7 +449843,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "Div3D_DivByZero",
@@ -450971,7 +450981,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -451011,7 +451021,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -452310,7 +452320,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -452354,7 +452364,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -457405,7 +457415,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "Mul2F_Underflow",
@@ -457432,7 +457443,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "Mul2D_Normal",
@@ -457554,7 +457566,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "Mul2D_Underflow",
@@ -457583,7 +457596,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "FloatExact_MUL2_F_0",
@@ -458628,7 +458642,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -458666,7 +458680,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -459835,7 +459849,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -459876,7 +459890,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -460305,7 +460319,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "Mul3F_Underflow",
@@ -460334,7 +460349,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "Mul3D_Normal",
@@ -460468,7 +460484,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "Mul3D_Underflow",
@@ -460500,7 +460517,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "FloatExact_MUL3_F_0",
@@ -461603,7 +461621,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -461643,7 +461661,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -462901,7 +462919,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -462945,7 +462963,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -465780,7 +465798,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "MuladF_Overflow",
@@ -465808,7 +465827,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "MuladF_Basic",
@@ -465920,7 +465940,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "MuladF_Overflow",
@@ -465948,7 +465969,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "MuladF_Basic",
@@ -466060,7 +466082,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "MuladF_Overflow",
@@ -466088,7 +466111,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "MuladF_Basic",
@@ -466200,7 +466224,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "MuladF_Overflow",
@@ -466228,7 +466253,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "MuladFD_Basic",
@@ -466352,7 +466378,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "MuladFD_Overflow",
@@ -466383,7 +466410,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "MuladFD_Basic",
@@ -466507,7 +466535,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "MuladFD_Overflow",
@@ -466538,7 +466567,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "MuladFD_Basic",
@@ -466662,7 +466692,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "MuladFD_Overflow",
@@ -466693,7 +466724,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "MuladFD_Basic",
@@ -466817,7 +466849,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingUnderflow",
+    "expectedTrapBits": 8192
   },
   {
     "name": "MuladFD_Overflow",
@@ -466848,7 +466881,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "FloatExact_MULAD_F_0",
@@ -467922,7 +467956,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -467961,7 +467995,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -469189,7 +469223,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -469232,7 +469266,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -479421,7 +479455,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -479577,7 +479611,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -479789,7 +479823,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -479937,7 +479971,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "AddressingError",
+    "expectedTrap": "DescriptorRange",
     "expectedTrapBits": 33554432
   },
   {
@@ -484521,7 +484555,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -484677,7 +484711,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -484889,7 +484923,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -485037,7 +485071,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "AddressingError",
+    "expectedTrap": "DescriptorRange",
     "expectedTrapBits": 33554432
   },
   {
@@ -490117,7 +490151,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -490273,7 +490307,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -490585,7 +490619,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "AddressingError",
+    "expectedTrap": "DescriptorRange",
     "expectedTrapBits": 33554432
   },
   {
@@ -495665,7 +495699,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -495821,7 +495855,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -496133,7 +496167,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "AddressingError",
+    "expectedTrap": "DescriptorRange",
     "expectedTrapBits": 33554432
   },
   {
@@ -498285,7 +498319,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -498404,7 +498438,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -498523,7 +498557,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -500675,7 +500709,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -500794,7 +500828,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -500913,7 +500947,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -505497,7 +505531,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -505653,7 +505687,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -505865,7 +505899,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -506013,7 +506047,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "AddressingError",
+    "expectedTrap": "DescriptorRange",
     "expectedTrapBits": 33554432
   },
   {
@@ -510597,7 +510631,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -510753,7 +510787,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -510965,7 +510999,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -511113,7 +511147,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "AddressingError",
+    "expectedTrap": "DescriptorRange",
     "expectedTrapBits": 33554432
   },
   {
@@ -513176,7 +513210,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -515094,7 +515128,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -518273,7 +518307,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "Sub2D_Normal",
@@ -518395,7 +518430,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "FloatExact_SUB2_F_0",
@@ -519440,7 +519476,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -519478,7 +519514,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -520647,7 +520683,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -520688,7 +520724,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -521117,7 +521153,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "Sub3D_Normal",
@@ -521251,7 +521288,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException"
+    "expectedTrap": "FloatingOverflow",
+    "expectedTrapBits": 16384
   },
   {
     "name": "FloatExact_SUB3_F_0",
@@ -522354,7 +522392,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -522394,7 +522432,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -523652,7 +523690,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingOverflow",
     "expectedTrapBits": 16384
   },
   {
@@ -523696,7 +523734,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "FloatingUnderflow",
     "expectedTrapBits": 8192
   },
   {
@@ -611352,7 +611390,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -611519,7 +611557,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -611622,7 +611660,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "AddressingError",
+    "expectedTrap": "DescriptorRange",
     "expectedTrapBits": 33554432
   },
   {
@@ -611851,7 +611889,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "AddressingError",
+    "expectedTrap": "DescriptorRange",
     "expectedTrapBits": 33554432
   },
   {
@@ -619130,7 +619168,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -619615,7 +619653,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue"
+    "expectedTrap": "IllegalOperandSpecifier",
+    "expectedTrapBits": 17179869184
   },
   {
     "name": "Tset_AlreadySet",
@@ -619641,7 +619680,8 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue"
+    "expectedTrap": "IllegalOperandSpecifier",
+    "expectedTrapBits": 17179869184
   },
   {
     "name": "Tset_Memory_NotSet",
@@ -621554,7 +621594,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -621590,7 +621630,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -621728,7 +621768,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -621764,7 +621804,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -622140,7 +622180,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -622176,7 +622216,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -625596,7 +625636,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -625634,7 +625674,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -625672,7 +625712,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -625710,7 +625750,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -625748,7 +625788,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -625966,7 +626006,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -626004,7 +626044,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -626042,7 +626082,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -626080,7 +626120,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -626118,7 +626158,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -626876,7 +626916,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -626914,7 +626954,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -626952,7 +626992,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -626990,7 +627030,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -627306,7 +627346,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -627342,7 +627382,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -627378,7 +627418,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -627414,7 +627454,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -628810,7 +628850,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -629392,7 +629432,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -629430,7 +629470,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -629468,7 +629508,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -629506,7 +629546,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -629544,7 +629584,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -629582,7 +629622,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -629620,7 +629660,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -629658,7 +629698,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -632576,7 +632616,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -632614,7 +632654,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -634010,7 +634050,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -634046,7 +634086,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -634082,7 +634122,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -634118,7 +634158,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -635514,7 +635554,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -636096,7 +636136,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -636134,7 +636174,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -636172,7 +636212,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -636210,7 +636250,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -636248,7 +636288,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -636286,7 +636326,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -636324,7 +636364,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -636362,7 +636402,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -639280,7 +639320,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -639318,7 +639358,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -640714,7 +640754,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -640750,7 +640790,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -640786,7 +640826,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -640822,7 +640862,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -642218,7 +642258,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -642800,7 +642840,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -642838,7 +642878,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -642876,7 +642916,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -642914,7 +642954,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -642952,7 +642992,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -642990,7 +643030,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -643028,7 +643068,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -643066,7 +643106,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -645984,7 +646024,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -646022,7 +646062,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -649016,7 +649056,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -649052,7 +649092,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -649190,7 +649230,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -649226,7 +649266,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -649602,7 +649642,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -649638,7 +649678,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -653058,7 +653098,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -653096,7 +653136,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -653134,7 +653174,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -653172,7 +653212,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -653210,7 +653250,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -653428,7 +653468,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -653466,7 +653506,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -653504,7 +653544,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -653542,7 +653582,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -653580,7 +653620,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -654338,7 +654378,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -654376,7 +654416,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -654414,7 +654454,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -654452,7 +654492,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -661146,7 +661186,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -661184,7 +661224,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -661582,7 +661622,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -661620,7 +661660,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -667781,7 +667821,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -667822,7 +667862,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -668253,7 +668293,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -668294,7 +668334,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -677648,7 +677688,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -677684,7 +677724,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -677720,7 +677760,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -681540,7 +681580,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -681578,7 +681618,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -681616,7 +681656,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -681654,7 +681694,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -681692,7 +681732,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -681730,7 +681770,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -681768,7 +681808,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -684790,7 +684830,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -685030,7 +685070,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -685066,7 +685106,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -688442,7 +688482,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -688480,7 +688520,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -688950,7 +688990,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -688988,7 +689028,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -689026,7 +689066,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -689064,7 +689104,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -690896,7 +690936,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -691878,7 +691918,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -692860,7 +692900,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -693842,7 +693882,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -695616,7 +695656,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -695652,7 +695692,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -695688,7 +695728,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -699508,7 +699548,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -699546,7 +699586,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -699584,7 +699624,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -699622,7 +699662,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -699660,7 +699700,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -699698,7 +699738,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -699736,7 +699776,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -703108,7 +703148,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -706450,7 +706490,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -706488,7 +706528,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -708550,7 +708590,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -708586,7 +708626,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -708622,7 +708662,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -712442,7 +712482,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -712480,7 +712520,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -712518,7 +712558,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -712556,7 +712596,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -712594,7 +712634,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -712632,7 +712672,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -712670,7 +712710,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -1233288,7 +1233328,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1235981,7 +1236021,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -1237517,7 +1237557,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "FloatException",
+    "expectedTrap": "InvalidOperation",
     "expectedTrapBits": 2048
   },
   {
@@ -1272006,7 +1272046,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -1272188,7 +1272228,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "AddressingError",
+    "expectedTrap": "IllegalIndex",
     "expectedTrapBits": 67108864
   },
   {
@@ -1272212,7 +1272252,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1272236,7 +1272276,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1272282,7 +1272322,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1272328,7 +1272368,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1272352,7 +1272392,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1273636,7 +1273676,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -1273856,7 +1273896,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -1277934,7 +1277974,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "AddressingError",
+    "expectedTrap": "IllegalIndex",
     "expectedTrapBits": 67108864
   },
   {
@@ -1277964,7 +1278004,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "AddressingError",
+    "expectedTrap": "IllegalIndex",
     "expectedTrapBits": 67108864
   },
   {
@@ -1279460,7 +1279500,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1279547,7 +1279587,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -1279571,7 +1279611,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1279595,7 +1279635,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1279984,7 +1280024,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -1280219,7 +1280259,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -1280673,7 +1280713,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1280959,7 +1280999,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1281413,7 +1281453,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1288094,7 +1288134,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1288174,7 +1288214,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -1288254,7 +1288294,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -3801024,7 +3801064,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -3801056,7 +3801096,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -3801088,7 +3801128,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalOperandValue",
+    "expectedTrap": "IllegalOperandSpecifier",
     "expectedTrapBits": 17179869184
   },
   {
@@ -3806165,7 +3806205,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -3806231,7 +3806271,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -3806274,7 +3806314,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -3806317,7 +3806357,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -3806360,7 +3806400,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -3806403,7 +3806443,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -3806446,7 +3806486,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -3806489,7 +3806529,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   },
   {
@@ -3806532,7 +3806572,7 @@
       "ram": []
     },
     "maxInstructions": 1,
-    "expectedTrap": "IllegalInstruction",
+    "expectedTrap": "IllegalInstructionCode",
     "expectedTrapBits": 8589934592
   }
 ]

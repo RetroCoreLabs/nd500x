@@ -345,7 +345,7 @@ def cases_ios():
             ("LOAD", [LOAD[0]] + spec, {"a1": 0}),
             ("ADD", [REG_OP["+"][0]] + spec, {"a1": encode(Fraction(1), False)})):
         out.append(case("F_IOS_%s" % name, "F %s $D" % name, nbytes, regs, [],
-                        {}, [], ("IllegalOperandValue", 1 << 34), advance=False))
+                        {}, [], ("IllegalOperandSpecifier", 1 << 34), advance=False))
     return out
 
 

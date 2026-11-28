@@ -39,7 +39,7 @@ import gen_float_const_cases as fc
 PREFIX = "Ext87_"
 PIA = 0x2                       # ST1 bit 1, privileged instructions allowed
 B0 = fc.B0
-ILLEGAL = ("IllegalInstruction", 8589934592)   # what the corpus expects for a privileged instruction in user mode
+ILLEGAL = ("IllegalInstructionCode", 8589934592)   # what the corpus expects for a privileged instruction in user mode
 POISON_WORD = [0xDE, 0xAD, 0xBE, 0xEF]
 
 

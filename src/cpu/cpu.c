@@ -2449,21 +2449,30 @@ void nd500_trap_set_state(uint64_t condition, uint32_t pc, uint32_t data_addr, c
     /* Set trap_name based on condition for test validation */
     /* Names match C# TrapType enum values */
     const char* name = "Unknown";
+    /* One name per status bit, the manual's own name for it (ND-05.009.4 section 6.5,
+     * Table 9). The C# TrapType uses the same names. The old names that covered several
+     * bits (IllegalOperandValue for IOV and IOS, FloatException for IVO/FU/FO,
+     * AddressingError for ATF..PGF) and the old "Overflow" for BO are not used. */
     if (condition & TRAP_DZ) name = "DivisionByZero";
     else if (condition & TRAP_IOV) name = "IllegalOperandValue";
-    else if (condition & TRAP_IOS) name = "IllegalOperandValue";
-    else if (condition & TRAP_IIC) name = "IllegalInstruction";
-    else if (condition & TRAP_PV) name = "PrivilegeViolation";
+    else if (condition & TRAP_IOS) name = "IllegalOperandSpecifier";
+    else if (condition & TRAP_IIC) name = "IllegalInstructionCode";
+    else if (condition & TRAP_PV) name = "ProtectViolation";
     else if (condition & TRAP_STO) name = "StackOverflow";
     else if (condition & TRAP_STU) name = "StackUnderflow";
     else if (condition & TRAP_ISE) name = "InstructionSequenceError";
-    else if (condition & (TRAP_IVO | TRAP_FU | TRAP_FO)) name = "FloatException";
-    else if (condition & TRAP_BO) name = "Overflow";  /* BCD overflow */
-    else if (condition & (TRAP_ATF | TRAP_ATR | TRAP_ATW | TRAP_AZ |
-                          TRAP_DR | TRAP_IX | TRAP_PGF)) {
-        name = "AddressingError";
-    }
-    /* The bits below have no C# TrapType counterpart, so they used to fall
+    else if (condition & TRAP_IVO) name = "InvalidOperation";
+    else if (condition & TRAP_FU) name = "FloatingUnderflow";
+    else if (condition & TRAP_FO) name = "FloatingOverflow";
+    else if (condition & TRAP_BO) name = "BcdOverflow";
+    else if (condition & TRAP_ATF) name = "AddressTrapFetch";
+    else if (condition & TRAP_ATR) name = "AddressTrapRead";
+    else if (condition & TRAP_ATW) name = "AddressTrapWrite";
+    else if (condition & TRAP_AZ) name = "AddressZero";
+    else if (condition & TRAP_DR) name = "DescriptorRange";
+    else if (condition & TRAP_IX) name = "IllegalIndex";
+    else if (condition & TRAP_PGF) name = "PageFault";
+    /* The bits below have no C# TrapType counterpart either, so they used to fall
      * through to "Unknown". That is a bad trade: a test failure reporting
      * "Trap: Unknown ()" says nothing, and chasing one such report - a DT from
      * a stale instruction_count, see nd500_cpu_reset - took far longer than it

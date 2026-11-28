@@ -946,14 +946,12 @@ static int run_single_test(Nd500Machine* m, cJSON* test, int test_num, int total
     char actual_trap_type[64] = {0};  /* Copy trap name before clearing state */
     char actual_trap_desc[256] = {0};
     uint32_t trap_pc = 0;
-    /* The EXACT condition bit(s) raised, not the lossy name. "expectedTrap" is
-     * a 5-token enum (DivisionByZero, FloatException, IllegalInstruction,
-     * IllegalOperandValue, InstructionSequenceError) shared with the C# side,
-     * and it collapses conditions the ND-500 keeps apart: FloatException covers
-     * IVO+FU+FO, IllegalOperandValue covers BOTH IOV(16) and IOS(34), and there
-     * is no token at all for O(9), integer overflow. That is precisely why 19
-     * wrong trap numbers survived this corpus. "expectedTrapBits" carries the
-     * raw 64-bit mask so a case can pin the exact bit. */
+    /* The EXACT condition bit(s) raised. "expectedTrap" names one status bit
+     * per token, the manual's own name (ND-05.009.4 section 6.5), shared with
+     * the C# side. It used to be a 5-token enum that lumped bits together
+     * (FloatException for IVO+FU+FO, IllegalOperandValue for IOV(16) and
+     * IOS(34)) and had no token for O(9); that is why 19 wrong trap numbers
+     * survived this corpus. "expectedTrapBits" carries the raw 64-bit mask. */
     uint64_t actual_trap_bits = 0;
 
     /* PGU/WIP tables, when the case gives them: set after all other setup,
@@ -992,23 +990,22 @@ static int run_single_test(Nd500Machine* m, cJSON* test, int test_num, int total
          * condition it can name, and it records the exact bits as well as the
          * name so expectedTrapBits can be asserted.
          *
-         * Names are unchanged from the ladder (the same vocabulary the C#
-         * TrapType uses), so existing expectations still match; the bits are
-         * the new, precise channel. Order matters only in that the first
+         * One name per bit, the same vocabulary the C# TrapType uses; the
+         * bits are the precise channel. Order matters only in that the first
          * newly-set bit wins, matching the old ladder's behaviour. */
         if (expected_trap != NULL) {
             static const struct { uint32_t bit; const char* name; } ignorable[] = {
                 { 1u << 12, "DivisionByZero"      },  /* DZ  */
                 { 1u << 16, "IllegalOperandValue" },  /* IOV */
-                { 1u << 14, "FloatException"      },  /* FO  */
-                { 1u << 13, "FloatException"      },  /* FU  */
-                { 1u << 11, "FloatException"      },  /* IVO */
-                { 1u << 15, "Overflow"            },  /* BO  */
+                { 1u << 14, "FloatingOverflow"    },  /* FO  */
+                { 1u << 13, "FloatingUnderflow"   },  /* FU  */
+                { 1u << 11, "InvalidOperation"    },  /* IVO */
+                { 1u << 15, "BcdOverflow"         },  /* BO  */
                 { 1u <<  9, "IntegerOverflow"     },  /* O   */
                 { 1u << 27, "StackOverflow"       },  /* STO */
                 { 1u << 28, "StackUnderflow"      },  /* STU */
-                { 1u << 25, "AddressingError"     },  /* DR: ignorable (manual 6.5.3) */
-                { 1u << 26, "AddressingError"     },  /* IX: ignorable (manual 6.5.3) */
+                { 1u << 25, "DescriptorRange"     },  /* DR: ignorable (manual 6.5.3) */
+                { 1u << 26, "IllegalIndex"        },  /* IX: ignorable (manual 6.5.3) */
             };
             uint32_t new_flags = cpu->ST1 & ~initial_st1;
             for (size_t t = 0; t < sizeof ignorable / sizeof ignorable[0]; t++) {
