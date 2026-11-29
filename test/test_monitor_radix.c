@@ -10,8 +10,8 @@
  * exact decimal of E:A (nd500_fx_text), the same text as the DAP Float scope.
  *
  * Numbers TYPED into the monitor are read in the same radix (octal by default) or in an
- * explicit form (17B, 15D, 0FH, 0x0F, $15); the disassembly operands, bp, wp, stackframe and
- * showmmu print in the radix too.
+ * explicit form (17B, 15D, 0FH, 0x0F, $15); the disassembly operands, bp, wp, stackframe,
+ * showmmu, listpst and phyladr print in the radix too.
  */
 
 #include <stdio.h>
@@ -240,6 +240,28 @@ static void test_stackframe_showmmu(void) {
     nd500_dbg_set_radix(2);
 }
 
+/* listpst and phyladr print PSN, PFN and addresses in the radix */
+static void test_listpst_phyladr(void) {
+    CHECK(run("mmusetup") == 0, "mmusetup");
+    CHECK(run("listpst") == 0, "listpst");
+    CHECK(has("541B  AZI   541B      2604000B          2KB"), "PSN, PFN and address in octal");
+    nd500_dbg_set_radix(0);
+    run("listpst");
+    CHECK(has(" 353  AZI   353       722944            2KB"), "PSN, PFN and address in decimal");
+    nd500_dbg_set_radix(1);
+    run("listpst");
+    CHECK(has("\n161H  AZI   161H      0B0800H "), "PSN, PFN and address in hex");
+    nd500_dbg_set_radix(2);
+    CHECK(run("phyladr 4000") == 0, "phyladr");
+    CHECK(has("Virtual Address: 4000B"), "phyladr 4000 is octal, echoed in octal");
+    CHECK(has("L2 Index: 1B "), "page index in octal");
+    CHECK(has("Returned address: 4000B "), "returned address in octal");
+    nd500_dbg_set_radix(0);
+    run("phyladr 4000B");
+    CHECK(has("Virtual Address: 2048"), "phyladr in decimal");
+    nd500_dbg_set_radix(2);
+}
+
 /* bp and wp print to stderr: catch it in a file */
 static int err_has(const char* path, const char* text) {
     FILE* f = fopen(path, "r");
@@ -296,6 +318,7 @@ int main(void) {
     test_disassembly();
     test_stackframe_showmmu();
     test_bp_wp();
+    test_listpst_phyladr();
 
     printf("%d checks, %d failures\n", g_tests_run, g_tests_failed);
     return g_tests_failed == 0 ? 0 : 1;

@@ -2844,19 +2844,20 @@ static int cmd_phyladr(Nd500Machine* m, CmdContext* ctx, char* args) {
     int offset   = vaddr & (NBPG - 1);
 
     output(ctx, "=== Virtual Address Translation ===");
-    output(ctx, "Virtual Address: 0x%08X", vaddr);
-    output(ctx, "  Segment:  %d (0x%02X)", segment, segment);
-    output(ctx, "  L1 Index: %d (0x%02X)  [for PS_ADI]", l1_index, l1_index);
-    output(ctx, "  L2 Index: %d (0x%03X)  [for PS_ASI/PS_ADI]", l2_index, l2_index);
-    output(ctx, "  Offset:   %d (0x%03X)", offset, offset);
+    /* every number in the print radix (octal by default, as the ND tools print them) */
+    output(ctx, "Virtual Address: %s", rx(vaddr));
+    output(ctx, "  Segment:  %s", rx((uint32_t)segment));
+    output(ctx, "  L1 Index: %s  [for PS_ADI]", rx((uint32_t)l1_index));
+    output(ctx, "  L2 Index: %s  [for PS_ASI/PS_ADI]", rx((uint32_t)l2_index));
+    output(ctx, "  Offset:   %s", rx((uint32_t)offset));
     output(ctx, "");
     output(ctx, "Access Type:");
     output(ctx, "  %s access", is_write ? "Write" : "Read");
     output(ctx, "  %s space", is_instruction ? "Instruction" : "Data");
     output(ctx, "");
     output(ctx, "Current Domain:");
-    output(ctx, "  CAD (Alternative): %u", m->cpu->CAD);
-    output(ctx, "  CED (Executing):   %u", m->cpu->CED);
+    output(ctx, "  CAD (Alternative): %s", rx(m->cpu->CAD));
+    output(ctx, "  CED (Executing):   %s", rx(m->cpu->CED));
     output(ctx, "");
 
     /* Perform translation */
@@ -2872,16 +2873,16 @@ static int cmd_phyladr(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     if (translation_failed) {
         output(ctx, "Translation FAILED (trap raised)");
-        output(ctx, "  Returned address: 0x%08X (virtual address unchanged)", paddr);
+        output(ctx, "  Returned address: %s (virtual address unchanged)", rx(paddr));
         output(ctx, "  Possible causes:");
         output(ctx, "  - Invalid capability (null)");
         output(ctx, "  - Protection violation (write to read-only)");
         output(ctx, "  - Page fault (page not present)");
         output(ctx, "  - Invalid PSN in capability");
     } else {
-        output(ctx, "Physical Address: 0x%08X", paddr);
-        output(ctx, "  PFN:    0x%04X", paddr >> PGSHIFT);
-        output(ctx, "  Offset: 0x%03X", paddr & (NBPG - 1));
+        output(ctx, "Physical Address: %s", rx(paddr));
+        output(ctx, "  PFN:    %s", rx(paddr >> PGSHIFT));
+        output(ctx, "  Offset: %s", rx(paddr & (NBPG - 1)));
     }
 
     return 0;
@@ -3061,8 +3062,9 @@ static int cmd_listpst(Nd500Machine* m, CmdContext* ctx, char* args) {
         output(ctx, "NOTE: MMU is disabled - PST entries exist but are not active");
         output(ctx, "");
     }
-    output(ctx, "PSN   Mode  PFN     Physical Address  Max Size");
-    output(ctx, "----  ----  ------  ----------------  --------");
+    /* PSN, PFN and the address in the print radix (octal by default) */
+    output(ctx, "PSN   Mode  PFN       Physical Address  Max Size");
+    output(ctx, "----  ----  --------  ----------------  --------");
 
     int count = 0;
     for (uint32_t psn = 0; psn < MAX_PST; psn++) {
@@ -3079,8 +3081,8 @@ static int cmd_listpst(Nd500Machine* m, CmdContext* ctx, char* args) {
                 default: mode_str = "??? "; size_str = "?"; break;
             }
 
-            output(ctx, "%4u  %s  0x%04X  0x%08X        %s",
-                psn, mode_str, pst.physical_pfn, pst.physical_pfn << PGSHIFT, size_str);
+            output(ctx, "%4s  %s  %-8s  %-16s  %s",
+                rx(psn), mode_str, rx(pst.physical_pfn), rx(pst.physical_pfn << PGSHIFT), size_str);
             count++;
         }
     }
