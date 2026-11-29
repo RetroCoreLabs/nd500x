@@ -203,8 +203,11 @@ void nd500_instr_Entf(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     cpu->pending_call_return_address = 0;
     cpu->pending_call_arg_count = 0;
 
-    printf("[ENTF] Using fixed data area at B=0x%08X, args=%u, ret=0x%08X\n",
-           new_b, arg_count, return_addr);
+    /* A debug aid, printed only when the trace is on: standard output is the
+     * program's console, and an unasked line there lands in the program's
+     * output (it was in nd-lang's expected output for tutorial program T1106). */
+    TRACE("[ENTF] Using fixed data area at B=0x%08X, args=%u, ret=0x%08X\n",
+          new_b, arg_count, return_addr);
 
     /* Data status bits are unaffected */
 }

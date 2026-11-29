@@ -175,6 +175,12 @@ add_executable(test_stack_overflow
 )
 target_link_libraries(test_stack_overflow PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
 
+# ENTF prints its debug line only when the trace is on
+add_executable(test_entf_quiet
+    test_entf_quiet.c
+)
+target_link_libraries(test_entf_quiet PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
 # Unsigned displacement tests
 # Verifies LOCAL, RECORD, PREINDEXED displacements are treated as unsigned
 # per ND-05.009.4 Section 8.4
@@ -566,6 +572,7 @@ add_test(NAME fconr_axi COMMAND test_fconr_axi)
 add_test(NAME float_math_ballpark COMMAND test_float_math_ballpark)
 add_test(NAME ote_instructions COMMAND test_ote_instructions)
 add_test(NAME stack_overflow COMMAND test_stack_overflow)
+add_test(NAME entf_quiet COMMAND test_entf_quiet)
 add_test(NAME unsigned_displacement COMMAND test_unsigned_displacement)
 add_test(NAME bit_addressing COMMAND test_bit_addressing)
 add_test(NAME conv_operand_types COMMAND test_conv_operand_types)
