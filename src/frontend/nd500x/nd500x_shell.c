@@ -171,6 +171,8 @@ static void mode_write_char(void* ctx, int ch) {
     if (g_use_telnet) { char s[2] = { (char)ch, 0 }; nd500x_telnet_write(s); }
     else { putchar(ch); fflush(stdout); }
 }
+/* No discard_typeahead: the bytes waiting are the MODE file's next lines, not keys
+ * typed ahead, so 13B ClearInBuffer leaves them (ndmonlib mon_file_table.h). */
 static ConsoleIO g_mode_console = {
     .read_char      = mode_read_char,
     .write_char     = mode_write_char,

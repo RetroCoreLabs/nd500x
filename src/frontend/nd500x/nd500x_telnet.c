@@ -236,6 +236,12 @@ static int tel_read_char(void* ctx) {
 static bool tel_char_avail(void* ctx) { (void)ctx; return in_available() != 0; }
 static int tel_wait_input(void* ctx) { (void)ctx; return in_wait(); }
 static int tel_peek_char(void* ctx) { (void)ctx; return in_peek(); }
+/* 13B ClearInBuffer: the bytes in the ring were typed at the remote terminal and not
+ * read yet, so they are dropped (never blocks: only what is there now). */
+static void tel_discard_typeahead(void* ctx) {
+    (void)ctx;
+    while (in_available() != 0) (void)in_pop();
+}
 
 static void tel_write_char(void* ctx, int ch) {
     (void)ctx;
@@ -263,6 +269,7 @@ static ConsoleIO g_tel_console = {
     .user_break = NULL,
     .wait_for_input = tel_wait_input,
     .peek_char = tel_peek_char,
+    .discard_typeahead = tel_discard_typeahead,
 };
 
 ConsoleIO* nd500x_telnet_console(void) { return &g_tel_console; }
