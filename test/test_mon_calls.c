@@ -361,14 +361,16 @@ static void test_mon_113B_clock(void) {
         TEST_FAIL("Year is a full year (1970-2100)", msg);
     }
 
-    /* Validate basic units calculation */
-    uint32_t expected_basic = (hours * 3600 + minutes * 60 + seconds) * 50;
-    if (basic_units == expected_basic) {
-        TEST_PASS("Basic units calculation correct");
+    /* Word 0 is the basic time units (1/50 s) within the current second, 0 to 49: SINTRAN III
+     * VSX/500 L on nd100x gave 46B with the seconds (26B) in word 1 (nd-lang probe MONPA
+     * case 07, an ND-100 program). It was checked as the units since midnight, which is what
+     * ndmonlib wrote before c46d229. */
+    if (basic_units < 50u) {
+        TEST_PASS("Word 0 is the basic units within the second (below 50)");
     } else {
         char msg[64];
-        snprintf(msg, sizeof(msg), "expected=%u, got=%u", expected_basic, basic_units);
-        TEST_FAIL("Basic units calculation correct", msg);
+        snprintf(msg, sizeof(msg), "got=%u", basic_units);
+        TEST_FAIL("Word 0 is the basic units within the second (below 50)", msg);
     }
 
     teardown();
