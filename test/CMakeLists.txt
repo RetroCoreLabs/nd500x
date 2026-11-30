@@ -338,6 +338,13 @@ target_link_libraries(test_ents_pending_call_trap PRIVATE nd500_machine nd500_cp
 # PGU / WIP page tables. Both used to read back a hardwired zero, which is the
 # aggressive answer for NDIX's pageout clock hand (sys/vm_page.c:547) and for
 # dirty() (machine/pte.h:93), not the safe one.
+# 422B and 412B with segment 0: the segment each gets, as SINTRAN III gave them (nd-lang probes
+# G42A to G42C): 422B from 0 on, 412B from 1 on.
+add_executable(test_segment_autoassign
+    test_segment_autoassign.c
+)
+target_link_libraries(test_segment_autoassign PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib mon)
+
 add_executable(test_page_bits
     test_page_bits.c
 )
@@ -596,6 +603,7 @@ add_test(NAME page_straddle COMMAND test_page_straddle)
 add_test(NAME double_register COMMAND test_double_register)
 add_test(NAME ents_pending_call_trap COMMAND test_ents_pending_call_trap)
 add_test(NAME page_bits COMMAND test_page_bits)
+add_test(NAME segment_autoassign COMMAND test_segment_autoassign)
 add_test(NAME rpgu_operand COMMAND test_rpgu_operand)
 add_test(NAME rphs_wphs COMMAND test_rphs_wphs)
 add_test(NAME wext_clock COMMAND test_wext_clock)

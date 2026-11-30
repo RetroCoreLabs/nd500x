@@ -491,8 +491,8 @@ static int find_free_psn(Nd500Cpu* cpu, int start_psn) {
  * nd500_mon_allocate_segment (empty scratch, 422B GSWSP) and
  * nd500_mon_connect_file_as_segment (file-backed, 412B FSCNT). */
 static int alloc_backed_segment(void* cpu_ptr, void* machine_ptr, uint8_t domain,
-    uint32_t requested_segment, uint32_t segment_size_bytes, int writable,
-    uint32_t* out_assigned_segment, uint32_t* out_phys_base)
+    uint32_t requested_segment, uint32_t first_auto_segment, uint32_t segment_size_bytes,
+    int writable, uint32_t* out_assigned_segment, uint32_t* out_phys_base)
 {
     if (!cpu_ptr || !machine_ptr || !out_assigned_segment) {
         return ERR_ILLEGAL_ADDRESS;
@@ -514,10 +514,16 @@ static int alloc_backed_segment(void* cpu_ptr, void* machine_ptr, uint8_t domain
     /* Determine segment number to use */
     uint32_t assigned_segment;
     if (requested_segment == 0) {
-        /* Auto-assign: find first free segment */
-        /* Start from segment 2 (after segments 0 and 1 used by DOM loader) */
+        /* Auto-assign: the lowest free segment from first_auto_segment on. SINTRAN III
+         * VSX/500 L gave, to PLANC-500 programs whose domain holds segment 1 only (nd-lang
+         * probes G42A, G42B, G42C, lane 2): 422B segments 0, 2, 3 in turn, whatever the
+         * size; 412B segment 2 with 0 free, and the next free one after 422B had taken 0.
+         * So 422B starts at 0 and 412B at 1. LINKER-B01 (segment 22 only) got 1 from 412B
+         * for the new :DOM: its link information holds pointers 08xxxxxxH into it. It was
+         * 2 for both, and the ND Linker wrote 18xxxxxxH (nd-lang
+         * docs/measurements/nc-hello-2026-11-30.md). */
         int found = 0;
-        for (uint32_t seg = 2; seg < MAXSEG; seg++) {
+        for (uint32_t seg = first_auto_segment; seg < MAXSEG; seg++) {
             uint16_t dc = nd500_mmu_get_data_capability(cpu, domain, seg);
             if (dc == 0) {
                 assigned_segment = seg;
@@ -663,7 +669,8 @@ int nd500_mon_allocate_segment(void* cpu_ptr, void* machine_ptr, uint8_t domain,
 {
     uint32_t phys_base = 0;
     return alloc_backed_segment(cpu_ptr, machine_ptr, domain, requested_segment,
-        segment_size_bytes, /*writable=*/1, out_assigned_segment, &phys_base);
+        /*first_auto_segment=*/0u, segment_size_bytes, /*writable=*/1,
+        out_assigned_segment, &phys_base);
 }
 
 /**
@@ -704,7 +711,7 @@ int nd500_mon_connect_file_as_segment(void* cpu_ptr, void* machine_ptr, uint8_t 
 
     uint32_t phys_base = 0;
     int rc = alloc_backed_segment(cpu_ptr, machine_ptr, domain, requested_segment,
-        seg_bytes, writable, out_assigned_segment, &phys_base);
+        /*first_auto_segment=*/1u, seg_bytes, writable, out_assigned_segment, &phys_base);
     if (rc != ERR_SUCCESS) { if (fp) fclose(fp); return rc; }
 
     /* access_type 1 = uninitialized: leave the (already zeroed) pages. */
