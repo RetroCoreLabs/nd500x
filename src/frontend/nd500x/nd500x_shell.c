@@ -1495,6 +1495,10 @@ int nd500x_shell_run(Nd500Machine* machine, Nd500Cpu* cpu, const char* script_pa
         free(line);
     }
 
+    /* Each SINTRAN command the programs of this run asked for through MON 70B, with a
+     * count and what was done (carried out, 174B, stopped); nothing when there was none. */
+    mon_command_summary();
+
     restore_cooked();
     if (g_use_telnet) nd500x_telnet_stop();
     return 0;
