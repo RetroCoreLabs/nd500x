@@ -351,10 +351,12 @@ int nd500_mon_sintran_call(Nd500Cpu* cpu,
         cpu->machine->stop_data = ctx.mon_number;
         nd500_dbg_flush_console_output();
         const char* mon_name = mon_get_name(ctx.mon_number);
-        const char* mon_octal = mon_get_octal(ctx.mon_number);
-        printf("[STOP] Unimplemented MON %s (%s) with %u args\n",
-               mon_octal ? mon_octal : "?",
-               mon_name ? mon_name : "UNKNOWN",
+        /* The number comes from ctx.mon_number itself, not from ndmonlib's name table: a call
+         * that is not in that table (BM-FILERE-B02 makes one) printed "MON ? (UNKNOWN)", so
+         * the stop could not be named. */
+        printf("[STOP] Unimplemented MON %oB (%s) with %u args\n",
+               (unsigned)ctx.mon_number,
+               mon_name ? mon_name : "not in ndmonlib's name table",
                ctx.arg_count);
         for (uint32_t i = 0; i < ctx.arg_count && i < MON_MAX_ARGS; i++) {
             uint16_t val = ctx.read_word ? ctx.read_word(ctx.cpu, ctx.arg_addresses[i]) : 0;

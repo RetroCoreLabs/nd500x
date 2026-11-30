@@ -307,13 +307,50 @@ static int desc_host_path(const char* user, char* out, size_t n) {
  *   0  no such domain anywhere
  *  -1  ambiguous abbreviation (never guessed)
  *  -2  found but could not be staged; why[] says what was wrong */
+/* The domain stage_domain() staged last, as ndmonlib's 421B GetActiveSegment names its
+ * segments: the user whose directory held the file, the file's name, the used segments and
+ * whether it is an old-format domain. The run paths hand it to ndmonlib when they place it. */
+static MonDomainInfo g_staged_domain;
+
+static void staged_domain_set(const char* owner, const char* fname, int old_format) {
+    memset(&g_staged_domain, 0, sizeof g_staged_domain);
+    snprintf(g_staged_domain.owner, sizeof g_staged_domain.owner, "%s", owner);
+    snprintf(g_staged_domain.name, sizeof g_staged_domain.name, "%s", fname);
+    str_upper(g_staged_domain.owner);
+    str_upper(g_staged_domain.name);
+    g_staged_domain.old_format = old_format;
+    for (int s = 0; s < 32; s++) {
+        int used = 0;
+        if (ndlib_dom_get_segment_info(s, NULL, NULL, NULL, NULL, NULL, &used) == 0 && used)
+            g_staged_domain.segment_mask |= 1u << s;
+    }
+    g_staged_domain.known = 1;
+}
+
+/* <root>/<USER>/<NAME>.DOM -> owner USER, name NAME */
+static void staged_domain_from_path(const char* path) {
+    char tmp[1024], owner[64], fname[128];
+    snprintf(tmp, sizeof tmp, "%s", path);
+    char* slash = strrchr(tmp, '/');
+    if (!slash) { memset(&g_staged_domain, 0, sizeof g_staged_domain); return; }
+    *slash = '\0';
+    snprintf(fname, sizeof fname, "%s", slash + 1);
+    char* dot = strrchr(fname, '.');
+    if (dot) *dot = '\0';
+    char* up = strrchr(tmp, '/');
+    snprintf(owner, sizeof owner, "%s", up ? up + 1 : tmp);
+    staged_domain_set(owner, fname, 0);
+}
+
 static int stage_domain(const char* name, char* path, size_t n, char* why, size_t whyn) {
     why[0] = '\0';
+    memset(&g_staged_domain, 0, sizeof g_staged_domain);
     int rc = resolve_domain(name, path, n);
     if (rc == -1) return -1;
     if (rc == 1) {
         if (ndlib_load_dom_header(path) != 0) { snprintf(why, whyn, "DOM load failed: %s", path); return -2; }
         if (ndlib_load_dom_segments() != 0)   { snprintf(why, whyn, "DOM segment load failed: %s", path); return -2; }
+        staged_domain_from_path(path);
         return 1;
     }
     /* No :DOM - try the old format. The name typed must match the DESC entry
@@ -330,7 +367,7 @@ static int stage_domain(const char* name, char* path, size_t n, char* why, size_
         if (i == 1 && dirs[0] && strcmp(dirs[0], "SYSTEM") == 0) break;
         if (!desc_host_path(dirs[i], path, n)) continue;
         int orc = ndlib_load_old_domain(path, upname, why, whyn);
-        if (orc == 0) return 1;
+        if (orc == 0) { staged_domain_set(dirs[i], upname, 1); return 1; }
         if (orc < 0) return -2;
         /* orc == 1: not in this DESC, try the next directory */
     }
@@ -560,6 +597,10 @@ static int shell_execute_command(void* cpu_v, void* machine_v, const char* comma
      * through the sub-program's page tables (wrong physical pages). */
     void* mmu_backup = nd500_mmu_state_save(g_cpu);
 
+    /* The caller's domain as 421B names it; put back when the sub-program is done. */
+    MonDomainInfo caller_domain;
+    mon_config_get_domain(&caller_domain);
+
     g_uecom_nest++;
 
     /* The image was staged by stage_domain() above; place it. */
@@ -579,6 +620,7 @@ static int shell_execute_command(void* cpu_v, void* machine_v, const char* comma
     }
 
     mon_set_command_buffer(args ? args : "");
+    mon_config_set_domain(&g_staged_domain);
 
     /* Tag files the sub-program opens at a raised generation so its MON 0B LEAVE
      * closes only its OWN files and leaves the caller's (scratch, sources) open,
@@ -631,6 +673,7 @@ static int shell_execute_command(void* cpu_v, void* machine_v, const char* comma
     g_machine->run_flag  = saved_run;
     g_machine->stop_reason = saved_stop;
     g_uecom_nest--;
+    mon_config_set_domain(&caller_domain);
 
     if (getenv("ND500X_STODBG")) {
         uint32_t hv[3] = { 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu };
@@ -714,6 +757,7 @@ static void run_domain(const char* name, const char* args) {
 
     /* Hand the typed arguments to the program the SINTRAN way. */
     mon_set_command_buffer(args ? args : "");
+    mon_config_set_domain(&g_staged_domain);
 
     printf("-- %s placed (domain %d, start 0x%08X)%s%s --\n", name, loaded_domain, g_cpu->PC,
            (args && *args) ? " args=" : "", (args && *args) ? args : "");
@@ -815,6 +859,7 @@ static void run_domain(const char* name, const char* args) {
         nd500_domain_free(g_cpu, (uint8_t)loaded_domain);
     }
     nd500_cpu_unlock();
+    mon_config_set_domain(NULL);
 }
 
 /* --------------------------------------------------------------- commands */
