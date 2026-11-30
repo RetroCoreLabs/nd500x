@@ -1783,7 +1783,10 @@ static void test_mon_nd500_tool_calls(void) {
     setup();
 
     /* 45B GTYPR (37 decimal): unit in arg0; sintran-file-number returned in arg3.
-     * On nd500x the file number is the identity of the input unit. */
+     * A unit that is not open gives 002B and leaves the outputs as they were, as
+     * SINTRAN III VSX/500 L answered (lane 2, nd-lang probe G45; ndmonlib 78b62bf,
+     * BUGS.md M27). Before, the file number given was the unit itself, which nothing
+     * measured. */
     uint32_t unit_loc = 0x2000, typ_loc = 0x2004, sta_loc = 0x2008, sfn_loc = 0x200C;
     test_write_word(&cpu, unit_loc, 100);
     test_write_word(&cpu, sfn_loc, 0xFFFFFFFF);
@@ -1792,11 +1795,12 @@ static void test_mon_nd500_tool_calls(void) {
     setup_mon_context(&ctx, 37, 4, g_args);
     MonResult r = mon_dispatch(&ctx);
     uint32_t sfn = test_read_word(&cpu, sfn_loc);
-    if (r == MON_SUCCESS && sfn == 100) {
-        TEST_PASS("MON 45B GTYPR returns SINTRAN file number = input unit");
+    if (r == MON_ERROR && ctx.error_code == 002 && sfn == 0xFFFFFFFF) {
+        TEST_PASS("MON 45B GTYPR on a unit that is not open gives 002B, outputs left");
     } else {
-        char m[64]; snprintf(m, sizeof m, "r=%d sfn=%u (expected success,100)", r, sfn);
-        TEST_FAIL("MON 45B GTYPR returns SINTRAN file number = input unit", m);
+        char m[96]; snprintf(m, sizeof m, "r=%d code=%o sfn=%u (expected error 002B, sfn left)",
+                             r, (unsigned)ctx.error_code, sfn);
+        TEST_FAIL("MON 45B GTYPR on a unit that is not open gives 002B, outputs left", m);
     }
 
     /* 320B UELOG (208 decimal): one parameter holding 36 (0x24, what the linker and
