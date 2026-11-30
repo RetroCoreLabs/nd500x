@@ -333,11 +333,12 @@ int nd500_mon_sintran_call(Nd500Cpu* cpu,
         cpu->machine->stop_addr = cpu->PC;
         cpu->machine->stop_data = ctx.mon_number;
         nd500_dbg_flush_console_output();
-        /* The quiet shell (--monitor) hides the notice of the program's own end (MON 0B), but
-         * not a stop by any other call: that is ndmonlib refusing a form nobody measured, and
-         * without the reason the run looked like a clean end (nd-lang moncall probe M70: 70B
-         * with a file name ndmonlib does not take). */
-        if (!nd500_quiet || ctx.mon_number != 0) printf("[STOP] MON halt: %s\n",
+        /* The quiet shell (--monitor) hides the notice of the program's own end (MON 0B, or
+         * 317B starting another program: ctx.program_ended), but not a stop by any other call:
+         * that is ndmonlib refusing a form nobody measured, and without the reason the run
+         * looked like a clean end (nd-lang moncall probe M70: 70B with a file name ndmonlib
+         * does not take). */
+        if (!nd500_quiet || !ctx.program_ended) printf("[STOP] MON halt: %s\n",
                ctx.halt_reason ? ctx.halt_reason : "unknown reason");
         *out_resolved = ctx.return_address;
         return INDIRECT_ERROR;

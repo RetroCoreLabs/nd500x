@@ -342,17 +342,20 @@ static void staged_domain_from_path(const char* path) {
     staged_domain_set(owner, fname, 0);
 }
 
+/* Stage the :DOM file at host path `path`. Returns 1, or -2 with why[] set. */
+static int stage_domain_file(const char* path, char* why, size_t whyn) {
+    if (ndlib_load_dom_header(path) != 0) { snprintf(why, whyn, "DOM load failed: %s", path); return -2; }
+    if (ndlib_load_dom_segments() != 0)   { snprintf(why, whyn, "DOM segment load failed: %s", path); return -2; }
+    staged_domain_from_path(path);
+    return 1;
+}
+
 static int stage_domain(const char* name, char* path, size_t n, char* why, size_t whyn) {
     why[0] = '\0';
     memset(&g_staged_domain, 0, sizeof g_staged_domain);
     int rc = resolve_domain(name, path, n);
     if (rc == -1) return -1;
-    if (rc == 1) {
-        if (ndlib_load_dom_header(path) != 0) { snprintf(why, whyn, "DOM load failed: %s", path); return -2; }
-        if (ndlib_load_dom_segments() != 0)   { snprintf(why, whyn, "DOM segment load failed: %s", path); return -2; }
-        staged_domain_from_path(path);
-        return 1;
-    }
+    if (rc == 1) return stage_domain_file(path, why, whyn);
     /* No :DOM - try the old format. The name typed must match the DESC entry
      * exactly (up to case); a :type suffix is stripped. */
     char upname[64];
@@ -385,16 +388,14 @@ static void restore_cooked(void) {
     }
 }
 
-/* Nested command runner for MON 317B UECOM (registered via mon_set_execute_command).
- * NC-A06 (CAT-NC-CROSS-A) invokes its code-generator back-end CAT-CAT5-B06 - and
- * other passes - as NESTED SINTRAN commands via UECOM. We resolve the command to
- * a program, run it RE-ENTRANTLY sharing the global monitor file table (so the
- * back-end reads the scratch the front-end produced and writes the caller's
- * opened output), then restore the caller and return so it resumes after UECOM.
- * Return: 0 ran ok; -1 not a known program (caller keeps benign stub); >0 failed. */
-#define UECOM_MAX_NEST 4
-static int g_uecom_nest = 0;
-
+/* The program a MON 317B UECOM line started (ndmonlib mon_command_execute_317): SINTRAN III
+ * starts it and does not go back to the caller (nd-lang docs/measurements/
+ * moncall-317b-2026-11-30.md: NC-A06 and CAT-CAT5-B06 started from a PLANC program ran, read
+ * the terminal and ended at "@"; the caller's next line never came). ndmonlib ends the
+ * caller; run_domain starts this one when the caller's run loop has stopped. */
+static char g_next_path[1024];
+static char g_next_args[256];
+static int g_next_pending = 0;
 /* A program suspended on a DEVICE-0 read (MON 1B INBT, logical device 0 = the
  * SINTRAN command buffer). The command buffer only ever held the invocation
  * arguments, so once exhausted the program could never see anything the user
@@ -513,188 +514,15 @@ static int shell_call_command(void* cpu_v, void* machine_v, const char* command,
     return mon_command_run(command, why, why_max);
 }
 
-static int shell_execute_command(void* cpu_v, void* machine_v, const char* command) {
-    (void)cpu_v; (void)machine_v;   /* use the shell globals g_cpu / g_machine */
-    if (!command || !*command) return -1;
-
-    /* Split "NAME <args...>" - first whitespace-delimited token is the program. */
-    char name[128];
-    const char* p = command;
-    while (*p == ' ' || *p == '\t') p++;
-    int ni = 0;
-    while (*p && *p != ' ' && *p != '\t' && ni < (int)sizeof(name) - 1) name[ni++] = *p++;
-    name[ni] = '\0';
-    while (*p == ' ' || *p == '\t') p++;
-    const char* args = p;   /* remainder (may be empty) */
-    if (name[0] == '\0') return -1;
-
-    char path[1024], why[512];
-    int staged = stage_domain(name, path, sizeof(path), why, sizeof why);
-    if (staged == 0 || staged == -1)
-        return -1;          /* not a known program -> benign stub in the handler */
-    if (staged == -2) {
-        mon_log(MON_LOG_WARN, "UECOM: cannot stage '%s': %s", name, why);
-        return 1;
-    }
-
-    if (g_uecom_nest >= UECOM_MAX_NEST) {
-        mon_log(MON_LOG_WARN, "UECOM: nesting too deep, refusing '%s'", name);
-        return 1;
-    }
-
-    /* Save the caller's FULL CPU state (registers, PC, domain, MMU regs, trap +
-     * pending-call state). The nested run intentionally KEEPS its changes to
-     * machine MEMORY and the FILE TABLE (that is how the back-end's output
-     * survives); only the caller's CPU context must be restored so it resumes
-     * exactly after its UECOM MON call. The caller's domain register bank
-     * (TOS/LL/HL/THA in its DIT slot) is untouched by the sub-program's own
-     * freshly-allocated domain. */
-    /* ND500X_STODBG: dump the caller's heap-vars (at TOS) at the snapshot and
-     * restore boundaries - discriminating experiment for the NC exit crash,
-     * see docs/HANDOFF-NC-HEAP-CRASH-2026-07-27.md section 2b. */
-    if (getenv("ND500X_STODBG")) {
-        uint32_t hv[3] = { 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu };
-        for (int i = 0; i < 3; i++) {
-            uint32_t pa = nd500_mmu_peek(g_cpu, g_cpu->TOS + (uint32_t)i * 4u);
-            if (pa != 0xFFFFFFFFu) hv[i] = nd500_bus_read32(g_machine, pa);
-        }
-        fprintf(stderr, "[STODBG] UECOM pre-snapshot '%s' nest=%d TOS=0x%08X "
-                "MAXL=0x%08X STAH=0x%08X ENDH=0x%08X THA=0x%08X OTE1=0x%08X CED=%u\n",
-                name, g_uecom_nest, g_cpu->TOS, hv[0], hv[1], hv[2],
-                g_cpu->THA, g_cpu->OTE1, g_cpu->CED);
-        /* Fixed probe addresses for the CAT-CAT5-B exit crash: heap-vars MAXL at
-         * VA 0x08022B8C and the THA[27] vector slot at VA 0x080235E8 (both in
-         * CAT's seg-1 data space), with their physical translations. */
-        uint32_t pa_hv  = nd500_mmu_peek(g_cpu, 0x08022B8Cu);
-        uint32_t pa_tha = nd500_mmu_peek(g_cpu, 0x080235E8u);
-        fprintf(stderr, "[STODBG]   probe pre  va08022B8C pa=0x%08X val=0x%08X | "
-                "va080235E8 pa=0x%08X val=0x%08X\n",
-                pa_hv,  (pa_hv  != 0xFFFFFFFFu) ? nd500_bus_read32(g_machine, pa_hv)  : 0xDEADBEEFu,
-                pa_tha, (pa_tha != 0xFFFFFFFFu) ? nd500_bus_read32(g_machine, pa_tha) : 0xDEADBEEFu);
-    }
-
-    Nd500Cpu saved_cpu = *g_cpu;
-    int saved_run  = g_machine->run_flag;
-    int saved_stop = g_machine->stop_reason;
-
-    /* Open a nested allocation scope. The sub-program's segments, page tables
-     * and MON segments come from physical pages the caller does not own, so
-     * BOTH domains stay resident at once and the sub-program cannot touch the
-     * caller's image. Closing the scope after the run frees exactly what the
-     * sub-program took.
-     *
-     * This replaces a copy of ALL of physical memory taken around every nested
-     * run: the loader used to place every program at the same fixed physical
-     * base, so a nested load overwrote the caller outright and the only way
-     * back was to restore the whole machine. That is also why a sub-program
-     * could only return results through FILES - anything it left in memory was
-     * discarded by the restore. It no longer is. */
-    void* seg_backup = nd500_segment_alloc_state_save(g_machine);
-
-    /* And the C-side MMU tables (global PST + per-domain capabilities): the
-     * nested DOM load overwrites PST entries the caller's domain still
-     * references, so without this the restored caller translates its VAs
-     * through the sub-program's page tables (wrong physical pages). */
-    void* mmu_backup = nd500_mmu_state_save(g_cpu);
-
-    /* The caller's domain as 421B names it; put back when the sub-program is done. */
-    MonDomainInfo caller_domain;
-    mon_config_get_domain(&caller_domain);
-
-    g_uecom_nest++;
-
-    /* The image was staged by stage_domain() above; place it. */
-    uint32_t start_addr = 0;
-    int loaded_domain = -1;
-    int rc = ndlib_dom_load_to_machine(g_machine, g_cpu, -1, NULL, NULL,
-                                       &start_addr, &loaded_domain);
-    if (rc != 0) {
-        nd500_segment_alloc_state_restore(seg_backup);
-        nd500_mmu_state_restore(g_cpu, mmu_backup);
-        *g_cpu = saved_cpu;
-        g_machine->run_flag  = saved_run;
-        g_machine->stop_reason = saved_stop;
-        g_uecom_nest--;
-        mon_log(MON_LOG_WARN, "UECOM: failed to load '%s' (%s)", name, path);
-        return 1;
-    }
-
-    mon_set_command_buffer(args ? args : "");
-    mon_config_set_domain(&g_staged_domain);
-
-    /* Tag files the sub-program opens at a raised generation so its MON 0B LEAVE
-     * closes only its OWN files and leaves the caller's (scratch, sources) open,
-     * so the caller resumes cleanly (fixes NC's post-codegen stack overflow). */
-    mon_file_table_push_generation();
-
-    /* Nested execution loop - mirrors run_domain's, minus banners/console setup
-     * (the console is already bridged by the outer run). Runs until the sub-
-     * program issues MON 0B LEAVE (clears run_flag / sets STOP_MON_HALT). */
-    g_machine->run_flag = 1;
-    g_machine->stop_reason = STOP_NONE;
-    uint64_t steps = 0;
-    /* Same CPU lock discipline as run_domain below - see the comment there. */
-    nd500_cpu_lock();
-    while (g_machine->run_flag) {
-        if (steps >= SHELL_MAX_STEPS) break;
-        int ok = nd500_cpu_step(g_cpu);
-        steps++;
-        if ((steps & 0xFFF) == 0) nd500_cpu_lock_yield();
-        if (g_machine->stop_reason == STOP_WAIT_INPUT) {
-            int held = nd500_cpu_lock_suspend();
-            int resume = shell_wait_input_resume();
-            nd500_cpu_lock_resume(held);
-            if (resume) {
-                g_machine->stop_reason = STOP_NONE;
-                g_machine->run_flag = 1;
-                continue;
-            }
-            break;
-        }
-        if (g_machine->stop_reason == STOP_MON_HALT) break;
-        if (shell_is_debugger_stop(g_machine->stop_reason)) {
-            if (shell_park_for_debugger()) continue;
-            break;
-        }
-        if (!ok) break;
-    }
-    nd500_cpu_unlock();
-
-    /* Sub-program done: drop back to the caller's file generation (its LEAVE
-     * already closed only its own files). */
-    mon_file_table_pop_generation();
-
-    /* Restore the caller so it resumes right after its UECOM call: free the
-     * sub-program's pages and drop its MMU entries, then reinstate the full CPU
-     * context. The caller's own memory was never touched. */
-    nd500_segment_alloc_state_restore(seg_backup);
-    nd500_mmu_state_restore(g_cpu, mmu_backup);
-    *g_cpu = saved_cpu;
-    g_machine->run_flag  = saved_run;
-    g_machine->stop_reason = saved_stop;
-    g_uecom_nest--;
-    mon_config_set_domain(&caller_domain);
-
-    if (getenv("ND500X_STODBG")) {
-        uint32_t hv[3] = { 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu };
-        for (int i = 0; i < 3; i++) {
-            uint32_t pa = nd500_mmu_peek(g_cpu, g_cpu->TOS + (uint32_t)i * 4u);
-            if (pa != 0xFFFFFFFFu) hv[i] = nd500_bus_read32(g_machine, pa);
-        }
-        fprintf(stderr, "[STODBG] UECOM post-restore '%s' nest=%d TOS=0x%08X "
-                "MAXL=0x%08X STAH=0x%08X ENDH=0x%08X THA=0x%08X OTE1=0x%08X CED=%u\n",
-                name, g_uecom_nest, g_cpu->TOS, hv[0], hv[1], hv[2],
-                g_cpu->THA, g_cpu->OTE1, g_cpu->CED);
-        uint32_t pa_hv  = nd500_mmu_peek(g_cpu, 0x08022B8Cu);
-        uint32_t pa_tha = nd500_mmu_peek(g_cpu, 0x080235E8u);
-        fprintf(stderr, "[STODBG]   probe post va08022B8C pa=0x%08X val=0x%08X | "
-                "va080235E8 pa=0x%08X val=0x%08X\n",
-                pa_hv,  (pa_hv  != 0xFFFFFFFFu) ? nd500_bus_read32(g_machine, pa_hv)  : 0xDEADBEEFu,
-                pa_tha, (pa_tha != 0xFFFFFFFFu) ? nd500_bus_read32(g_machine, pa_tha) : 0xDEADBEEFu);
-    }
-
-    mon_log(MON_LOG_INFO, "UECOM: nested '%s' ran %llu instrs (domain %d)",
-            name, (unsigned long long)steps, loaded_domain);
+/* Program starter of MON 317B (registered with mon_set_execute_command): notes the program;
+ * run_domain starts it after the caller has ended. */
+static int shell_execute_command(void* cpu_v, void* machine_v, const char* dom_path,
+                                 const char* args) {
+    (void)cpu_v; (void)machine_v;
+    if (!dom_path || !*dom_path) return -1;
+    snprintf(g_next_path, sizeof g_next_path, "%s", dom_path);
+    snprintf(g_next_args, sizeof g_next_args, "%s", args ? args : "");
+    g_next_pending = 1;
     return 0;
 }
 
@@ -702,6 +530,8 @@ static int shell_execute_command(void* cpu_v, void* machine_v, const char* comma
 /* args = the text typed after the program name (e.g. "TEST" in "NC TEST").
  * SINTRAN passes this to the program via the command buffer (MON 12B SETCM);
  * NC and other tools read their arguments (e.g. the source file) from it. */
+static void run_staged(const char* name, const char* args);
+
 static void run_domain(const char* name, const char* args) {
     char path[1024], why[512];
     int rc0 = stage_domain(name, path, sizeof(path), why, sizeof why);
@@ -717,6 +547,24 @@ static void run_domain(const char* name, const char* args) {
         printf("%s\n", why);
         return;
     }
+    g_next_pending = 0;
+    run_staged(name, args);
+    /* A program the last one started through MON 317B runs in its place. */
+    while (g_next_pending) {
+        char next_path[1024], next_args[256];
+        snprintf(next_path, sizeof next_path, "%s", g_next_path);
+        snprintf(next_args, sizeof next_args, "%s", g_next_args);
+        g_next_pending = 0;
+        if (stage_domain_file(next_path, why, sizeof why) != 1) {
+            printf("%s\n", why);
+            break;
+        }
+        run_staged(g_staged_domain.name, next_args);
+    }
+}
+
+/* Place and run the domain stage_domain/stage_domain_file staged last. */
+static void run_staged(const char* name, const char* args) {
     int rc;
 
     /* Snapshot the physical-page allocator AND the MMU tables (PST +
