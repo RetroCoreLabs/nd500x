@@ -28,6 +28,7 @@
 
 /* SINTRAN error codes */
 #define ERR_SUCCESS               0
+#define ERR_SEGMENT_IN_USE        124  /* 174 octal, 422B on a used segment (lane 2, G42D) */
 #define ERR_NO_PHYS_MEM           247  /* 367 octal */
 #define ERR_NO_PST_INDEX          248  /* 370 octal */
 #define ERR_ILLEGAL_SEGMENT       249  /* 371 octal */
@@ -668,6 +669,16 @@ int nd500_mon_allocate_segment(void* cpu_ptr, void* machine_ptr, uint8_t domain,
     uint32_t* out_assigned_segment)
 {
     uint32_t phys_base = 0;
+    /* 422B for a logical segment that is already in use: SINTRAN III VSX/500 L gave error
+     * 174B and left RetLogSegmentNo unwritten (nd-lang probe G42D on lane 2: segment 2 asked
+     * for twice, once with 764000 then 454000 and 1000 bytes). 412B in the same case is not
+     * measured and keeps the allocator's own code. */
+    if (cpu_ptr && requested_segment != 0 && requested_segment <= 31) {
+        Nd500Cpu* cpu = (Nd500Cpu*)cpu_ptr;
+        uint8_t dom = (domain == 0xFF || domain >= MAXDOM) ? (uint8_t)cpu->CED : domain;
+        if (nd500_mmu_get_data_capability(cpu, dom, requested_segment) != 0)
+            return ERR_SEGMENT_IN_USE;
+    }
     return alloc_backed_segment(cpu_ptr, machine_ptr, domain, requested_segment,
         /*first_auto_segment=*/0u, segment_size_bytes, /*writable=*/1,
         out_assigned_segment, &phys_base);
