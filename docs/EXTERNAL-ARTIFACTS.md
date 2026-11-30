@@ -99,6 +99,12 @@ the C# session" / "the carver session" / "a future nd500x session").
 `nd500x.ini`). Its own README documents the layout and the standing test
 artifacts.
 
+**`USER-INDEXES.TXT` in the root** (since ndmonlib e6c1877, 2026-11-30): the directory
+index and user index of each user, which MON 143B ExecutionInfo gives (PLANC-500, the linker
+and CAT-500 call it). Without the file, or for a user it does not name, 143B stops the
+program by name. It holds the user-file slots of nd100x's `ND5000.IMG` and GUEST in the next
+slot (ndmonlib `docs/BUGS.md` M8). A private root made for one run needs a copy of it.
+
 **Run the LINKER from `$ND500USERS`.** Its `SYSTEM/` holds everything the
 linker opens at startup: `LINKER-B01.DOM/.HELP/.INIT`, the `DDBTABLES-*.VTM`
 terminal tables, `UE-ERMSG-EN-C06.ERR`, and the libraries `CAT-LIB.NRF` and

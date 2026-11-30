@@ -1773,7 +1773,8 @@ static void test_mon_413B_fscdnt_segment_mismatch(void) {
     teardown();
 }
 
-/* ND-500 tool-support calls added 2026-07-30: 45B GTYPR, 320B UELOG, 327B FSMTY.
+/* ND-500 tool-support calls added 2026-07-30: 45B GTYPR, 320B UELOG, 327B FSMTY
+ * (320B and 327B changed 2026-11-30 to what SINTRAN III does, ndmonlib BUGS.md M8).
  * See Developer/MON/calls/{45B_GetTypeRing,320B_UELogin,327B_FileSystemFunction}.yaml */
 static void test_mon_nd500_tool_calls(void) {
     printf("\nTesting MON 45B GTYPR / 320B UELOG / 327B FSMTY...\n");
@@ -1796,32 +1797,39 @@ static void test_mon_nd500_tool_calls(void) {
         TEST_FAIL("MON 45B GTYPR returns SINTRAN file number = input unit", m);
     }
 
-    /* 320B UELOG (208 decimal): benign success stub. */
+    /* 320B UELOG (208 decimal): registered not implemented in ndmonlib since
+     * 2026-11-30 (its BUGS.md M8): it was a success stub, and SINTRAN III was not
+     * measured (PLANC-500's #MON_P answers -2 for it, nd-lang probe MC31). The call
+     * stops by name. */
     uint32_t u_arg[1] = { 0x2010 };
     test_write_word(&cpu, 0x2010, 0x24);
     setup_mon_context(&ctx, 208, 1, u_arg);
     r = mon_dispatch(&ctx);
-    if (r == MON_SUCCESS) TEST_PASS("MON 320B UELOG returns success (stub)");
-    else TEST_FAIL("MON 320B UELOG returns success (stub)", "returned error");
+    if (r != MON_SUCCESS && (ctx.halt_requested || ctx.break_requested))
+        TEST_PASS("MON 320B UELOG is refused (not implemented)");
+    else TEST_FAIL("MON 320B UELOG is refused (not implemented)", "answered");
 
-    /* 327B FSMTY (215 decimal) function 2: block size of an (unopened) file ->
-     * default 512 bytes. func in arg0, file no in arg1, block size out arg2. */
+    /* 327B FSMTY (215 decimal) function 2 on the own terminal: 133B Not mass storage
+     * file, as SINTRAN III gave (nd-lang probe MC31). On a disk file the answer is not
+     * known and the call stops by name (ndmonlib BUGS.md M8); before 2026-11-30 this
+     * gave 512 for any number. */
     uint32_t f_func = 0x2020, f_fil = 0x2024, f_bs = 0x2028;
     test_write_word(&cpu, f_func, 2);
-    test_write_word(&cpu, f_fil, 7);
+    test_write_word(&cpu, f_fil, 1);
     test_write_word(&cpu, f_bs, 0xFFFFFFFF);
     uint32_t f_args[3] = { f_func, f_fil, f_bs };
     setup_mon_context(&ctx, 215, 3, f_args);
     r = mon_dispatch(&ctx);
     uint32_t bs = test_read_word(&cpu, f_bs);
-    if (r == MON_SUCCESS && bs == 512) {
-        TEST_PASS("MON 327B FSMTY fn 2 returns default block size 512");
+    if (r == MON_ERROR && ctx.error_code == 91 && bs == 0xFFFFFFFF) {
+        TEST_PASS("MON 327B FSMTY fn 2 on the terminal gives 133B");
     } else {
-        char m[64]; snprintf(m, sizeof m, "r=%d bs=%u (expected success,512)", r, bs);
-        TEST_FAIL("MON 327B FSMTY fn 2 returns default block size 512", m);
+        char m[64]; snprintf(m, sizeof m, "r=%d err=%d bs=%u (expected error 91)", r, ctx.error_code, bs);
+        TEST_FAIL("MON 327B FSMTY fn 2 on the terminal gives 133B", m);
     }
 
-    /* 327B FSMTY function 4 == GTYPR: unit in arg1, sfn returned in arg4 (identity). */
+    /* 327B FSMTY function 4: five parameters gave 1015B under SINTRAN III (probe MC31);
+     * the right form was not found, so ndmonlib stops the call by name. */
     uint32_t x_func = 0x2030, x_unit = 0x2034, x_typ = 0x2038, x_sta = 0x203C, x_sfn = 0x2040;
     test_write_word(&cpu, x_func, 4);
     test_write_word(&cpu, x_unit, 55);
@@ -1830,11 +1838,11 @@ static void test_mon_nd500_tool_calls(void) {
     setup_mon_context(&ctx, 215, 5, x_args);
     r = mon_dispatch(&ctx);
     uint32_t xsfn = test_read_word(&cpu, x_sfn);
-    if (r == MON_SUCCESS && xsfn == 55) {
-        TEST_PASS("MON 327B FSMTY fn 4 (GTYPR) returns file number = input unit");
+    if (r == MON_ERROR && (ctx.halt_requested || ctx.break_requested) && xsfn == 0xFFFFFFFF) {
+        TEST_PASS("MON 327B FSMTY fn 4 is refused, nothing written");
     } else {
-        char m[64]; snprintf(m, sizeof m, "r=%d sfn=%u (expected success,55)", r, xsfn);
-        TEST_FAIL("MON 327B FSMTY fn 4 (GTYPR) returns file number = input unit", m);
+        char m[64]; snprintf(m, sizeof m, "r=%d sfn=%u (expected refused)", r, xsfn);
+        TEST_FAIL("MON 327B FSMTY fn 4 is refused, nothing written", m);
     }
 
     /* 416B WSEGN (270 decimal): save/flush modified segment pages to disk.
