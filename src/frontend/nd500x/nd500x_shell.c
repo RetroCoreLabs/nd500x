@@ -63,6 +63,7 @@
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_config.h>
 #include <ndmon/mon_terminal_state.h>
+#include <ndmon/mon_command.h>
 #include "../../ndlib/ndlib.h"
 #include "nd500_dom.h"
 #include "nd500x_telnet.h"
@@ -579,6 +580,13 @@ static int shell_is_debugger_stop(int reason) {
            reason == STOP_WATCHPOINT_READ ||
            reason == STOP_WATCHPOINT_WRITE ||
            reason == STOP_WATCHPOINT_REGISTER;
+}
+
+/* Runner of MON 70B CallCommand (registered with mon_set_call_command). */
+static int shell_call_command(void* cpu_v, void* machine_v, const char* command,
+                              char* why, size_t why_max) {
+    (void)cpu_v; (void)machine_v;
+    return mon_command_run(command, why, why_max);
 }
 
 static int shell_execute_command(void* cpu_v, void* machine_v, const char* command) {
@@ -1509,6 +1517,11 @@ int nd500x_shell_run(Nd500Machine* machine, Nd500Cpu* cpu, const char* script_pa
     /* Let MON 317B UECOM actually run nested programs (NC's CAT-500 back-end,
      * other passes) re-entrantly via this shell's DOM load+run path. */
     mon_set_execute_command(shell_execute_command);
+
+    /* MON 70B CallCommand: the SINTRAN commands ndmonlib carries out as SINTRAN III does
+     * (CREATE-FILE, measured with nd-lang probes MC41 to MC44); any other command stops
+     * the program by name (ndmonlib mon_command.h). */
+    mon_set_call_command(shell_call_command);
 
     /* ND500X_MONLOG=1 enables MON-call tracing to stderr (debugging the shell)
      * and keeps the emulator's informational output; otherwise the shell runs
