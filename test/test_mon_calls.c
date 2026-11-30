@@ -1797,17 +1797,17 @@ static void test_mon_nd500_tool_calls(void) {
         TEST_FAIL("MON 45B GTYPR returns SINTRAN file number = input unit", m);
     }
 
-    /* 320B UELOG (208 decimal): registered not implemented in ndmonlib since
-     * 2026-11-30 (its BUGS.md M8): it was a success stub, and SINTRAN III was not
-     * measured (PLANC-500's #MON_P answers -2 for it, nd-lang probe MC31). The call
-     * stops by name. */
+    /* 320B UELOG (208 decimal): one parameter holding 36 (0x24, what the linker and
+     * CONVERT-DOM pass) gives the error return with 153B, as SINTRAN III gave it to a
+     * direct CALLG from the ND-500 (nd-lang probe MC36, ndmonlib BUGS.md M8). */
     uint32_t u_arg[1] = { 0x2010 };
     test_write_word(&cpu, 0x2010, 0x24);
     setup_mon_context(&ctx, 208, 1, u_arg);
     r = mon_dispatch(&ctx);
-    if (r != MON_SUCCESS && (ctx.halt_requested || ctx.break_requested))
-        TEST_PASS("MON 320B UELOG is refused (not implemented)");
-    else TEST_FAIL("MON 320B UELOG is refused (not implemented)", "answered");
+    if (r == MON_ERROR && ctx.error_code == MON_ERR_ILLEGAL_ADDRESS &&
+        !ctx.halt_requested && !ctx.break_requested)
+        TEST_PASS("MON 320B UELOG with 36 gives 153B");
+    else TEST_FAIL("MON 320B UELOG with 36 gives 153B", "other answer");
 
     /* 327B FSMTY (215 decimal) function 2 on the own terminal: 133B Not mass storage
      * file, as SINTRAN III gave (nd-lang probe MC31). On a disk file the answer is not
