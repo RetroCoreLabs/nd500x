@@ -1482,10 +1482,12 @@ static void test_mon_317B_uecom(void) {
 
     MonResult result = mon_dispatch(&ctx);
 
-    if (result == MON_SUCCESS) {
-        TEST_PASS("MON 317B returns success");
+    /* No command runner is registered in this test: the command is not carried out, so the
+     * program stops by name and never gets success (ndmonlib BUGS.md M25). */
+    if (result == MON_ERROR && ctx.halt_requested) {
+        TEST_PASS("MON 317B with no runner stops by name");
     } else {
-        TEST_FAIL("MON 317B returns success", "returned error");
+        TEST_FAIL("MON 317B with no runner stops by name", "did not stop");
     }
 
     teardown();
@@ -1529,11 +1531,11 @@ static void test_mon_317B_uecom_empty_command(void) {
 
     MonResult result = mon_dispatch(&ctx);
 
-    /* Even empty command should succeed (stub just logs) */
-    if (result == MON_SUCCESS) {
-        TEST_PASS("MON 317B accepts empty command");
+    /* An empty command is not carried out either: stopped by name (ndmonlib BUGS.md M25) */
+    if (result == MON_ERROR && ctx.halt_requested) {
+        TEST_PASS("MON 317B with an empty command stops by name");
     } else {
-        TEST_FAIL("MON 317B accepts empty command", "returned error");
+        TEST_FAIL("MON 317B with an empty command stops by name", "did not stop");
     }
 
     teardown();
