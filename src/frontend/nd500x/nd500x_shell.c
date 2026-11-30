@@ -63,6 +63,7 @@
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_config.h>
 #include <ndmon/mon_terminal_state.h>
+#include <ndmon/mon_terminal_types.h>
 #include <ndmon/mon_command.h>
 #include "../../ndlib/ndlib.h"
 #include "nd500_dom.h"
@@ -196,124 +197,10 @@ static int mode_getline(char* out, size_t n) {
     return (int)i;
 }
 
-/* Terminal-type names are NOT hardcoded - they are read from the real VTM
- * terminal-definition file (e.g. DDBTABLES-*.VTM) that ships with the system,
- * which embeds the authoritative "<number>: <name>" list. Different VTM files
- * carry different lists, so the shell must read whatever the loaded system has.
- * The list is located under the SINTRAN root (current user's dir, then SYSTEM)
- * and parsed on demand; the cache is cleared on login/logout. */
-#define VTM_MAX 256
-static int  g_vtm_count = -1;              /* -1 = not yet loaded */
-static int  g_vtm_num[VTM_MAX];
-static char g_vtm_name[VTM_MAX][40];
-static char g_vtm_path[1024];
-
-/* Find a *.VTM file under the SINTRAN root: current user's dir first, then
- * SYSTEM. Returns 1 and fills out on success. */
-static int vtm_locate(char* out, size_t n) {
-    const char* root = mon_config_get_sintran_root();
-    const char* user = mon_config_get_current_user();
-    if (!root || !*root) root = ".";
-    char dirs[2][1024];
-    snprintf(dirs[0], sizeof dirs[0], "%s/%s", root, (user && *user) ? user : "SYSTEM");
-    snprintf(dirs[1], sizeof dirs[1], "%s/SYSTEM", root);
-    for (int d = 0; d < 2; d++) {
-        DIR* dp = opendir(dirs[d]);
-        if (!dp) continue;
-        struct dirent* e;
-        while ((e = readdir(dp)) != NULL) {
-            const char* dot = strrchr(e->d_name, '.');
-            if (dot && strcasecmp(dot, ".VTM") == 0) {
-                snprintf(out, n, "%s/%s", dirs[d], e->d_name);
-                closedir(dp);
-                return 1;
-            }
-        }
-        closedir(dp);
-    }
-    return 0;
-}
-
-/* Parse the embedded "<num>: <name>" terminal list out of the VTM file. */
-static void vtm_load(void) {
-    g_vtm_count = 0;
-    g_vtm_path[0] = '\0';
-    char path[1024];
-    if (!vtm_locate(path, sizeof path)) return;
-    snprintf(g_vtm_path, sizeof g_vtm_path, "%s", path);
-
-    FILE* f = fopen(path, "rb");
-    if (!f) return;
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz <= 0 || sz > 8 * 1024 * 1024) { fclose(f); return; }
-    unsigned char* buf = (unsigned char*)malloc((size_t)sz);
-    if (!buf) { fclose(f); return; }
-    size_t got = fread(buf, 1, (size_t)sz, f);
-    fclose(f);
-    if (got != (size_t)sz) { free(buf); return; }
-
-    long i = 0;
-    while (i < sz && g_vtm_count < VTM_MAX) {
-        /* Entry = start-of-number, 1..3 digits, ':', space(s), name terminated
-         * by a run of 2+ spaces or a control byte (the column padding). */
-        int at_start = (i == 0) || buf[i-1] == ' ' || buf[i-1] < 32;
-        if (at_start && isdigit(buf[i])) {
-            long j = i;
-            while (j < sz && isdigit(buf[j])) j++;
-            if (j < sz && buf[j] == ':' && (j - i) <= 3) {
-                int num = atoi((char*)&buf[i]);
-                long k = j + 1;
-                while (k < sz && buf[k] == ' ') k++;
-                long m = k;
-                while (m < sz && buf[m] >= 32) {
-                    if (buf[m] == ' ' && m + 1 < sz && buf[m+1] == ' ') break;
-                    m++;
-                }
-                long len = m - k;
-                while (len > 0 && buf[k + len - 1] == ' ') len--;
-                if (len > 0 && len < (long)sizeof g_vtm_name[0] &&
-                    isalpha(buf[k]) && num >= 0 && num <= 999) {
-                    g_vtm_num[g_vtm_count] = num;
-                    memcpy(g_vtm_name[g_vtm_count], &buf[k], (size_t)len);
-                    g_vtm_name[g_vtm_count][len] = '\0';
-                    g_vtm_count++;
-                }
-                i = m;
-                continue;
-            }
-        }
-        i++;
-    }
-    free(buf);
-}
-
-static void vtm_invalidate(void) { g_vtm_count = -1; }
-static void vtm_ensure(void) { if (g_vtm_count < 0) vtm_load(); }
-
-/* Name for a terminal type, straight from the VTM; NULL if not listed. */
-static const char* vtm_name(int type) {
-    vtm_ensure();
-    for (int i = 0; i < g_vtm_count; i++) if (g_vtm_num[i] == type) return g_vtm_name[i];
-    return NULL;
-}
-
-/* Print the terminal-type list from the VTM, two per row. */
-static void vtm_list(void) {
-    vtm_ensure();
-    if (g_vtm_count <= 0) {
-        printf("No terminal-type table found - expected a *.VTM file under the SINTRAN\n");
-        printf("root (%s), in the current user's directory or SYSTEM.\n",
-               mon_config_get_sintran_root());
-        return;
-    }
-    printf("Terminal types are (from %s):\n", g_vtm_path);
-    for (int i = 0; i < g_vtm_count; i++) {
-        printf("%4d: %-34.34s", g_vtm_num[i], g_vtm_name[i]);
-        if ((i & 1) || i == g_vtm_count - 1) printf("\n");
-    }
-}
+/* Terminal types: the list is read from the real VTM terminal-definition file under the
+ * SINTRAN root (current user's dir, then SYSTEM), never hardcoded. The reader and the
+ * SET-/GET-TERMINAL-TYPE commands live in ndmonlib (src/support/mon_terminal_types.c), shared
+ * with nd100x's shell; the list is read again after login/logout (mon_vtm_invalidate). */
 
 /* ------------------------------------------------------------- tokenising */
 
@@ -997,7 +884,7 @@ static void cmd_help(int argc, char** argv) {
 static void cmd_login(int argc, char** argv) {
     const char* user = (argc >= 2) ? argv[1] : "SYSTEM";
     mon_config_set_current_user(user);          /* uppercases like SINTRAN */
-    vtm_invalidate();                           /* VTM lookup depends on user dir */
+    mon_vtm_invalidate();                           /* VTM lookup depends on user dir */
     g_logged_in = 1;
     printf("User %s logged in.\n", mon_config_get_current_user());
 }
@@ -1006,7 +893,7 @@ static void cmd_logout(int argc, char** argv) {
     (void)argc; (void)argv;
     g_logged_in = 0;
     mon_config_set_current_user("SYSTEM");
-    vtm_invalidate();
+    mon_vtm_invalidate();
     printf("-- EXIT --\n");
 }
 
@@ -1061,33 +948,14 @@ static void cmd_list_files(int argc, char** argv) {
 }
 
 static void cmd_set_term(int argc, char** argv) {
-    /* SET-TERMINAL-TYPE <terminal number>,<terminal type>; the manual example is
-     * ",,53" (default terminal, type 53). With no type given, list the available
-     * terminal types (read from the VTM file). Otherwise take the LAST token as
-     * the type so both "53" and ",,53" work. */
-    if (argc < 2) { vtm_list(); return; }
-    const char* last = argv[argc - 1];
-    if (!isdigit((unsigned char)last[0])) {   /* e.g. "list" / "?" -> show list */
-        vtm_list();
-        return;
-    }
-    int type = (int)strtol(last, NULL, 0);
-    /* Store into the emulator's per-terminal state (device 1 = own terminal),
-     * the SAME place MON 17B MSTTY writes and MON 16B MGTTY reads - so a running
-     * DOM that calls GET-TERMINAL-TYPE sees exactly what was set here. */
-    mon_set_terminal_type(SHELL_TERM_DEVICE, type);
-    int stored = (int)mon_get_terminal_type(SHELL_TERM_DEVICE);
-    const char* name = vtm_name(stored);
-    if (name) printf("Terminal type set to %d (%s).\n", stored, name);
-    else      printf("Terminal type set to %d (not in the VTM list).\n", stored);
+    /* SET-TERMINAL-TYPE <terminal number>,<terminal type>; stored where MON 17B writes and
+     * MON 16B reads (ndmonlib mon_shell_set_terminal_type). */
+    mon_shell_set_terminal_type(stdout, argc, argv, SHELL_TERM_DEVICE);
 }
 
 static void cmd_get_term(int argc, char** argv) {
     (void)argc; (void)argv;
-    int type = (int)mon_get_terminal_type(SHELL_TERM_DEVICE);
-    const char* name = vtm_name(type);
-    if (name) printf("TERMINAL TYPE: %d (%s)\n", type, name);
-    else      printf("TERMINAL TYPE: %d\n", type);
+    mon_shell_get_terminal_type(stdout, SHELL_TERM_DEVICE);
 }
 
 static void cmd_recover_domain(int argc, char** argv) {
@@ -1549,7 +1417,7 @@ int nd500x_shell_run(Nd500Machine* machine, Nd500Cpu* cpu, const char* script_pa
     /* Auto-log-in as the configured current user (from ini / --user, else the
      * SYSTEM default set by main). LOGIN <other> switches; LOGOUT drops out. */
     g_logged_in = 1;
-    vtm_invalidate();
+    mon_vtm_invalidate();
     printf("\nSINTRAN III (nd500x) - user %s. Type HELP for commands.\n",
            mon_config_get_current_user());
     printf("SINTRAN root: %s\n\n", mon_config_get_sintran_root());
