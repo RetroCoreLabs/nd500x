@@ -37,6 +37,11 @@ typedef struct {
 
 static nd500_file_t g_dom_file = {0};
 
+/* The segment of the old-format domain staged last (ndlib_old_domain_segment). */
+static char g_old_segment_name[64];
+static char g_old_segment_owner[64];
+static int g_old_segment_set;
+
 /*============================================================================
  * Offset constants for reading from raw header
  *============================================================================*/
@@ -351,6 +356,14 @@ void ndlib_close_dom(void) {
         fclose(g_dom_file.file);
     }
     memset(&g_dom_file, 0, sizeof(g_dom_file));
+    g_old_segment_set = 0;
+}
+
+int ndlib_old_domain_segment(char* name, size_t name_len, char* owner, size_t owner_len) {
+    if (!g_old_segment_set) return -1;
+    if (name && name_len) snprintf(name, name_len, "%s", g_old_segment_name);
+    if (owner && owner_len) snprintf(owner, owner_len, "%s", g_old_segment_owner);
+    return 0;
 }
 
 const nd500_header_t* ndlib_get_dom_header(void) {
@@ -793,6 +806,22 @@ int ndlib_load_old_domain(const char* desc_path, const char* domain_name,
     snprintf(g_dom_file.filepath, sizeof g_dom_file.filepath, "%s",
              ppath[0] ? ppath : dpath);
     g_dom_file.is_loaded = 1;
+
+    /* The segment's name without its (directory:user) part, and the folder that held its
+     * files: the user 421B GetActiveSegment puts in the name it gives. */
+    {
+        const char* bare = sname;
+        if (*sname == '(') {
+            const char* close = strchr(sname, ')');
+            if (close) bare = close + 1;
+        }
+        char seg_dir[512];
+        olddom_dirname(ppath[0] ? ppath : dpath, seg_dir, sizeof seg_dir);
+        const char* slash = strrchr(seg_dir, '/');
+        snprintf(g_old_segment_name, sizeof g_old_segment_name, "%s", bare);
+        snprintf(g_old_segment_owner, sizeof g_old_segment_owner, "%s", slash ? slash + 1 : seg_dir);
+        g_old_segment_set = 1;
+    }
 
     nd500_log("OLD-FORMAT Load: %s from %s: PSEG seg %d %u bytes, DSEG seg %d %u bytes, "
               "start 0x%08X THA 0x%08X ENABLEINT 0x%08X",

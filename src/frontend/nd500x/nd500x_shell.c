@@ -319,6 +319,11 @@ static void staged_domain_set(const char* owner, const char* fname, int old_form
     str_upper(g_staged_domain.owner);
     str_upper(g_staged_domain.name);
     g_staged_domain.old_format = old_format;
+    /* An old-format domain: 421B names its segment, not the domain (lane 2, nd-lang
+     * docs/measurements/moncall-421b-old-format-2026-12-01.md). */
+    if (old_format)
+        (void)ndlib_old_domain_segment(g_staged_domain.segment_name, sizeof g_staged_domain.segment_name,
+                                       g_staged_domain.segment_owner, sizeof g_staged_domain.segment_owner);
     for (int s = 0; s < 32; s++) {
         int used = 0;
         if (ndlib_dom_get_segment_info(s, NULL, NULL, NULL, NULL, NULL, &used) == 0 && used)

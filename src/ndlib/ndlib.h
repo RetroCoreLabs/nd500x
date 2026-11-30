@@ -132,6 +132,14 @@ void ndlib_close_dom(void);
 int ndlib_load_old_domain(const char* desc_path, const char* domain_name,
                           char* err, size_t err_len);
 
+/* The segment of the old-format domain ndlib_load_old_domain() staged last: its name in the
+ * DESC entry without the (directory:user) part, and the user whose directory holds its
+ * segment files (the folder of the :PSEG, else the :DSEG). 421B GetActiveSegment names an
+ * old-format domain's segment by these (measured on lane 2, nd-lang
+ * docs/measurements/moncall-421b-old-format-2026-12-01.md). Returns 0, or -1 when no
+ * old-format domain is staged. */
+int ndlib_old_domain_segment(char* name, size_t name_len, char* owner, size_t owner_len);
+
 /* Get loaded header (NULL if not loaded) */
 const nd500_header_t* ndlib_get_dom_header(void);
 
