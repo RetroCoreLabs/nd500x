@@ -91,6 +91,16 @@ static int in_peek(void) {
     return r;
 }
 
+/* Copy up to max of the bytes in the ring to out, oldest first, without taking them;
+ * returns how many are in the ring. */
+static size_t in_peek_all(uint8_t* out, size_t max) {
+    pthread_mutex_lock(&g_in_mtx);
+    size_t n = (size_t)((g_in_head - g_in_tail + INBUF_SIZE) % INBUF_SIZE);
+    for (size_t i = 0; i < n && i < max; i++) out[i] = g_in[(g_in_tail + (int)i) % INBUF_SIZE];
+    pthread_mutex_unlock(&g_in_mtx);
+    return n;
+}
+
 static int in_available(void) {
     pthread_mutex_lock(&g_in_mtx);
     int a = (g_in_tail != g_in_head);
@@ -243,6 +253,13 @@ static void tel_discard_typeahead(void* ctx) {
     while (in_available() != 0) (void)in_pop();
 }
 
+/* 313B InBufferState and 66B InBufferSpace: the bytes typed at the remote terminal and
+ * not read yet are the ones in the ring (ndmonlib ConsoleIO peek_waiting). */
+static size_t tel_peek_waiting(void* ctx, uint8_t* out, size_t max) {
+    (void)ctx;
+    return in_peek_all(out, max);
+}
+
 static void tel_write_char(void* ctx, int ch) {
     (void)ctx;
     unsigned char c = (unsigned char)ch;
@@ -270,6 +287,7 @@ static ConsoleIO g_tel_console = {
     .wait_for_input = tel_wait_input,
     .peek_char = tel_peek_char,
     .discard_typeahead = tel_discard_typeahead,
+    .peek_waiting = tel_peek_waiting,
 };
 
 ConsoleIO* nd500x_telnet_console(void) { return &g_tel_console; }

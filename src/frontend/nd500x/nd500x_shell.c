@@ -1411,23 +1411,56 @@ static void cmd_mode(int argc, char** argv) {
     g_mode_buf = save_buf; g_mode_len = save_len; g_mode_pos = save_pos;
 }
 
-/* Prepend a byte the ESCAPE poll peeked during a program run and nobody read.
- * Without this the byte stays inside ndmonlib's stdio pushback while readline()
- * or fgets() below reads the NEXT one, so the first character of the command
- * after any program that does no input call disappeared: @CPU-STAT then FILES
- * ran "ILES" and answered NO SUCH COMMAND OR DOMAIN. A pending CR or LF is
- * dropped instead of prepended - it only ever terminated a line that was
- * already consumed, and prepending it would submit an empty command. */
+/* Bytes ndmonlib's stdio console read from standard input and no program took: the
+ * ESCAPE poll reads one byte to look at it, and 313B InBufferState and 66B
+ * InBufferSpace read every byte waiting to count them (ndmonlib
+ * mon_console_take_readahead). They are the start of what the shell reads next.
+ * Without this the first character of the command after any program that does no
+ * input call disappeared: @CPU-STAT then FILES ran "ILES" and answered NO SUCH
+ * COMMAND OR DOMAIN. */
+static char   g_shell_ahead[8192];
+static size_t g_shell_ahead_len = 0;
+
+static void shell_take_readahead(void) {
+    g_shell_ahead_len += mon_console_take_readahead(g_shell_ahead + g_shell_ahead_len,
+                                                    sizeof g_shell_ahead - g_shell_ahead_len);
+}
+
+/* A whole line among the bytes taken back: copy it (without its CR or LF) to a new
+ * string and remove it. NULL when there is no whole line. A CR or LF at the very start
+ * is dropped first, as one byte taken back before always was: it only ended a line a
+ * program had read, and keeping it would give an empty command. */
+static char* shell_ahead_line(void) {
+    size_t skip = 0;
+    while (skip < g_shell_ahead_len && (g_shell_ahead[skip] == '\r' || g_shell_ahead[skip] == '\n')) skip++;
+    for (size_t i = skip; i < g_shell_ahead_len; i++) {
+        if (g_shell_ahead[i] == '\r' || g_shell_ahead[i] == '\n') {
+            char* line = (char*)malloc(i - skip + 1);
+            if (!line) return NULL;
+            memcpy(line, g_shell_ahead + skip, i - skip);
+            line[i - skip] = '\0';
+            memmove(g_shell_ahead, g_shell_ahead + i + 1, g_shell_ahead_len - i - 1);
+            g_shell_ahead_len -= i + 1;
+            return line;
+        }
+    }
+    return NULL;
+}
+
+/* The bytes taken back with no line end among them: put them in front of the line the
+ * shell then read from standard input. */
 static char* shell_reclaim_pushback(char* line) {
-    int pending = mon_console_take_pushback();
-    if (pending < 0 || pending == '\r' || pending == '\n') return line;
-    if (!line) return line;
+    size_t skip = 0;
+    while (skip < g_shell_ahead_len && (g_shell_ahead[skip] == '\r' || g_shell_ahead[skip] == '\n')) skip++;
+    size_t k = g_shell_ahead_len - skip;
+    g_shell_ahead_len = 0;
+    if (k == 0 || !line) return line;
 
     size_t n = strlen(line);
-    char* joined = (char*)malloc(n + 2);
-    if (!joined) return line;              /* out of memory: the byte is lost, the line is not */
-    joined[0] = (char)pending;
-    memcpy(joined + 1, line, n + 1);
+    char* joined = (char*)malloc(k + n + 1);
+    if (!joined) return line;              /* out of memory: the bytes are lost, the line is not */
+    memcpy(joined, g_shell_ahead + skip, k);
+    memcpy(joined + k, line, n + 1);
     free(line);
     return joined;
 }
@@ -1439,6 +1472,17 @@ static char* shell_readline(const char* prompt) {
         int n = nd500x_telnet_readline(tbuf, sizeof tbuf);
         if (n < 0) return NULL;            /* client disconnected */
         return strdup(tbuf);
+    }
+    shell_take_readahead();
+    {
+        char* whole = shell_ahead_line();
+        if (whole) {
+            fputs(prompt, stdout);
+            fputs(whole, stdout);
+            fputs("\n", stdout);
+            fflush(stdout);
+            return whole;
+        }
     }
 #ifdef HAVE_READLINE
     char* line = shell_reclaim_pushback(readline(prompt));
