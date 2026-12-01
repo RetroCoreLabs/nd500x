@@ -65,6 +65,7 @@
 #include <ndmon/mon_terminal_state.h>
 #include <ndmon/mon_terminal_types.h>
 #include <ndmon/mon_command.h>
+#include <ndmon/mon_parity.h>
 #include "../../ndlib/ndlib.h"
 #include "nd500_dom.h"
 #include "nd500x_telnet.h"
@@ -741,6 +742,7 @@ static void cmd_rename_file(int argc, char** argv);
 static void cmd_copy_file(int argc, char** argv);
 static void cmd_list_users(int argc, char** argv);
 static void cmd_create_user(int argc, char** argv);
+static void cmd_shell_parity(int argc, char** argv);
 
 static const struct {
     const char* name;
@@ -765,6 +767,7 @@ static const struct {
     { "COPY-FILE",        cmd_copy_file,      1, "COPY-FILE <destination>,<source> - copy a file" },
     { "LIST-USERS",       cmd_list_users,     0, "LIST-USERS - list users (directories under the SINTRAN root)" },
     { "CREATE-USER",      cmd_create_user,    0, "CREATE-USER <name> - create a user directory" },
+    { "SHELL-PARITY",     cmd_shell_parity,   0, "SHELL-PARITY ADD|STRIP|CHECK <name:type>... | COPY-IN <pc-file> <(user)name:type> | COPY-OUT <(user)name:type> <pc-file> - even parity in bit 7 (nd500x's own command, not SINTRAN)" },
 };
 #define NCOMMANDS ((int)(sizeof(COMMANDS)/sizeof(COMMANDS[0])))
 
@@ -1080,6 +1083,15 @@ static void cmd_create_user(int argc, char** argv) {
 }
 
 /* ------------------------------------------------------------------- REPL */
+
+/* SHELL-PARITY: the shell's own command, not SINTRAN's. Adds or strips SINTRAN's even parity in
+ * bit 7, checks a file, or copies a file between the PC and a SINTRAN user folder with the
+ * parity added (COPY-IN) or stripped (COPY-OUT). ndmonlib does the work (mon_parity.c, the same
+ * code as the ndparity program and the nd100x shell); ADD, STRIP and CHECK take SINTRAN names
+ * here, as the other file commands of this shell do. ndmonlib docs/parity.md. */
+static void cmd_shell_parity(int argc, char** argv) {
+    mon_parity_command(stdout, "SHELL-PARITY", argc - 1, argv + 1, 1);
+}
 
 static void dispatch(char* line) {
     char work[1024];
