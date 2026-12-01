@@ -163,36 +163,40 @@ static int feed_command_line(void) {
 /* Resume decision for a STOP_WAIT_INPUT suspend: device 0 refills the command
  * buffer from the console; any other device just blocks for console input
  * (the retried read consumes it directly). 1 resume, 0 input ended, -1 ESCAPE. */
-static int wait_input_resume(Nd500Machine* m) {
-    if (m->stop_data == 0) return feed_command_line();
+static int wait_input_resume(uint32_t device) {
+    if (device == 0) return feed_command_line();
     return mon_console_wait_for_input() ? 1 : 0;
 }
 
-static int is_debugger_stop(int reason) {
-    return reason == STOP_BREAKPOINT ||
-           reason == STOP_STEP ||
-           reason == STOP_WATCHPOINT_READ ||
-           reason == STOP_WATCHPOINT_WRITE ||
-           reason == STOP_WATCHPOINT_REGISTER;
+/* ---- The library's own ndmonlib calls, each one made through mon_enter -----------------
+ * Every ndmonlib call this file makes is in one of the four steps below, and each step is
+ * run as req->mon_enter(req->mon_host, step, &args): a host that keeps the SINTRAN state on
+ * one thread of its own (sintranx) runs it there. Each step serves the run's session for
+ * its own calls and puts back the session served before, so nothing is left served between
+ * steps. The CPU's monitor calls are not here: they go to the CPU's mon_handler. */
+
+typedef struct RunMonArgs {
+    const Nd500RunRequest* req;
+    uint32_t device;      /* run_mon_wait_input: the device the program waits on */
+} RunMonArgs;
+
+static int run_mon(const Nd500RunRequest* req, int (*fn)(void* arg), RunMonArgs* a) {
+    a->req = req;
+    return req->mon_enter ? req->mon_enter(req->mon_host, fn, a) : fn(a);
 }
 
-Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
-    Nd500Machine* m = req->machine;
-    Nd500Cpu* cpu = req->cpu;
-    memset(res, 0, sizeof *res);
-
-    /* Every ndmonlib call below is made for the run's session. */
+/* Before the first instruction: the program is noted as loaded (MonProgram), its
+ * arguments, its domain, its terminal and the scratch file. */
+static int run_mon_begin(void* arg) {
+    const Nd500RunRequest* req = ((RunMonArgs*)arg)->req;
     MonSession* served_before = mon_session_serve(req->session);
 
-    /* The CPU's handler for the run: the caller's, or the glue for this session. */
-    Nd500MonHandler handler_before = cpu->mon_handler;
-    void* context_before = cpu->mon_context;
-    Nd500MonGlue glue;
-    memset(&glue, 0, sizeof glue);
-    glue.session = req->session;
-    glue.collect_stop = 1;
-    if (req->mon_handler) nd500_cpu_set_mon_handler(cpu, req->mon_handler, req->mon_context);
-    else                  nd500_cpu_set_mon_handler(cpu, nd500_mon_glue_call, &glue);
+    /* The program record of the session, as nd100x's loader fills it (nd100_run.c,
+     * nd100x_ndmon_program_loaded). ND-500 has no start word there (mon_session.h); the
+     * domain is set just after, by mon_config_set_domain, which mon_program_load keeps. */
+    const char* name = req->program_name ? req->program_name
+                     : (req->domain && req->domain->name[0]) ? req->domain->name : NULL;
+    mon_program_load(MON_CPU_ND500, name, 0);
 
     /* Hand the typed arguments to the program the SINTRAN way. */
     mon_set_command_buffer(req->args ? req->args : "");
@@ -213,6 +217,66 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
             mon_open_scratch_file("(SCRATCH)SCRATCH64", "DATA");
         }
     }
+    (void)mon_session_serve(served_before);
+    return 0;
+}
+
+/* Every 16K instructions: was ESCAPE pressed on the run's terminal? 1 yes. */
+static int run_mon_poll_break(void* arg) {
+    const Nd500RunRequest* req = ((RunMonArgs*)arg)->req;
+    MonSession* served_before = mon_session_serve(req->session);
+    int brk = mon_console_poll_user_break() ? 1 : 0;
+    (void)mon_session_serve(served_before);
+    return brk;
+}
+
+/* The program waits for input (STOP_WAIT_INPUT): blocks until a byte or a line comes.
+ * 1 resume, 0 input ended, -1 ESCAPE (wait_input_resume). */
+static int run_mon_wait_input(void* arg) {
+    RunMonArgs* a = (RunMonArgs*)arg;
+    MonSession* served_before = mon_session_serve(a->req->session);
+    int resume = wait_input_resume(a->device);
+    (void)mon_session_serve(served_before);
+    return resume;
+}
+
+/* After the run: no domain is active in the session any more. */
+static int run_mon_release(void* arg) {
+    const Nd500RunRequest* req = ((RunMonArgs*)arg)->req;
+    MonSession* served_before = mon_session_serve(req->session);
+    mon_config_set_domain(NULL);
+    (void)mon_session_serve(served_before);
+    return 0;
+}
+
+static int is_debugger_stop(int reason) {
+    return reason == STOP_BREAKPOINT ||
+           reason == STOP_STEP ||
+           reason == STOP_WATCHPOINT_READ ||
+           reason == STOP_WATCHPOINT_WRITE ||
+           reason == STOP_WATCHPOINT_REGISTER;
+}
+
+Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
+    Nd500Machine* m = req->machine;
+    Nd500Cpu* cpu = req->cpu;
+    memset(res, 0, sizeof *res);
+    RunMonArgs mon_args;
+    memset(&mon_args, 0, sizeof mon_args);
+
+    /* The CPU's handler for the run: the caller's, or the glue for this session. */
+    Nd500MonHandler handler_before = cpu->mon_handler;
+    void* context_before = cpu->mon_context;
+    Nd500MonGlue glue;
+    memset(&glue, 0, sizeof glue);
+    glue.session = req->session;
+    glue.collect_stop = 1;
+    if (req->mon_handler) nd500_cpu_set_mon_handler(cpu, req->mon_handler, req->mon_context);
+    else                  nd500_cpu_set_mon_handler(cpu, nd500_mon_glue_call, &glue);
+    /* The glue the end of the run is read from: the host's with a host handler. */
+    const Nd500MonGlue* end_glue = req->mon_handler ? req->mon_glue : &glue;
+
+    (void)run_mon(req, run_mon_begin, &mon_args);
 
     m->run_flag = 1;
     m->stop_reason = STOP_NONE;
@@ -247,7 +311,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
          * console every so often; if the user pressed ESCAPE and escape is
          * enabled on the terminal, abort like real SINTRAN's driver-level
          * user-break. Poll interval keeps overhead negligible. */
-        if ((steps & 0x3FFF) == 0 && mon_console_poll_user_break()) {
+        if ((steps & 0x3FFF) == 0 && run_mon(req, run_mon_poll_break, &mon_args)) {
             m->run_flag = 0;
             m->stop_reason = STOP_USER_REQUESTED;
             end = ND500_RUN_ABORTED; decided = 1;
@@ -260,7 +324,8 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
          * only on the failure branch would let the program fall out and exit. */
         if (m->stop_reason == STOP_WAIT_INPUT) {
             int held = nd500_cpu_lock_suspend();
-            int resume = wait_input_resume(m);
+            mon_args.device = m->stop_data;
+            int resume = run_mon(req, run_mon_wait_input, &mon_args);
             nd500_cpu_lock_resume(held);
             if (resume > 0) {
                 m->stop_reason = STOP_NONE;
@@ -294,7 +359,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
 
     if (!decided) {
         if (m->stop_reason == STOP_MON_HALT)
-            end = (req->mon_handler || glue.program_ended) ? ND500_RUN_ENDED : ND500_RUN_MON_STOP;
+            end = (end_glue && end_glue->program_ended) ? ND500_RUN_ENDED : ND500_RUN_MON_STOP;
         else if (m->stop_reason == STOP_MON_UNIMPLEMENTED)
             end = ND500_RUN_MON_STOP;
         else
@@ -303,10 +368,15 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     res->end = end;
     res->stop_reason = (int)m->stop_reason;
     res->steps = steps;
-    snprintf(res->text, sizeof res->text, "%s", glue.stop_text);
+    if (end_glue)
+        snprintf(res->text, sizeof res->text, "%s", end_glue->stop_text);
+    else if (m->stop_reason == STOP_MON_HALT)
+        snprintf(res->text, sizeof res->text,
+                 "nd500_run: a monitor call halted the program, and the host handler's glue was "
+                 "not given (Nd500RunRequest.mon_glue): whether it was the program's own end is "
+                 "not known\n");
 
     nd500_cpu_set_mon_handler(cpu, handler_before, context_before);
-    (void)mon_session_serve(served_before);
     return end;
 }
 
@@ -326,9 +396,9 @@ void nd500_run_release(const Nd500RunRequest* req, Nd500Placed* placed) {
     placed->mmu_backup = NULL;
     placed->seg_backup = NULL;
     placed->domain = -1;
-    MonSession* served_before = mon_session_serve(req->session);
-    mon_config_set_domain(NULL);
-    (void)mon_session_serve(served_before);
+    RunMonArgs mon_args;
+    memset(&mon_args, 0, sizeof mon_args);
+    (void)run_mon(req, run_mon_release, &mon_args);
 }
 
 Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd500RunResult* res,
@@ -341,6 +411,7 @@ Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd50
     }
     Nd500RunRequest r = *req;
     if (!r.domain) r.domain = &info;
+    if (!r.program_name) r.program_name = path;
     Nd500Placed placed;
     if (nd500_run_place(&r, &placed) != 0) {
         snprintf(why, whyn, "DOM configuration failed");

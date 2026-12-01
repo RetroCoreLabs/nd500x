@@ -58,6 +58,20 @@ typedef struct Nd500RunRequest {
      * collecting its stop notices into the result. The handler the CPU had is put back. */
     Nd500MonHandler mon_handler;
     void*           mon_context;
+    /* The glue mon_handler hands the calls to (its stop notice and whether the program ended
+     * on its own are read from it at the end of the run). Must be given with mon_handler:
+     * without it the end of a MON halt is not known, and the run says so (ND500_RUN_MON_STOP
+     * with that text). Not used when mon_handler is NULL (the library's own glue is read). */
+    Nd500MonGlue*   mon_glue;
+    /* Every ndmonlib call the library makes itself (not the CPU's monitor calls, which go to
+     * mon_handler) is made as mon_enter(mon_host, fn, arg): the host runs fn(arg) on the
+     * thread that owns the SINTRAN state and returns what fn returned. fn may block (the input
+     * wait). NULL: fn(arg) is called on the caller's thread. docs/RUN-PROGRAM-LIBRARY.md. */
+    int (*mon_enter)(void* mon_host, int (*fn)(void* arg), void* arg);
+    void* mon_host;
+    /* The name the program is noted under in ndmonlib (MonProgram.name, mon_program_load).
+     * NULL: domain->name, or none. */
+    const char* program_name;
     /* The loader's own diagnostics (ndlib_dom_load_to_machine), NULL: none. */
     void (*load_log)(void* ctx, const char* fmt, ...);
 } Nd500RunRequest;

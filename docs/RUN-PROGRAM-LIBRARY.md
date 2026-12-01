@@ -67,3 +67,55 @@ monitor-call services, `nd500_machine_init` (0 = `ND500_RUN_MACHINE_MEMORY`, 16 
 `nd500_run_machine_stop` frees both. The shell uses it. The ndmonlib call `mon_init()` stays with
 the caller, since it resets the SINTRAN state of the whole process; segment 31 is set per
 program by the :DOM loader when `nd500_run_place` places a domain.
+
+## Every ndmonlib call on the host's own thread (added 2026-12-01, night)
+
+A host such as sintranx keeps the SINTRAN state on one thread (its kernel thread) and runs each
+terminal's CPU on that terminal's thread. Two kinds of ndmonlib call happen during a run:
+
+- **the CPU's monitor calls** go to `mon_handler`; the host's handler hands each one to its
+  own thread and calls `nd500_mon_glue_call` there (this was already possible);
+- **the library's own calls.** Read from `nd500_run.c` on 2026-12-01: stage and place make
+  none (the :DOM loader in `src/ndlib` calls no ndmonlib function). Execute makes them before
+  the first instruction (`mon_session_serve`, `mon_program_load`, `mon_set_command_buffer`,
+  `mon_config_set_domain`, `mon_file_table_set_console`, `mon_config_get_auto_scratch_64`,
+  `mon_file_table_get`, `mon_open_scratch_file`), every 16K instructions
+  (`mon_console_poll_user_break`), and at an input wait (`mon_console_wait_for_input`,
+  `mon_file_table_get_console`, `mon_is_escape_break`, `mon_set_command_buffer`). Release makes
+  one (`mon_config_set_domain(NULL)`).
+
+**The choice: one hook in the request,** `mon_enter`:
+
+    int (*mon_enter)(void* mon_host, int (*fn)(void* arg), void* arg);
+    void* mon_host;
+
+The library's own calls are grouped in four steps (begin, poll for ESCAPE, input wait,
+release), and each step runs as `mon_enter(mon_host, step, &args)`. The host runs `step(args)`
+on its own thread and returns what it returned. NULL calls the step directly, so the shell and
+every host that does not set it run the same code as before, in the same order. Each step
+serves the run's session for its own calls and puts the one before back, so no session stays
+served between steps (before, the run's session stayed served for the whole run).
+
+Why this and not splitting the steps into calls the host makes itself: the poll and the input
+wait happen inside the run loop, so a split would need the loop to stop and return to the host
+there and be started again; the host would then have to copy the loop's logic, and the shell
+and sintranx would run different code. With the hook the loop stays one piece and the only
+thing a host adds is "run this on my thread". The input wait may block for a long time (until
+the user types a line); a host whose MON thread must not block has to deal with that in its
+`mon_enter`. That is not solved here.
+
+**How a run ended, with a host handler.** `mon_glue` names the `Nd500MonGlue` the host's
+handler uses. The end of the run reads `program_ended` and `stop_text` from it, as it reads its
+own glue without a handler. With a handler and no `mon_glue` the library cannot tell whether a
+MON halt was the program's own end: it says so, `ND500_RUN_MON_STOP` with a text naming
+`mon_glue`. (Before, any halt was taken as the program's own end.)
+
+**MonProgram.** Begin calls `mon_program_load(MON_CPU_ND500, name, 0)` for the run's session,
+as nd100x's loader does for a :PROG: `name` is `program_name`, or the domain's name; the start
+word is not set for ND-500 (ndmonlib `mon_session.h`); the domain follows from
+`mon_config_set_domain`, which `mon_program_load` keeps.
+
+**The test** `test/test_run_mon_thread.c` (ctest `run_mon_thread`) runs a small domain with the
+handler and `mon_enter` on a second thread. Every ndmonlib function the nd500x libraries call
+is wrapped with the linker's `--wrap`, and no call may come from the CPU thread; the ctest
+`run_mon_thread_list` checks with `nm` that the wrap list still names every such function.

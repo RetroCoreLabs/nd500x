@@ -350,6 +350,32 @@ add_executable(test_old_domain
 )
 target_link_libraries(test_old_domain PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib mon)
 
+# nd500_run with every ndmonlib call on a second thread (Nd500RunRequest.mon_enter and
+# mon_handler, docs/RUN-PROGRAM-LIBRARY.md). Each ndmonlib function the nd500x libraries call
+# is wrapped (--wrap) so the test sees which thread calls it; run_mon_thread_list checks with
+# nm that this list still names every one. Not in the WASM build: it has no threads there.
+if(NOT BUILD_WASM)
+set(RUN_MON_THREAD_WRAPS
+    mon_config_get_auto_scratch_64 mon_config_set_domain mon_console_poll_user_break
+    mon_console_wait_for_input mon_dispatch mon_file_table_get mon_file_table_get_console
+    mon_file_table_init mon_file_table_reset mon_file_table_set_console mon_get_long_name
+    mon_get_name mon_get_octal mon_is_escape_break mon_logv mon_open_scratch_file
+    mon_program_load mon_session_serve mon_set_command_buffer)
+add_executable(test_run_mon_thread test_run_mon_thread.c)
+find_package(Threads REQUIRED)
+target_link_libraries(test_run_mon_thread PRIVATE nd500_run Threads::Threads)
+foreach(_w IN LISTS RUN_MON_THREAD_WRAPS)
+    target_link_options(test_run_mon_thread PRIVATE "LINKER:--wrap=${_w}")
+endforeach()
+string(REPLACE ";" "," _run_mon_wraps_csv "${RUN_MON_THREAD_WRAPS}")
+add_test(NAME run_mon_thread COMMAND test_run_mon_thread)
+add_test(NAME run_mon_thread_list
+         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DMON_LIB=$<TARGET_FILE:mon>
+                 "-DLIBS=$<TARGET_FILE:nd500_run>,$<TARGET_FILE:nd500_mon>,$<TARGET_FILE:nd500_cpu>,$<TARGET_FILE:nd500_machine>,$<TARGET_FILE:nd500_ndlib>"
+                 "-DWRAPS=${_run_mon_wraps_csv}"
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_mon_thread_list.cmake)
+endif()
+
 add_executable(test_page_bits
     test_page_bits.c
 )
