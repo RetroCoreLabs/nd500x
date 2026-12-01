@@ -487,14 +487,12 @@ endif()
 # disassembler; the union costs nothing at link time and means a new harness
 # builds without touching this block.
 #
-# nd500_debugger appears twice on purpose. nd500_ndlib and nd500_debugger call
-# into each other - ndlib_dom_loader.c:717 calls
-# nd500_debugger_register_domain(), defined in debugger/commands.c - and that
-# dependency is not declared between the two targets, so CMake cannot know to
-# repeat them. With a single mention the linker has already passed the
-# debugger archive by the time ndlib pulls in the DOM loader, and all 16
-# DOM-loading harnesses fail with one undefined reference. The existing tests
-# do not hit this only because they do not pull in that object file.
+# nd500_debugger appears twice. Until 2026-12-01 nd500_ndlib and nd500_debugger
+# called into each other (the DOM loader registered each domain with a function
+# in debugger/commands.c), and a single mention left that call undefined. The
+# loaded-domain table is now in nd500_ndlib (src/ndlib/ndlib_domains.c), so
+# ndlib no longer calls the debugger; the second mention is no longer needed
+# for that and is left as it was.
 file(GLOB ND500_DIAG_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/diag_*.c)
 
@@ -763,4 +761,16 @@ if(EXISTS ${ND500X_CPU_STAT_DOM} AND EXISTS ${_cpustat_root}/USERS.JSON)
                      -DWORK=${CMAKE_BINARY_DIR}/shell_typeahead
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_typeahead.cmake)
     set_tests_properties(shell_typeahead PROPERTIES TIMEOUT 90)
+endif()
+
+# nd500_run linked from a parent project, the debugger off, with no link group (sintranx's
+# use): configures and builds test/link_subproject in a build folder of its own, then runs it.
+# A full build of nd500x and ndmonlib, so it takes a while.
+if(NOT WIN32 AND NOT BUILD_WASM AND EXISTS ${ND500X_ROOT}/external/ndmonlib/CMakeLists.txt)
+    set(_lsp_bin ${CMAKE_CURRENT_BINARY_DIR}/link_subproject)
+    add_test(NAME link_subproject
+        COMMAND sh -c "${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/link_subproject -B ${_lsp_bin} -DND500X_DIR=${ND500X_ROOT} > ${_lsp_bin}.log 2>&1 && ${CMAKE_COMMAND} --build ${_lsp_bin} --target link_subproject -j4 >> ${_lsp_bin}.log 2>&1 && ${_lsp_bin}/link_subproject || { tail -40 ${_lsp_bin}.log; exit 1; }")
+    set_tests_properties(link_subproject PROPERTIES
+        PASS_REGULAR_EXPRESSION "link_subproject: linked and started"
+        TIMEOUT 900)
 endif()

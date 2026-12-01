@@ -38,7 +38,7 @@
 #include "../cpu/nd500_phys_alloc.h"
 #include "../cpu/nd500_domain.h"
 #include "../machine/machine_protos.h"
-#include "../debugger/debugger.h"
+#include "ndlib_domains.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -712,7 +712,7 @@ int ndlib_dom_load_to_machine(
         }
 
         int seg_count = ndlib_dom_get_segment_count();
-        nd500_debugger_register_domain((uint8_t)domain, domain_name, filepath, start_addr, tha, seg_count);
+        ndlib_register_domain((uint8_t)domain, domain_name, filepath, start_addr, tha, seg_count);
     }
 
     return 0;

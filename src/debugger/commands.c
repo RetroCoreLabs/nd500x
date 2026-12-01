@@ -33,52 +33,7 @@
 #include <stdarg.h>
 #include <time.h>
 
-/* ============================================================================
- * Domain Tracking System
- * Tracks loaded domains for debugger display
- * ============================================================================ */
-
-#define MAX_DOMAINS 256
-#define MAX_DOMAIN_NAME 64
-
-/* Information about a loaded domain */
-typedef struct {
-    int is_loaded;
-    uint8_t domain_number;
-    char domain_name[MAX_DOMAIN_NAME];
-    char filepath[256];
-    uint32_t entry_point;
-    uint32_t trap_handler;
-    int segment_count;
-} LoadedDomainInfo;
-
-/* Global domain tracking array */
-static LoadedDomainInfo g_loaded_domains[MAX_DOMAINS];
-
-/* Register a loaded domain (called from ndlib_dom_loader.c) */
-void nd500_debugger_register_domain(uint8_t domain_num, const char* name,
-                                    const char* filepath, uint32_t entry,
-                                    uint32_t tha, int seg_count) {
-    if (domain_num >= MAX_DOMAINS) return;
-    LoadedDomainInfo* info = &g_loaded_domains[domain_num];
-    info->is_loaded = 1;
-    info->domain_number = domain_num;
-    if (name) {
-        strncpy(info->domain_name, name, MAX_DOMAIN_NAME - 1);
-        info->domain_name[MAX_DOMAIN_NAME - 1] = '\0';
-    } else {
-        info->domain_name[0] = '\0';
-    }
-    if (filepath) {
-        strncpy(info->filepath, filepath, sizeof(info->filepath) - 1);
-        info->filepath[sizeof(info->filepath) - 1] = '\0';
-    } else {
-        info->filepath[0] = '\0';
-    }
-    info->entry_point = entry;
-    info->trap_handler = tha;
-    info->segment_count = seg_count;
-}
+#include "ndlib_domains.h"   /* the loaded-domain table the DOM loader fills */
 
 /* Command handler function type */
 typedef int (*cmd_handler_fn)(Nd500Machine* m, CmdContext* ctx, char* args);
@@ -3802,7 +3757,7 @@ static int cmd_domain(Nd500Machine* m, CmdContext* ctx, char* args) {
         }
 
         /* Check if domain is loaded */
-        if (!g_loaded_domains[domain].is_loaded) {
+        if (!ndlib_loaded_domains[domain].is_loaded) {
             error(ctx, "domain %u not loaded", domain);
             return -1;
         }
@@ -3810,10 +3765,10 @@ static int cmd_domain(Nd500Machine* m, CmdContext* ctx, char* args) {
         /* Switch to domain: set CED, CAD, and PC */
         cpu->CED = (uint8_t)domain;
         cpu->CAD = (uint8_t)domain;
-        cpu->PC = g_loaded_domains[domain].entry_point;
-        cpu->THA = g_loaded_domains[domain].trap_handler;
+        cpu->PC = ndlib_loaded_domains[domain].entry_point;
+        cpu->THA = ndlib_loaded_domains[domain].trap_handler;
 
-        output(ctx, "Switched to domain %u (%s)", domain, g_loaded_domains[domain].domain_name);
+        output(ctx, "Switched to domain %u (%s)", domain, ndlib_loaded_domains[domain].domain_name);
         output(ctx, "  PC = 0x%08X, THA = 0x%08X", cpu->PC, cpu->THA);
         return 0;
     }
@@ -3841,12 +3796,12 @@ static int cmd_domain(Nd500Machine* m, CmdContext* ctx, char* args) {
         uint32_t dnum = 0;
         unsigned long domain = nd500_cmd_parse_number(arg1, &dnum) == 0 ? dnum : 256ul;
         if (domain <= 255) {
-            if (!g_loaded_domains[domain].is_loaded) {
+            if (!ndlib_loaded_domains[domain].is_loaded) {
                 error(ctx, "domain %lu not loaded", domain);
                 return -1;
             }
 
-            LoadedDomainInfo* info = &g_loaded_domains[domain];
+            LoadedDomainInfo* info = &ndlib_loaded_domains[domain];
             const char* status = (domain == cpu->CED) ? "executing" : "loaded";
             output(ctx, "Domain %lu: %s", domain, info->domain_name);
             output(ctx, "  Entry:      0x%08X", info->entry_point);
@@ -3877,7 +3832,7 @@ static int cmd_domain(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     int any_loaded = 0;
     for (int i = 0; i < MAX_DOMAINS; i++) {
-        if (!g_loaded_domains[i].is_loaded) continue;
+        if (!ndlib_loaded_domains[i].is_loaded) continue;
         any_loaded = 1;
 
         const char* status = "";
@@ -3885,9 +3840,9 @@ static int cmd_domain(Nd500Machine* m, CmdContext* ctx, char* args) {
         else if (i == cpu->CAD && cpu->CAD != cpu->CED) status = " [alt]";
 
         output(ctx, "  %3d  %-16s  Entry: 0x%08X  Segs: %d%s",
-               i, g_loaded_domains[i].domain_name,
-               g_loaded_domains[i].entry_point,
-               g_loaded_domains[i].segment_count, status);
+               i, ndlib_loaded_domains[i].domain_name,
+               ndlib_loaded_domains[i].entry_point,
+               ndlib_loaded_domains[i].segment_count, status);
     }
 
     if (!any_loaded) {
@@ -4079,7 +4034,7 @@ static int cmd_unload(Nd500Machine* m, CmdContext* ctx, char* args) {
     }
 
     /* Check if domain is loaded */
-    if (!g_loaded_domains[domain].is_loaded) {
+    if (!ndlib_loaded_domains[domain].is_loaded) {
         error(ctx, "Domain %u is not loaded", domain);
         return -1;
     }
@@ -4092,15 +4047,15 @@ static int cmd_unload(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     /* Save info for output before clearing */
     char domain_name[MAX_DOMAIN_NAME];
-    strncpy(domain_name, g_loaded_domains[domain].domain_name, MAX_DOMAIN_NAME - 1);
+    strncpy(domain_name, ndlib_loaded_domains[domain].domain_name, MAX_DOMAIN_NAME - 1);
     domain_name[MAX_DOMAIN_NAME - 1] = '\0';
-    uint32_t entry_point = g_loaded_domains[domain].entry_point;
+    uint32_t entry_point = ndlib_loaded_domains[domain].entry_point;
 
     /* Free the domain allocation in CPU */
     nd500_domain_free(cpu, (uint8_t)domain);
 
     /* Clear the debugger tracking entry */
-    memset(&g_loaded_domains[domain], 0, sizeof(LoadedDomainInfo));
+    memset(&ndlib_loaded_domains[domain], 0, sizeof(LoadedDomainInfo));
 
     /* Output result */
     output(ctx, "============================================================");
@@ -4416,7 +4371,7 @@ static int cmd_memmap(Nd500Machine* m, CmdContext* ctx, char* args) {
         output(ctx, "+--------+---------------------+--------+----------+");
 
         for (int d = 0; d < MAX_DOMAINS; d++) {
-            if (!g_loaded_domains[d].is_loaded) continue;
+            if (!ndlib_loaded_domains[d].is_loaded) continue;
 
             /* Estimate pages from segment count (rough approximation) */
             /* In reality we'd need to track actual page allocations */
@@ -4442,7 +4397,7 @@ static int cmd_memmap(Nd500Machine* m, CmdContext* ctx, char* args) {
             domain_count++;
 
             char name[20];
-            strncpy(name, g_loaded_domains[d].domain_name, 19);
+            strncpy(name, ndlib_loaded_domains[d].domain_name, 19);
             name[19] = '\0';
             if (name[0] == '\0') strcpy(name, "(unnamed)");
 
@@ -4471,12 +4426,12 @@ static int cmd_memmap(Nd500Machine* m, CmdContext* ctx, char* args) {
     }
 
     /* Check if domain is loaded */
-    if (!g_loaded_domains[target_domain].is_loaded) {
+    if (!ndlib_loaded_domains[target_domain].is_loaded) {
         error(ctx, "Domain %u is not loaded. Use 'domain' to see loaded domains.", target_domain);
         return -1;
     }
 
-    output(ctx, "Domain %u Memory Map: %s", target_domain, g_loaded_domains[target_domain].domain_name);
+    output(ctx, "Domain %u Memory Map: %s", target_domain, ndlib_loaded_domains[target_domain].domain_name);
     output(ctx, "+---------------------------+---------+--------------+----------------+----------+");
     output(ctx, "| Virtual Range             | Segment | Index Mode   | Physical PFN   | Size     |");
     output(ctx, "+---------------------------+---------+--------------+----------------+----------+");

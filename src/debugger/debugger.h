@@ -56,10 +56,8 @@ void nd500_dap_program_ended(int exit_code);
 int nd500_dap_bind(Nd500Machine* m, struct DAPServer* server);
 #endif
 
-/* Domain tracking for debugger - call this when loading a domain from any code path */
-void nd500_debugger_register_domain(uint8_t domain_num, const char* name,
-                                    const char* filepath, uint32_t entry,
-                                    uint32_t tha, int seg_count);
+/* Domain tracking for the debugger: the table and ndlib_register_domain are in
+ * src/ndlib/ndlib_domains.h, filled by the DOM loader. */
 
 
 
