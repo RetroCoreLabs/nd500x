@@ -293,6 +293,14 @@ static void tel_write_char(void* ctx, int ch) {
     g_last_out = c;
 }
 
+/* The bytes of a telnet line are keys a person presses: ndmonlib runs them through the
+ * terminal driver step (echo, drop, break) when they come in, as SINTRAN III's input driver
+ * does, not when a read takes them (ndmonlib ConsoleIO is_typed, BUGS.md M36 there). */
+static bool tel_is_typed(void* ctx) {
+    (void)ctx;
+    return true;
+}
+
 static ConsoleIO g_tel_console = {
     .read_char = tel_read_char,
     .write_char = tel_write_char,
@@ -304,6 +312,7 @@ static ConsoleIO g_tel_console = {
     .discard_typeahead = tel_discard_typeahead,
     .peek_waiting = tel_peek_waiting,
     .wait_for_new_input = tel_wait_new_input,
+    .is_typed = tel_is_typed,
 };
 
 ConsoleIO* nd500x_telnet_console(void) { return &g_tel_console; }
