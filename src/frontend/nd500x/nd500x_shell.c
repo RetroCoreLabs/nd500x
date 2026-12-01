@@ -66,6 +66,7 @@
 #include <ndmon/mon_terminal_types.h>
 #include <ndmon/mon_command.h>
 #include <ndmon/mon_parity.h>
+#include <ndmon/mon_xat.h>
 #include "../../ndlib/ndlib.h"
 #include "nd500_dom.h"
 #include "nd500x_telnet.h"
@@ -827,6 +828,9 @@ static void list_dir(const char* label, const char* dir, const char* pattern) {
     int n = 0;
     while ((e = readdir(d)) != NULL) {
         if (e->d_name[0] == '.') continue;
+        /* NAME.TYPE.xat (and .xat.bad, .xat.tmp) is a side file, not a SINTRAN file
+         * (ndmonlib mon_xat.h). */
+        if (mon_xat_is_side_file(e->d_name)) continue;
         /* Filter the SINTRAN way: COMPS-match the host name against the
          * NAME:TYPE pattern (e.g. ":DOM" lists only type-DOM files). */
         if (pattern && !mon_sintran_name_matches(pattern, e->d_name)) continue;
