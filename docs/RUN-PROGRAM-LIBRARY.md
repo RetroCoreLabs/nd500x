@@ -1,0 +1,59 @@
+# Running one program as a library call, and the MON handler with a context
+
+Asked by the sintranx session (sintranx `src/docs/emulator-run-program-request.md`, 2026-12-01).
+The same change is made in nd100x (its `docs/RUN-PROGRAM-LIBRARY.md`).
+
+## What changes
+
+1. **The CPU takes a MON handler with a context.** `Nd500Cpu` gets `mon_handler` and
+   `mon_context`, set with
+
+       typedef struct Nd500MonCall {
+           uint32_t        mon_number;       /* the CALLG offset in segment 31 */
+           uint32_t        instruction_addr; /* P of the CALLG */
+           uint32_t        arg_count;
+           const uint32_t* arg_addresses;    /* the arguments' effective addresses */
+       } Nd500MonCall;
+       typedef int (*Nd500MonHandler)(void* context, Nd500Cpu* cpu,
+                                      const Nd500MonCall* call, uint32_t* out_resolved);
+       void nd500_cpu_set_mon_handler(Nd500Cpu* cpu, Nd500MonHandler h, void* context);
+
+   The handler returns an `IndirectCallResult` (HANDLED, WAIT, ERROR, BREAK), as the seam
+   did. It runs on the thread that steps the CPU, inside the step, so it may block: nothing
+   else steps or changes this CPU while it has not returned (the nd500x shell holds the CPU
+   lock across the step; a DAP read waits for it). With no handler set, a SINTRAN MON call
+   stops the machine by name, as the `ND500X_WITH_NDMON=OFF` stub did. MON 600 (the NDIX
+   front-end call) and the attached-host lane are not changed.
+
+2. **`nd500_cpu` no longer compiles any ndmonlib code.** The other things the CPU and machine
+   asked of the seam (file table init and reset, the debugger's trace console, CALL argument
+   logging, MON names for the disassembly) are a table of functions given once per process:
+   `nd500_mon_set_services(const Nd500MonServices*)`. NULL entries do what the stub did.
+   The link-time choice between `nd500_mon_sintran.c` and `nd500_mon_sintran_stub.c` is gone;
+   the stub's behaviour is the CPU's own "no handler" path.
+
+3. **The glue is a library of its own: `nd500_mon`** (`src/mon/`). It is the old
+   `nd500_mon_sintran.c`, moved: the memory callbacks, the `MonContext` from the CPU, the
+   dispatch, the wait, halt and break handling. Its handler is
+
+       int nd500_mon_glue_call(void* context /* Nd500MonGlue* or NULL */, Nd500Cpu* cpu,
+                               const Nd500MonCall* call, uint32_t* out_resolved);
+
+   `Nd500MonGlue` holds the `MonSession*` the call is made for (NULL: the console session)
+   and, when `collect_stop` is set, takes the stop text instead of printing it.
+   `nd500_mon_install(cpu, glue)` sets the services and the handler in one call.
+
+4. **The run call: library `nd500_run`** (`src/mon/nd500_run.c`): stage a :DOM, place it,
+   run it to its end on the `ConsoleIO` and `MonSession` given, give back how it ended,
+   release its memory. No `printf` and no standard input inside; every line the shell
+   printed around a run is printed by the shell from the result, so the shell output is the
+   same bytes. A stop flag the caller may set from another thread ends the run.
+
+5. **One ndmonlib.** When the parent build already has a `mon` target (sintranx, or nd100x),
+   nd500x uses it and does not add `external/ndmonlib` again.
+
+## Not changed
+
+The CPU's `nd500_mon_sintran_call` and the seam header keep their names, so `nd500_indirect.c`,
+`Call.c`, `io.c` and `debug_api.c` are untouched apart from what the header says.
+Several programs at once in one process is not part of this (sintranx phase 1 step 8).

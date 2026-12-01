@@ -22,6 +22,7 @@
 #include <ndmon/mon_log.h>
 #include <ndmon/mon_file_table.h>
 #include "testdata.h"
+#include "nd500_mon_glue.h"
 
 #define MEMSZ (16u*1024u*1024u)
 
@@ -32,7 +33,7 @@ int main(int argc,char**argv){
 
     if(ndlib_load_dom_header(dom)||ndlib_load_dom_segments()){fprintf(stderr,"load fail\n");return 2;}
     Nd500Machine m; Nd500Cpu c;
-    nd500_machine_init(&m,MEMSZ); nd500_cpu_init(&c,&m); nd500_cpu_reset(&c);
+    nd500_machine_init(&m,MEMSZ); nd500_cpu_init(&c, &m); nd500_mon_install(&c, NULL); nd500_cpu_reset(&c);
     nd500_mmu_init(&c); nd500_domain_init(&c); mon_init();
     if (!getenv("ND500X_NOLOG")) { mon_log_enable(1); mon_log_set_level(MON_LOG_DEBUG); }
     char inbuf[256]; size_t j=0;

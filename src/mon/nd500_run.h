@@ -1,0 +1,105 @@
+/*
+ * nd500_run.h - run one ND-500 program (:DOM) to its end, as a library call (library nd500_run).
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2025-2026 Ronny Hansen
+ *
+ * See LICENSE in the repository root for the full text.
+ *
+ * Made for sintranx (its src/docs/emulator-run-program-request.md) and used by the nd500x
+ * shell itself, so both run a program the same way (docs/RUN-PROGRAM-LIBRARY.md).
+ *
+ * Nothing here prints or reads the host's standard input or output: the program's terminal
+ * bytes go through the ConsoleIO given, and every notice the shell used to print around a run
+ * comes back in Nd500RunResult for the caller to print or show.
+ *
+ * The steps, in order: stage (read the :DOM into the loader), place (put it in the machine),
+ * execute (run it to its end), release (give its memory back). nd500_run_program does all four.
+ */
+#ifndef ND500_RUN_H
+#define ND500_RUN_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "cpu_protos.h"
+#include "nd500_mon_glue.h"
+#include <ndmon/mon_config.h>      /* MonDomainInfo */
+#include <ndmon/mon_file_table.h>  /* ConsoleIO */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* How a run ended. */
+typedef enum Nd500RunEnd {
+    ND500_RUN_ENDED = 0,      /* the program's own end: MON 0B, or 317B starting another */
+    ND500_RUN_MON_STOP,       /* a monitor call stopped it by name (Nd500RunResult.text says which) */
+    ND500_RUN_FAULT,          /* the CPU stopped it: a trap with no handler, an illegal instruction */
+    ND500_RUN_ABORTED,        /* ESCAPE from the console, or the caller's stop flag */
+    ND500_RUN_STEP_LIMIT,     /* max_steps instructions ran */
+    ND500_RUN_INPUT_ENDED,    /* it waits for input and none can come any more */
+    ND500_RUN_PLACE_FAILED    /* the staged domain could not be placed */
+} Nd500RunEnd;
+
+typedef struct Nd500RunRequest {
+    Nd500Machine* machine;
+    Nd500Cpu*     cpu;
+    const char*   args;               /* the command line after the program name (MON 12B) */
+    const MonDomainInfo* domain;      /* what 421B names, from the staging (NULL: none known) */
+    struct MonSession* session;       /* the session it runs in (NULL: the console session) */
+    ConsoleIO*    console;            /* its terminal (NULL: the console the session has now) */
+    uint64_t      max_steps;          /* 0: no limit */
+    volatile int* stop_flag;          /* set non-zero from any thread: the run ends (ABORTED) */
+    /* A breakpoint or watchpoint stop (a debugger is attached): return 1 to go on, 0 to end
+     * the run. NULL: the run ends there. Called with the CPU lock held once. */
+    int  (*debugger_stop)(void* host);
+    void* host;
+    /* The CPU's monitor-call handler for the run. NULL: the nd500_mon glue with `session`,
+     * collecting its stop notices into the result. The handler the CPU had is put back. */
+    Nd500MonHandler mon_handler;
+    void*           mon_context;
+    /* The loader's own diagnostics (ndlib_dom_load_to_machine), NULL: none. */
+    void (*load_log)(void* ctx, const char* fmt, ...);
+} Nd500RunRequest;
+
+/* What place gives and release takes back. */
+typedef struct Nd500Placed {
+    void*    seg_backup;
+    void*    mmu_backup;
+    int      domain;    /* the domain number it was placed in */
+    uint32_t start;     /* P at the start */
+} Nd500Placed;
+
+typedef struct Nd500RunResult {
+    Nd500RunEnd end;
+    int         stop_reason;   /* the machine's StopReason at the end */
+    uint64_t    steps;         /* instructions run */
+    char        text[8192];    /* the stop notice of a monitor call, as the shell printed it */
+} Nd500RunResult;
+
+/* Stage the :DOM at host path `path` (<root>/<USER>/<NAME>.DOM) and fill *info.
+ * 1 staged; -2 with why[] set. */
+int nd500_run_stage_dom(const char* path, MonDomainInfo* info, char* why, size_t whyn);
+
+/* Fill *info for a staged domain: the user whose directory held it, its name, old format or
+ * not (then 421B names its segment), the segments it uses. */
+void nd500_run_domain_info(const char* owner, const char* name, int old_format, MonDomainInfo* info);
+
+/* Place the staged domain. 0 placed; -1 not (the machine is as it was). */
+int nd500_run_place(const Nd500RunRequest* req, Nd500Placed* placed);
+
+/* Run the placed program to its end. Returns res->end. */
+Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res);
+
+/* Give back what place took: the MMU tables, the pages, the domain number. */
+void nd500_run_release(const Nd500RunRequest* req, Nd500Placed* placed);
+
+/* All four steps for the :DOM at `path`. why[] says why a staging failed. */
+Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd500RunResult* res,
+                              char* why, size_t whyn);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ND500_RUN_H */

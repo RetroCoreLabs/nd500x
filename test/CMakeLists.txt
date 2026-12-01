@@ -504,7 +504,7 @@ foreach(_diag_src IN LISTS ND500_DIAG_SOURCES)
     get_filename_component(_diag_name ${_diag_src} NAME_WE)
     add_executable(${_diag_name} EXCLUDE_FROM_ALL ${_diag_src})
     target_link_libraries(${_diag_name} PRIVATE
-        nd500_machine nd500_cpu nd500_debugger nd500_disasm nd500_ndlib mon
+        nd500_mon nd500_machine nd500_cpu nd500_debugger nd500_disasm nd500_ndlib mon
         nd500_debugger)
     add_dependencies(diag ${_diag_name})
 endforeach()

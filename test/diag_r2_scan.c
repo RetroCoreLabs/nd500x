@@ -13,6 +13,7 @@
 #include <ndmon/mon_clock.h>
 #include "../src/disasm/nd500_disasm.h"
 #include "testdata.h"
+#include "nd500_mon_glue.h"
 
 #define MEMORY_SIZE (16u*1024u*1024u)
 #define TARGET 0x54312D42u
@@ -23,6 +24,7 @@ int main(void){
     Nd500Machine m; Nd500Cpu c;
     nd500_machine_init(&m,MEMORY_SIZE);
     nd500_cpu_init(&c,&m); nd500_cpu_reset(&c); nd500_mmu_init(&c); nd500_domain_init(&c); mon_init();
+    nd500_mon_install(&c, NULL);   /* monitor calls through ndmonlib (src/mon) */
     mon_queue_console_input("COMPILE A,A,A\r");
     uint32_t sa=0; int dom=0;
     ndlib_dom_load_to_machine(&m,&c,-1,NULL,NULL,&sa,&dom);

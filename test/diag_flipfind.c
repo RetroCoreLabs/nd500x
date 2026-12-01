@@ -18,6 +18,7 @@
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_clock.h>
 #include "testdata.h"
+#include "nd500_mon_glue.h"
 #define MEMSZ (16u*1024u*1024u)
 #define BASE 0x08000000u
 #define SPAN 0x00040000u
@@ -26,7 +27,7 @@ static uint8_t rd8(Nd500Cpu*c,uint32_t v){ if(c->machine&&c->machine->mmu_enable
 static uint32_t nxtA[SPAN]; static uint32_t nxtB[SPAN]; static uint8_t isbrPC[SPAN];
 static int is_branch(uint8_t op){ return op==0xC5||op==0xC6||op==0xC7||op==0xD2||op==0xD3||op==0xD6||op==0xD8||op==0xD9||op==0xDA||op==0xDB; }
 static void setup(Nd500Machine*m,Nd500Cpu*c,const char*cmd){
-    nd500_machine_init(m,MEMSZ); nd500_cpu_init(c,m); nd500_cpu_reset(c);
+    nd500_machine_init(m,MEMSZ); nd500_cpu_init(c, m); nd500_mon_install(c, NULL); nd500_cpu_reset(c);
     nd500_mmu_init(c); nd500_domain_init(c); mon_init();
     char in[128]; size_t j=0;
     for(size_t i=0;cmd[i]&&j<126;i++){ if(cmd[i]=='\\'&&cmd[i+1]=='r'){in[j++]='\r';i++;} else if(cmd[i]==';'&&cmd[i+1]==';'){in[j++]='\r';i++;} else in[j++]=cmd[i]; }

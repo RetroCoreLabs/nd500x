@@ -18,6 +18,7 @@
 #include "../src/ndlib/ndlib.h"
 #include <ndmon/mon.h>
 #include "testdata.h"
+#include "nd500_mon_glue.h"
 
 #define MEMSZ (16u*1024u*1024u)
 
@@ -28,6 +29,7 @@ int main(int argc, char** argv) {
     Nd500Machine m; Nd500Cpu c;
     nd500_machine_init(&m, MEMSZ);
     nd500_cpu_init(&c, &m); nd500_cpu_reset(&c);
+    nd500_mon_install(&c, NULL);   /* monitor calls through ndmonlib (src/mon) */
     nd500_mmu_init(&c); nd500_domain_init(&c);
     /* Enable the data MMU so translate/peek runs the real page-table path. */
     nd500_mmu_enable_data(&c);

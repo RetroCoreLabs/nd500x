@@ -69,6 +69,24 @@ typedef struct Nd500OperandDecoded {
     uint8_t bit_position;        /* Bit position (0-7) within byte for BIT type addressing */
 } Nd500OperandDecoded;
 
+/* A SINTRAN III monitor call as the CPU meets it: a CALLG into segment 31 other than MON 600
+ * (the NDIX front-end call, served by nd500_fecall.c). The handler that answers it is given by
+ * whoever creates the CPU (nd500_cpu_set_mon_handler), with a context pointer of its own; the
+ * CPU library itself holds no monitor-call code (docs/RUN-PROGRAM-LIBRARY.md). */
+typedef struct Nd500MonCall {
+    uint32_t        mon_number;        /* the CALLG offset within segment 31 */
+    uint32_t        instruction_addr;  /* P of the CALLG */
+    uint32_t        arg_count;
+    const uint32_t* arg_addresses;     /* the arguments' effective addresses */
+} Nd500MonCall;
+
+struct Nd500Cpu;
+/* Returns an IndirectCallResult (nd500_indirect.h) and sets *out_resolved to the address to go
+ * on at. It runs inside the CPU step, on the thread that steps the CPU, and may block: nothing
+ * else steps or changes this CPU until it returns. */
+typedef int (*Nd500MonHandler)(void* context, struct Nd500Cpu* cpu, const Nd500MonCall* call,
+                               uint32_t* out_resolved);
+
 typedef struct Nd500Cpu {
     /* Core registers */
     uint32_t PC;
@@ -490,6 +508,11 @@ typedef struct Nd500Cpu {
      * flags (src/cpu/nd500_mmu.h). Allocated by nd500_cpu_init(), released by
      * nd500_cpu_free(). */
     struct Nd500MmuState* mmu;
+
+    /* The monitor-call handler and its context, given by whoever created the CPU
+     * (nd500_cpu_set_mon_handler). NULL: a SINTRAN monitor call stops the machine by name. */
+    Nd500MonHandler mon_handler;
+    void*           mon_context;
 } Nd500Cpu;
 
 /* ND-500 Trap System Definitions */
@@ -626,6 +649,8 @@ typedef struct Nd500Regs {
 } Nd500Regs;
 
 void nd500_cpu_init(Nd500Cpu* cpu, Nd500Machine* machine);
+/* Give the CPU its monitor-call handler and the context passed to it (NULL handler: none). */
+void nd500_cpu_set_mon_handler(Nd500Cpu* cpu, Nd500MonHandler handler, void* context);
 void nd500_cpu_free(Nd500Cpu* cpu);
 void nd500_cpu_reset(Nd500Cpu* cpu);
 bool nd500_cpu_step(Nd500Cpu* cpu);  /* Returns false if trap occurred */

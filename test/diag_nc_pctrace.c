@@ -33,6 +33,7 @@
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_clock.h>
 #include "testdata.h"
+#include "nd500_mon_glue.h"
 
 #define MEMORY_SIZE   (16u * 1024u * 1024u)
 
@@ -72,6 +73,7 @@ int main(int argc, char** argv) {
 
     Nd500Cpu cpu;
     nd500_cpu_init(&cpu, &machine);
+    nd500_mon_install(&cpu, NULL);   /* monitor calls through ndmonlib (src/mon) */
     nd500_cpu_reset(&cpu);
     nd500_mmu_init(&cpu);
     nd500_domain_init(&cpu);

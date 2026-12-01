@@ -1,0 +1,353 @@
+/*
+ * nd500_run.c - run one ND-500 program (:DOM) to its end, as a library call (nd500_run.h).
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2025-2026 Ronny Hansen
+ *
+ * See LICENSE in the repository root for the full text.
+ *
+ * Moved out of the nd500x shell (src/frontend/nd500x/nd500x_shell.c, run_staged and the
+ * staging helpers) on 2026-12-01 so that sintranx can run a program on a console of its own
+ * (docs/RUN-PROGRAM-LIBRARY.md). The steps and their order are the shell's; what the shell
+ * printed is now given back in Nd500RunResult and printed by the shell.
+ */
+
+#include "nd500_run.h"
+#include "nd500_mon_glue.h"
+#include "nd500_mmu.h"
+#include "nd500_domain.h"
+#include "../machine/machine_protos.h"
+#include "../ndlib/ndlib.h"
+#include "nd500_dom.h"
+
+#include <ndmon/mon.h>
+#include <ndmon/mon_config.h>
+#include <ndmon/mon_file_table.h>
+#include <ndmon/mon_session.h>
+#include <ndmon/mon_terminal_state.h>
+
+#include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+
+static void upper(char* s) {
+    for (; *s; s++) *s = (char)toupper((unsigned char)*s);
+}
+
+void nd500_run_domain_info(const char* owner, const char* name, int old_format, MonDomainInfo* info) {
+    memset(info, 0, sizeof *info);
+    snprintf(info->owner, sizeof info->owner, "%s", owner);
+    snprintf(info->name, sizeof info->name, "%s", name);
+    upper(info->owner);
+    upper(info->name);
+    info->old_format = old_format;
+    /* An old-format domain: 421B names its segment, not the domain (lane 2, nd-lang
+     * docs/measurements/moncall-421b-old-format-2026-12-01.md). */
+    if (old_format)
+        (void)ndlib_old_domain_segment(info->segment_name, sizeof info->segment_name,
+                                       info->segment_owner, sizeof info->segment_owner);
+    for (int s = 0; s < 32; s++) {
+        int used = 0;
+        if (ndlib_dom_get_segment_info(s, NULL, NULL, NULL, NULL, NULL, &used) == 0 && used)
+            info->segment_mask |= 1u << s;
+    }
+    info->known = 1;
+}
+
+/* <root>/<USER>/<NAME>.DOM -> owner USER, name NAME */
+static void domain_info_from_path(const char* path, MonDomainInfo* info) {
+    char tmp[1024], owner[64], fname[128];
+    snprintf(tmp, sizeof tmp, "%s", path);
+    char* slash = strrchr(tmp, '/');
+    if (!slash) { memset(info, 0, sizeof *info); return; }
+    *slash = '\0';
+    snprintf(fname, sizeof fname, "%s", slash + 1);
+    char* dot = strrchr(fname, '.');
+    if (dot) *dot = '\0';
+    char* up = strrchr(tmp, '/');
+    snprintf(owner, sizeof owner, "%s", up ? up + 1 : tmp);
+    nd500_run_domain_info(owner, fname, 0, info);
+}
+
+int nd500_run_stage_dom(const char* path, MonDomainInfo* info, char* why, size_t whyn) {
+    if (ndlib_load_dom_header(path) != 0) { snprintf(why, whyn, "DOM load failed: %s", path); return -2; }
+    if (ndlib_load_dom_segments() != 0)   { snprintf(why, whyn, "DOM segment load failed: %s", path); return -2; }
+    domain_info_from_path(path, info);
+    return 1;
+}
+
+int nd500_run_place(const Nd500RunRequest* req, Nd500Placed* placed) {
+    memset(placed, 0, sizeof *placed);
+    placed->domain = -1;
+
+    /* Snapshot the physical-page allocator AND the MMU tables (PST +
+     * capabilities). Every program run consumes fresh watermark pages
+     * (bounded-DATA reserve + page tables + MON segments, ~1 MB+) that were
+     * never reclaimed when the program exited - after ~11 runs in one session
+     * the 16 MB machine was exhausted and every further load failed with
+     * "DOM configuration failed". Restoring the allocator alone is not
+     * enough: the dead run's PST entries still reference its pages, so
+     * find_highest_used_pfn re-seeds the watermark ABOVE them and the leak
+     * ratchets on. A run leaves nothing live behind (files are written back
+     * at MON 0B LEAVE), so roll BOTH back when the program exits. */
+    placed->seg_backup = nd500_segment_alloc_state_save(req->machine);
+    placed->mmu_backup = nd500_mmu_state_save(req->cpu);
+
+    /* Placing the domain rewrites the CPU registers, the PST and the
+     * capabilities; a DAP read landing in the middle of that sees neither the
+     * old program nor the new one. Hold the CPU lock across the load too. */
+    nd500_cpu_lock();
+    int rc = ndlib_dom_load_to_machine(req->machine, req->cpu, -1, req->load_log, NULL,
+                                       &placed->start, &placed->domain);
+    if (rc != 0) {
+        nd500_mmu_state_restore(req->cpu, placed->mmu_backup);
+        nd500_segment_alloc_state_restore(placed->seg_backup);
+        nd500_cpu_unlock();
+        placed->seg_backup = NULL;
+        placed->mmu_backup = NULL;
+        return -1;
+    }
+    nd500_cpu_unlock();
+    return 0;
+}
+
+/* A program suspended on a DEVICE-0 read (MON 1B INBT, logical device 0 = the
+ * SINTRAN command buffer). The command buffer only ever held the invocation
+ * arguments, so once exhausted the program could never see anything the user
+ * typed: the run loop's mon_console_wait_for_input() confirmed a console byte,
+ * but the retried INBT re-read the (still empty) command buffer and suspended
+ * again, forever (CODE-COVERAGE and the PLANC compiler prompt-read this way).
+ * Real SINTRAN refills a background program's command buffer with the next
+ * line from the command input device - the terminal. Model that: read ONE
+ * line from the active console (echoing it), load it as the new command
+ * buffer content, and let the caller resume the program. Deliberately NOT a
+ * fallthrough to console reads inside INBT itself: that would steal bytes
+ * from programs that interleave device-0 polls with device-1/DVINST reads
+ * (the ND linker) and from MODE script streams.
+ * Returns 1 when a line was fed, 0 on EOF (nothing can ever arrive), and -1
+ * on an ESCAPE user break (the caller aborts the program back to '@'). */
+static int feed_command_line(void) {
+    ConsoleIO* con = mon_file_table_get_console();
+    if (!con || !con->read_char) return 0;
+    char line[256];
+    size_t n = 0;
+    if (!mon_console_wait_for_input()) return 0;
+    for (;;) {
+        int c = con->read_char(con->context);
+        if (c < 0) {                       /* EOF mid-line */
+            if (n == 0) return 0;
+            break;                         /* deliver what we have */
+        }
+        /* ESCAPE user break: while blocked here the run loop's async break
+         * poll is not running, so the check must happen on the byte itself -
+         * otherwise ESC was swallowed as ordinary line input and a program
+         * reading device 0 (CODE-COVERAGE, PLANC) could not be aborted.
+         * Honors 71B DESCF / 72B EESCF via mon_is_escape_break. */
+        if (mon_is_escape_break(1, (uint8_t)c)) return -1;
+        if (c == '\r' || c == '\n') break;
+        if (n < sizeof(line) - 1) line[n++] = (char)c;
+        if (con->write_char) con->write_char(con->context, c);   /* echo */
+        if (con->char_available && !con->char_available(con->context)) {
+            if (!mon_console_wait_for_input()) break;
+        }
+    }
+    line[n] = '\0';
+    if (con->write_char) {                 /* echo the line terminator */
+        con->write_char(con->context, '\r');
+        con->write_char(con->context, '\n');
+    }
+    mon_set_command_buffer(line);          /* resets read pos; INBT retry reads it */
+    return 1;
+}
+
+/* Resume decision for a STOP_WAIT_INPUT suspend: device 0 refills the command
+ * buffer from the console; any other device just blocks for console input
+ * (the retried read consumes it directly). 1 resume, 0 input ended, -1 ESCAPE. */
+static int wait_input_resume(Nd500Machine* m) {
+    if (m->stop_data == 0) return feed_command_line();
+    return mon_console_wait_for_input() ? 1 : 0;
+}
+
+static int is_debugger_stop(int reason) {
+    return reason == STOP_BREAKPOINT ||
+           reason == STOP_STEP ||
+           reason == STOP_WATCHPOINT_READ ||
+           reason == STOP_WATCHPOINT_WRITE ||
+           reason == STOP_WATCHPOINT_REGISTER;
+}
+
+Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
+    Nd500Machine* m = req->machine;
+    Nd500Cpu* cpu = req->cpu;
+    memset(res, 0, sizeof *res);
+
+    /* Every ndmonlib call below is made for the run's session. */
+    MonSession* served_before = mon_session_serve(req->session);
+
+    /* The CPU's handler for the run: the caller's, or the glue for this session. */
+    Nd500MonHandler handler_before = cpu->mon_handler;
+    void* context_before = cpu->mon_context;
+    Nd500MonGlue glue;
+    memset(&glue, 0, sizeof glue);
+    glue.session = req->session;
+    glue.collect_stop = 1;
+    if (req->mon_handler) nd500_cpu_set_mon_handler(cpu, req->mon_handler, req->mon_context);
+    else                  nd500_cpu_set_mon_handler(cpu, nd500_mon_glue_call, &glue);
+
+    /* Hand the typed arguments to the program the SINTRAN way. */
+    mon_set_command_buffer(req->args ? req->args : "");
+    mon_config_set_domain(req->domain);
+    if (req->console) mon_file_table_set_console(req->console);
+
+    /* Re-establish the always-open scratch (file 100 = SCRATCH64) before EACH
+     * program. A program's MON 0B LEAVE runs close_all_for_exit -> file-table
+     * reset, which closes EVERY open file including the scratch and never
+     * reopens it. It is opened once at MON init, so only the FIRST program had
+     * it; a SECOND program in the same session (a 2nd compile, or the linker
+     * after NC) then failed at startup with SINTRAN error 132B (no file opened
+     * with this number). Reopen it here if it is gone so every program starts
+     * with a fresh scratch, exactly as the first one did. */
+    if (mon_config_get_auto_scratch_64()) {
+        OpenFileEntry* scr = mon_file_table_get(64 /* file 100 octal */);
+        if (!scr || !scr->in_use) {
+            mon_open_scratch_file("(SCRATCH)SCRATCH64", "DATA");
+        }
+    }
+
+    m->run_flag = 1;
+    m->stop_reason = STOP_NONE;
+    uint64_t steps = 0;
+    Nd500RunEnd end = ND500_RUN_FAULT;
+    int decided = 0;
+    /* This loop is what advances the CPU. Hold the CPU lock while stepping so a
+     * DAP register/memory read on the server thread cannot observe a
+     * half-updated Nd500Cpu, hand it over every 4K instructions so such a read
+     * actually gets in, and drop it entirely while blocked waiting for input
+     * (which can be indefinite). A monitor-call handler runs inside the step
+     * with the lock held, so it may block and nothing else touches the CPU. */
+    /* Claim the CPU so a DAP continue resumes THIS loop instead of starting a
+     * second one in nd500_dbg_run. Cleared when the program exits. */
+    nd500_cpu_set_external_driver(1);
+    nd500_cpu_lock();
+    while (m->run_flag) {
+        if (req->max_steps && steps >= req->max_steps) { end = ND500_RUN_STEP_LIMIT; decided = 1; break; }
+        int ok = nd500_cpu_step(cpu);
+        steps++;
+        if ((steps & 0xFFF) == 0) {
+            nd500_cpu_lock_yield();
+            if (req->stop_flag && *req->stop_flag) {
+                m->run_flag = 0;
+                m->stop_reason = STOP_USER_REQUESTED;
+                end = ND500_RUN_ABORTED; decided = 1;
+                break;
+            }
+        }
+        /* Asynchronous ESCAPE user-break: a compute-bound program never issues a
+         * terminal read, so the INBT/DVINST escape check can't fire. Poll the
+         * console every so often; if the user pressed ESCAPE and escape is
+         * enabled on the terminal, abort like real SINTRAN's driver-level
+         * user-break. Poll interval keeps overhead negligible. */
+        if ((steps & 0x3FFF) == 0 && mon_console_poll_user_break()) {
+            m->run_flag = 0;
+            m->stop_reason = STOP_USER_REQUESTED;
+            end = ND500_RUN_ABORTED; decided = 1;
+            break;
+        }
+        /* Interactive terminal read with no input: the MON call suspended the
+         * process (STOP_WAIT_INPUT) - block for the user's line, then resume and
+         * retry the read. This MUST be checked regardless of cpu_step's return:
+         * a suspended step returns "ok" while clearing run_flag, so checking it
+         * only on the failure branch would let the program fall out and exit. */
+        if (m->stop_reason == STOP_WAIT_INPUT) {
+            int held = nd500_cpu_lock_suspend();
+            int resume = wait_input_resume(m);
+            nd500_cpu_lock_resume(held);
+            if (resume > 0) {
+                m->stop_reason = STOP_NONE;
+                m->run_flag = 1;
+                continue;
+            }
+            if (resume < 0) {
+                m->stop_reason = STOP_USER_REQUESTED;
+                end = ND500_RUN_ABORTED;
+            } else {
+                end = ND500_RUN_INPUT_ENDED;   /* no more input can ever arrive (EOF) */
+            }
+            decided = 1;
+            break;
+        }
+        if (m->stop_reason == STOP_MON_HALT) break;
+        if (is_debugger_stop(m->stop_reason)) {
+            if (req->debugger_stop) {
+                int held = nd500_cpu_lock_suspend();
+                int go_on = req->debugger_stop(req->host);
+                nd500_cpu_lock_resume(held);
+                if (go_on) continue;
+            }
+            if (m->stop_reason == STOP_USER_REQUESTED) { end = ND500_RUN_ABORTED; decided = 1; }
+            break;
+        }
+        if (!ok) break;
+    }
+    nd500_cpu_unlock();
+    nd500_cpu_set_external_driver(0);
+
+    if (!decided) {
+        if (m->stop_reason == STOP_MON_HALT)
+            end = (req->mon_handler || glue.program_ended) ? ND500_RUN_ENDED : ND500_RUN_MON_STOP;
+        else if (m->stop_reason == STOP_MON_UNIMPLEMENTED)
+            end = ND500_RUN_MON_STOP;
+        else
+            end = ND500_RUN_FAULT;
+    }
+    res->end = end;
+    res->stop_reason = (int)m->stop_reason;
+    res->steps = steps;
+    snprintf(res->text, sizeof res->text, "%s", glue.stop_text);
+
+    nd500_cpu_set_mon_handler(cpu, handler_before, context_before);
+    (void)mon_session_serve(served_before);
+    return end;
+}
+
+void nd500_run_release(const Nd500RunRequest* req, Nd500Placed* placed) {
+    /* Release the run's resources so a long session does not exhaust the
+     * machine: restore the MMU tables (drops the dead run's PST entries and
+     * capabilities - domain numbers are reused now, so stale entries must
+     * not leak into the next occupant), reclaim its watermark pages, and
+     * free the domain number. */
+    nd500_cpu_lock();
+    if (placed->mmu_backup) nd500_mmu_state_restore(req->cpu, placed->mmu_backup);
+    if (placed->seg_backup) nd500_segment_alloc_state_restore(placed->seg_backup);
+    if (placed->domain > 0) {
+        nd500_domain_free(req->cpu, (uint8_t)placed->domain);
+    }
+    nd500_cpu_unlock();
+    placed->mmu_backup = NULL;
+    placed->seg_backup = NULL;
+    placed->domain = -1;
+    MonSession* served_before = mon_session_serve(req->session);
+    mon_config_set_domain(NULL);
+    (void)mon_session_serve(served_before);
+}
+
+Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd500RunResult* res,
+                              char* why, size_t whyn) {
+    memset(res, 0, sizeof *res);
+    MonDomainInfo info;
+    if (nd500_run_stage_dom(path, &info, why, whyn) != 1) {
+        res->end = ND500_RUN_PLACE_FAILED;
+        return res->end;
+    }
+    Nd500RunRequest r = *req;
+    if (!r.domain) r.domain = &info;
+    Nd500Placed placed;
+    if (nd500_run_place(&r, &placed) != 0) {
+        snprintf(why, whyn, "DOM configuration failed");
+        res->end = ND500_RUN_PLACE_FAILED;
+        return res->end;
+    }
+    Nd500RunEnd end = nd500_run_execute(&r, res);
+    nd500_run_release(&r, &placed);
+    return end;
+}

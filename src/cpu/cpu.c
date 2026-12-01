@@ -215,6 +215,12 @@ void nd500_cpu_init(Nd500Cpu* cpu, Nd500Machine* machine) {
      * Tables are allocated on first use (lazy initialization). */
 }
 
+void nd500_cpu_set_mon_handler(Nd500Cpu* cpu, Nd500MonHandler handler, void* context) {
+    if (!cpu) return;
+    cpu->mon_handler = handler;
+    cpu->mon_context = context;
+}
+
 /* Release what nd500_cpu_init() allocated. Detaching from the registry FIRST
  * matters: a CPU still listed there would be handed a shootdown through a freed
  * pointer the next time any other CPU edited a page table. */

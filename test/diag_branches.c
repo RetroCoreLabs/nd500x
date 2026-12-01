@@ -10,6 +10,7 @@
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_clock.h>
 #include "testdata.h"
+#include "nd500_mon_glue.h"
 #define MEMSZ (16u*1024u*1024u)
 static uint8_t rd8(Nd500Cpu*c,uint32_t v){ if(c->machine&&c->machine->mmu_enabled){uint32_t p=nd500_mmu_translate(c,v,0,1); if(nd500_trap_occurred())return 0; return nd500_bus_read8(c->machine,p);} return nd500_bus_read8(c->machine,v);}
 int main(int argc,char**argv){
@@ -19,7 +20,7 @@ int main(int argc,char**argv){
     unsigned long long hi=(argc>3)?strtoull(argv[3],0,0):1110470ull;
     if(ndlib_load_dom_header(dom)||ndlib_load_dom_segments())return 2;
     Nd500Machine m; Nd500Cpu c;
-    nd500_machine_init(&m,MEMSZ); nd500_cpu_init(&c,&m); nd500_cpu_reset(&c);
+    nd500_machine_init(&m,MEMSZ); nd500_cpu_init(&c, &m); nd500_mon_install(&c, NULL); nd500_cpu_reset(&c);
     nd500_mmu_init(&c); nd500_domain_init(&c); mon_init();
     char in[128]; size_t j=0;
     for(size_t i=0;cmd[i]&&j<126;i++){ if(cmd[i]=='\\'&&cmd[i+1]=='r'){in[j++]='\r';i++;} else if(cmd[i]==';'&&cmd[i+1]==';'){in[j++]='\r';i++;} else in[j++]=cmd[i]; }

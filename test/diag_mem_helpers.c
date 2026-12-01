@@ -15,6 +15,7 @@
 #include "../src/cpu/cpu_protos.h"
 #include "../src/machine/machine_protos.h"
 #include "../src/cpu/instruction_helpers.h"
+#include "nd500_mon_glue.h"
 
 static int pass = 0, fail = 0;
 #define CHECK(cond, fmt, ...) do { \
@@ -27,6 +28,7 @@ int main(void) {
     Nd500Cpu cpu;
     nd500_machine_init(&m, 0x100000);   /* 1 MB, MMU OFF -> paddr == vaddr */
     nd500_cpu_init(&cpu, &m);
+    nd500_mon_install(&cpu, NULL);   /* monitor calls through ndmonlib (src/mon) */
     nd500_cpu_reset(&cpu);
     m.mmu_enabled = 0;
 

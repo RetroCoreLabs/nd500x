@@ -32,17 +32,12 @@ add_custom_command(
 )
 
 # Create library with all sources
-# SINTRAN MON-call emulation is optional (ND500X_WITH_NDMON, root CMakeLists).
-# Exactly one implementation of the seam in nd500_mon_sintran.h is compiled:
-#   ON  -> nd500_mon_sintran.c       real dispatch, needs the ndmonlib submodule
-#   OFF -> nd500_mon_sintran_stub.c  no dependency at all
-# MON 600 (the NDIX front-end call) is served by nd500_fecall.c either way, so
-# the OFF build still boots NDIX - it just cannot run SINTRAN DOM programs.
-if(ND500X_WITH_NDMON)
-    set(MON_SEAM_SOURCE nd500_mon_sintran.c)
-else()
-    set(MON_SEAM_SOURCE nd500_mon_sintran_stub.c)
-endif()
+# SINTRAN MON-call emulation is NOT in this library in any build (since
+# 2026-12-01, docs/RUN-PROGRAM-LIBRARY.md). nd500_mon_seam.c sends a monitor
+# call to the handler the CPU's creator gave (nd500_cpu_set_mon_handler); the
+# ndmonlib glue is the library nd500_mon in src/mon. MON 600 (the NDIX
+# front-end call) is served by nd500_fecall.c either way.
+set(MON_SEAM_SOURCE nd500_mon_seam.c)
 
 add_library(nd500_cpu cpu.c cpu_instr.c nd500_xring.c nd500_xmsg.c nd500_ethhub.c nd500_mmu.c nd500_tlb.c nd500_tape.c nd500_domain.c nd500_indirect.c nd500_fecall.c nd500_host_posix.c nd500_settings.c nd500_segment_alloc.c nd500_phys_alloc.c nd500_page_bits.c instruction_helpers.c bcd_helpers.c float_exact.c float_math.c nd500_bigint.c ${MON_SEAM_SOURCE} ${INSTRUCTION_SOURCES} ${DISPATCH_TABLE_SOURCE} ${INSTRUCTIONS_PROTOS})
 target_link_libraries(nd500_cpu PRIVATE nd500x_warnings)   # house C standard, Tier A
@@ -69,11 +64,6 @@ target_link_libraries(nd500_cpu PUBLIC m)
 # link line for a strongly-connected component of STATIC libraries.
 target_link_libraries(nd500_cpu PUBLIC nd500_machine)
 
-# ndmonlib is PRIVATE on purpose: only nd500_mon_sintran.c includes <ndmon/*.h>
-# now, so consumers of nd500_cpu no longer inherit the dependency. That is what
-# lets another host link this library without the (private) submodule.
-if(ND500X_WITH_NDMON)
-    target_include_directories(nd500_cpu PRIVATE ${ND500X_ROOT}/external/ndmonlib/include)
-    target_link_libraries(nd500_cpu PRIVATE mon)
-endif()
+# nd500_cpu does not link ndmonlib (the glue is nd500_mon, src/mon), so any
+# host can link it, and a host with its own ndmonlib (sintranx) has one copy.
 

@@ -34,9 +34,15 @@
  * NDIX only needs MON 600) and the two core libraries can be linked into
  * another host - nd100x's WASM build in particular - with no submodule at all.
  *
- * Two implementations satisfy this header; exactly one is compiled in:
- *   nd500_mon_sintran.c       - the real thing, requires ndmonlib  (ON)
- *   nd500_mon_sintran_stub.c  - refuses politely, no dependency    (OFF)
+ * Since 2026-12-01 (docs/RUN-PROGRAM-LIBRARY.md) nd500_cpu holds NO ndmonlib code in any
+ * build. This header is implemented by nd500_mon_seam.c in nd500_cpu:
+ *   - a monitor call goes to the handler the CPU's creator gave (cpu->mon_handler,
+ *     nd500_cpu_set_mon_handler); with none, it stops the machine by name, as the old
+ *     no-ndmonlib stub did;
+ *   - the other entry points below go to a table of functions given once per process
+ *     (nd500_mon_set_services); with none they do what the stub did (nothing, NULL names).
+ * The ndmonlib side - the old nd500_mon_sintran.c - is the library nd500_mon (src/mon/,
+ * nd500_mon_glue.h), whose nd500_mon_install() gives both.
  *
  * Background and the decision that led here:
  *   E:\Dev\Ronny\NDIX-C\notes\docs\
@@ -49,13 +55,31 @@
 #include <stdint.h>
 #include "cpu_protos.h"
 
+#include <stdarg.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/* What the CPU and machine layers ask of the monitor-call side apart from the calls
+ * themselves. Any entry may be NULL (then: nothing done, NULL name). */
+typedef struct Nd500MonServices {
+    void (*files_init)(void);
+    void (*files_reset)(void);
+    void (*set_trace_console)(void (*write_char)(void* ctx, int ch));
+    void (*log_debugv)(const char* fmt, va_list ap);
+    const char* (*octal)(uint32_t mon_number);
+    const char* (*name)(uint32_t mon_number);
+    const char* (*long_name)(uint32_t mon_number);
+} Nd500MonServices;
+
+/* Give the services for this process (NULL: none). The table must stay valid. */
+void nd500_mon_set_services(const Nd500MonServices* services);
+const Nd500MonServices* nd500_mon_get_services(void);
+
 /*
- * Is SINTRAN MON emulation compiled in?
- * 1 = the real ndmonlib-backed implementation, 0 = the stub.
+ * Is SINTRAN MON emulation there?
+ * 1 = services have been given (nd500_mon_install), 0 = none.
  * Useful for banners and for tests that must skip DOM/SINTRAN scenarios.
  */
 int nd500_mon_sintran_available(void);

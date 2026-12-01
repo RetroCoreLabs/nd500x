@@ -41,6 +41,7 @@
 #include <ndmon/mon_config.h>
 #include <ndmon/mon_terminal_state.h>
 #include "nd500_dom.h"
+#include "nd500_mon_glue.h"   /* the CPU's monitor calls through ndmonlib */
 
 static void print_usage(const char* prog) {
     printf("ND-500 Emulator - nd500x\n\n");
@@ -512,11 +513,16 @@ int main(int argc, char** argv) {
     }
 
     Nd500Machine machine;
+    /* The monitor-call services first: the machine sets up the SINTRAN file table through
+     * them (machine/io.c), as it did when they were compiled into nd500_cpu. */
+    nd500_mon_set_services(nd500_mon_glue_services());
     /* Initialize with 16MB of physical memory
      * Virtual addresses are mapped to physical via MMU */
     nd500_machine_init(&machine, 16 * 1024 * 1024);
     Nd500Cpu cpu;
     nd500_cpu_init(&cpu, &machine);
+    /* The CPU's monitor calls go to ndmonlib for the console session (src/mon). */
+    nd500_mon_install(&cpu, NULL);
     nd500_cpu_reset(&cpu);
 
     /* Initialize SINTRAN MON call emulation */

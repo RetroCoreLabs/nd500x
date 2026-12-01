@@ -12,6 +12,7 @@
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_clock.h>
 #include "testdata.h"
+#include "nd500_mon_glue.h"
 #define MEMSZ (16u*1024u*1024u)
 static const char* DOM; /* assigned in main - nd500_testdata() is a call, not a constant */
 int main(int argc,char**argv){
@@ -19,7 +20,7 @@ int main(int argc,char**argv){
     const char* cmd=(argc>1)?argv[1]:"CHECK B,B,B\r";
     if(ndlib_load_dom_header(DOM)||ndlib_load_dom_segments()){fprintf(stderr,"load fail\n");return 2;}
     Nd500Machine m; Nd500Cpu c;
-    nd500_machine_init(&m,MEMSZ); nd500_cpu_init(&c,&m); nd500_cpu_reset(&c);
+    nd500_machine_init(&m,MEMSZ); nd500_cpu_init(&c, &m); nd500_mon_install(&c, NULL); nd500_cpu_reset(&c);
     nd500_mmu_init(&c); nd500_domain_init(&c); mon_init();
     mon_log_enable(1); mon_log_set_level(MON_LOG_DEBUG);
     char inbuf[128]; size_t j=0;

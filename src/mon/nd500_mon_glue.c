@@ -1,14 +1,15 @@
 /*
- * nd500_mon_sintran.c - SINTRAN III monitor-call emulation, backed by ndmonlib.
+ * nd500_mon_glue.c - SINTRAN III monitor-call emulation, backed by ndmonlib (library nd500_mon).
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2025-2026 Ronny Hansen
  *
  * See LICENSE in the repository root for the full text.
  *
- * This is the REAL implementation of the seam declared in nd500_mon_sintran.h;
- * nd500_mon_sintran_stub.c is the alternative that is compiled instead when the
- * build is configured with -DND500X_WITH_NDMON=OFF.
+ * Until 2026-12-01 this was src/cpu/nd500_mon_sintran.c, compiled into nd500_cpu. It moved
+ * into a library of its own so that the CPU library holds no ndmonlib code and a host
+ * (nd500x, sintranx) gives the CPU its handler with a context (docs/RUN-PROGRAM-LIBRARY.md):
+ * nd500_mon_glue_call is that handler, nd500_mon_install gives it and the services.
  *
  * Everything in this file was lifted verbatim out of nd500_indirect.c on
  * 2026-08-08 (memory-access callbacks, the MonContext construction, the
@@ -29,6 +30,7 @@
  * WASM build in particular - without ndmonlib at all.
  */
 
+#include "nd500_mon_glue.h"
 #include "nd500_mon_sintran.h"
 #include "nd500_indirect.h"
 #include "nd500_mmu.h"
@@ -38,6 +40,7 @@
 #include <ndmon/mon.h>
 #include <ndmon/mon_log.h>
 #include <ndmon/mon_file_table.h>
+#include <ndmon/mon_session.h>
 #include <stdio.h>
 #include <stdlib.h>   /* getenv */
 #include <string.h>
@@ -229,14 +232,30 @@ static uint32_t mon_get_i1_cb(void* cpu_ptr) {
  * which is intercepted before this point and handed to nd500_fecall().
  * ========================================================================= */
 
-int nd500_mon_sintran_call(Nd500Cpu* cpu,
-                           uint32_t mon_number,
-                           uint32_t instruction_addr,
-                           uint32_t arg_count,
-                           const uint32_t* arg_addresses,
-                           uint32_t* out_resolved)
+/* The stop notices: printed on stdout as before, or, when the glue collects them
+ * (Nd500MonGlue.collect_stop, the run call), added to glue->stop_text for the caller. */
+static void glue_say(Nd500MonGlue* glue, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    if (glue && glue->collect_stop) {
+        size_t n = strlen(glue->stop_text);
+        if (n < sizeof glue->stop_text - 1)
+            vsnprintf(glue->stop_text + n, sizeof glue->stop_text - n, fmt, ap);
+    } else {
+        vprintf(fmt, ap);
+    }
+    va_end(ap);
+}
+
+int nd500_mon_glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
+                        uint32_t* out_resolved)
 {
-    if (!cpu) return INDIRECT_ERROR;
+    if (!cpu || !call) return INDIRECT_ERROR;
+    Nd500MonGlue* glue = (Nd500MonGlue*)context;
+    const uint32_t mon_number = call->mon_number;
+    const uint32_t instruction_addr = call->instruction_addr;
+    const uint32_t arg_count = call->arg_count;
+    const uint32_t* arg_addresses = call->arg_addresses;
 
     /* Build MON context */
     MonContext ctx;
@@ -248,6 +267,7 @@ int nd500_mon_sintran_call(Nd500Cpu* cpu,
     ctx.instruction_address = instruction_addr;
     ctx.return_address = cpu->pending_call_return_address;
     ctx.arg_count = arg_count;
+    ctx.session = glue ? glue->session : NULL; /* NULL: the console session */
 
     /* Copy argument addresses */
     for (uint32_t i = 0; i < arg_count && i < MON_MAX_ARGS; i++) {
@@ -328,6 +348,7 @@ int nd500_mon_sintran_call(Nd500Cpu* cpu,
 
     /* Check for halt request (MON 0B LEAVE or unimplemented) */
     if (ctx.halt_requested) {
+        if (glue) glue->program_ended = ctx.program_ended ? 1 : 0;
         cpu->machine->run_flag = 0;
         cpu->machine->stop_reason = STOP_MON_HALT;
         cpu->machine->stop_addr = cpu->PC;
@@ -338,7 +359,7 @@ int nd500_mon_sintran_call(Nd500Cpu* cpu,
          * that is ndmonlib refusing a form nobody measured, and without the reason the run
          * looked like a clean end (nd-lang moncall probe M70: 70B with a file name ndmonlib
          * does not take). */
-        if (!nd500_quiet || !ctx.program_ended) printf("[STOP] MON halt: %s\n",
+        if (!nd500_quiet || !ctx.program_ended) glue_say(glue, "[STOP] MON halt: %s\n",
                ctx.halt_reason ? ctx.halt_reason : "unknown reason");
         *out_resolved = ctx.return_address;
         return INDIRECT_ERROR;
@@ -355,13 +376,13 @@ int nd500_mon_sintran_call(Nd500Cpu* cpu,
         /* The number comes from ctx.mon_number itself, not from ndmonlib's name table: a call
          * that is not in that table (BM-FILERE-B02 makes one) printed "MON ? (UNKNOWN)", so
          * the stop could not be named. */
-        printf("[STOP] Unimplemented MON %oB (%s) with %u args\n",
+        glue_say(glue, "[STOP] Unimplemented MON %oB (%s) with %u args\n",
                (unsigned)ctx.mon_number,
                mon_name ? mon_name : "not in ndmonlib's name table",
                ctx.arg_count);
         for (uint32_t i = 0; i < ctx.arg_count && i < MON_MAX_ARGS; i++) {
             uint16_t val = ctx.read_word ? ctx.read_word(ctx.cpu, ctx.arg_addresses[i]) : 0;
-            printf("  Arg[%u] @ 0x%08X = 0x%04X (%u)\n",
+            glue_say(glue, "  Arg[%u] @ 0x%08X = 0x%04X (%u)\n",
                    i, ctx.arg_addresses[i], val, val);
         }
         *out_resolved = ctx.return_address;
@@ -374,16 +395,12 @@ int nd500_mon_sintran_call(Nd500Cpu* cpu,
 }
 
 /* =========================================================================
- * SEAM ENTRY POINTS (see nd500_mon_sintran.h)
+ * SERVICES AND INSTALL (nd500_mon_glue.h)
  * ========================================================================= */
 
-int nd500_mon_sintran_available(void) {
-    return 1;
-}
-
 /* SINTRAN file system tables (for MON 50/43/122/123 etc). */
-void nd500_mon_files_init(void)  { mon_file_table_init(); }
-void nd500_mon_files_reset(void) { mon_file_table_reset(); }
+static void glue_files_init(void)  { mon_file_table_init(); }
+static void glue_files_reset(void) { mon_file_table_reset(); }
 
 /* Route MON console output into the debugger's trace file. The ConsoleIO lives
  * here rather than in debug_api.c so that the machine layer needs no ndmonlib
@@ -395,7 +412,7 @@ static ConsoleIO g_seam_console = {
     .context = NULL
 };
 
-void nd500_mon_set_trace_console(void (*write_char)(void* ctx, int ch)) {
+static void glue_set_trace_console(void (*write_char)(void* ctx, int ch)) {
     if (!write_char) {
         mon_file_table_set_console(NULL);   /* restore the default console */
         return;
@@ -406,13 +423,34 @@ void nd500_mon_set_trace_console(void (*write_char)(void* ctx, int ch)) {
 
 /* Passthrough to ndmonlib's logger, so CALL argument tracing is filtered by
  * the same `mon log level` setting as everything else. */
-void nd500_mon_log_debug(const char* fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
+static void glue_log_debugv(const char* fmt, va_list ap) {
     mon_logv(MON_LOG_DEBUG, fmt, ap);
-    va_end(ap);
 }
 
-const char* nd500_mon_octal(uint32_t mon_number)     { return mon_get_octal(mon_number); }
-const char* nd500_mon_name(uint32_t mon_number)      { return mon_get_name(mon_number); }
-const char* nd500_mon_long_name(uint32_t mon_number) { return mon_get_long_name(mon_number); }
+static const char* glue_octal(uint32_t n)     { return mon_get_octal(n); }
+static const char* glue_name(uint32_t n)      { return mon_get_name(n); }
+static const char* glue_long_name(uint32_t n) { return mon_get_long_name(n); }
+
+static const Nd500MonServices g_glue_services = {
+    .files_init = glue_files_init,
+    .files_reset = glue_files_reset,
+    .set_trace_console = glue_set_trace_console,
+    .log_debugv = glue_log_debugv,
+    .octal = glue_octal,
+    .name = glue_name,
+    .long_name = glue_long_name
+};
+
+const Nd500MonServices* nd500_mon_glue_services(void) { return &g_glue_services; }
+
+void nd500_mon_install(Nd500Cpu* cpu, Nd500MonGlue* glue) {
+    /* The machine layer initialises the file table through the services when it is set up
+     * (machine/io.c); a host that gives the services only now, after the machine, gets that
+     * first initialisation here, once. A host that gave them before never sees it again, so
+     * a shared SINTRAN state is never reset by an install. */
+    if (nd500_mon_get_services() != &g_glue_services) {
+        nd500_mon_set_services(&g_glue_services);
+        glue_files_init();
+    }
+    nd500_cpu_set_mon_handler(cpu, nd500_mon_glue_call, glue);
+}

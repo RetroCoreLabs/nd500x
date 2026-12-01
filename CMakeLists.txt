@@ -286,7 +286,11 @@ endif()
 option(ND500X_WITH_NDMON "Build SINTRAN MON-call emulation (needs the ndmonlib submodule)" ON)
 
 if(ND500X_WITH_NDMON)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/ndmonlib/CMakeLists.txt")
+    if(TARGET mon)
+        # The parent build already has ndmonlib (sintranx, or nd100x): use that one,
+        # so one ndmonlib is linked and one SINTRAN state exists in the process.
+        message(STATUS "ndmonlib: using the parent build's mon target")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/ndmonlib/CMakeLists.txt")
         add_subdirectory(external/ndmonlib)
     else()
         # This used to be two warnings followed by a confusing compile error.
@@ -353,6 +357,7 @@ add_library(nd500::ndbus   ALIAS nd500_ndbus)
 # frontends are SINTRAN-facing and need ndmonlib. A WITH_NDMON=OFF build is a
 # library-only build: nd500_cpu + nd500_machine for embedding elsewhere.
 if(ND500X_WITH_NDMON)
+    add_subdirectory(src/mon)        # nd500_mon (the glue) and nd500_run (run one program)
     add_subdirectory(src/debugger)
 
     if(BUILD_WASM)

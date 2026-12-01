@@ -18,6 +18,7 @@
 #include "../../ndlib/ndlib.h"
 #include "../../disasm/nd500_disasm.h"
 #include "../../debugger/commands.h"
+#include "../../mon/nd500_mon_glue.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #endif
@@ -48,8 +49,10 @@ void nd500wasm_init(void) {
     printf("========================================\n");
     printf("ND-500X WASM BUILD: %s %s\n", __DATE__, __TIME__);
     printf("========================================\n");
+    nd500_mon_set_services(nd500_mon_glue_services());
     nd500_machine_init(&g_machine, 16 * 1024 * 1024);
     nd500_cpu_init(&g_cpu, &g_machine);
+    nd500_mon_install(&g_cpu, NULL);   /* monitor calls through ndmonlib (src/mon) */
     nd500_cpu_reset(&g_cpu);
     /* Force reference to instruction table so it is linked in */
     (void)anchor_instr_table();

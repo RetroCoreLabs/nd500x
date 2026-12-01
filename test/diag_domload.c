@@ -16,6 +16,7 @@
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_clock.h>
 #include "testdata.h"
+#include "nd500_mon_glue.h"
 #define MEMSZ (16u*1024u*1024u)
 
 static int mon_seen=0;
@@ -27,7 +28,7 @@ int main(int argc,char**argv){
     long maxsteps=(argc>3)?atol(argv[3]):3000000;
     if(ndlib_load_dom_header(dom)||ndlib_load_dom_segments()){fprintf(stderr,"load fail: %s\n",dom);return 2;}
     Nd500Machine m; Nd500Cpu c;
-    nd500_machine_init(&m,MEMSZ); nd500_cpu_init(&c,&m); nd500_cpu_reset(&c);
+    nd500_machine_init(&m,MEMSZ); nd500_cpu_init(&c, &m); nd500_mon_install(&c, NULL); nd500_cpu_reset(&c);
     nd500_mmu_init(&c); nd500_domain_init(&c); mon_init();
     mon_log_set_callback(mon_cb); mon_log_enable(1); mon_log_set_level(MON_LOG_INFO);
     if(cmd[0]){ char in[128]; size_t j=0; for(size_t i=0;cmd[i]&&j<126;i++){ if(cmd[i]=='\\'&&cmd[i+1]=='r'){in[j++]='\r';i++;} else in[j++]=cmd[i]; } in[j]=0; mon_queue_console_input(in); }

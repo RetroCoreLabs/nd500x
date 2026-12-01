@@ -37,6 +37,7 @@
 #include <ndmon/mon_clock.h>
 #include "../src/disasm/nd500_disasm.h"
 #include "testdata.h"
+#include "nd500_mon_glue.h"
 
 #define MEMORY_SIZE   (16u * 1024u * 1024u)
 #define MAX_STEPS     2000000L
@@ -63,6 +64,7 @@ static int setup(Nd500Machine* machine, Nd500Cpu* cpu) {
     nd500_machine_init(machine, MEMORY_SIZE);
     if (!machine->memory) return 2;
     nd500_cpu_init(cpu, machine);
+    nd500_mon_install(cpu, NULL);   /* monitor calls through ndmonlib (src/mon) */
     nd500_cpu_reset(cpu);
     nd500_mmu_init(cpu);
     nd500_domain_init(cpu);
