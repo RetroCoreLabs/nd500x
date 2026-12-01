@@ -384,6 +384,11 @@ static int stage_domain(const char* name, char* path, size_t n, char* why, size_
 
 /* Restore cooked terminal mode after a DOM run left the stdio console raw. */
 static void restore_cooked(void) {
+    /* ndmonlib's stdio console made the terminal raw for the program (echo off: the typed
+     * characters are echoed by the program's read calls, as SINTRAN's terminal driver does);
+     * it puts back what it saved and forgets it, so the next program's
+     * mon_install_stdio_console makes the terminal raw again. */
+    mon_console_stdio_restore();
     if (g_have_cooked && nd_tty_stdin_is_terminal()) {
         /* Discard type-ahead first: anything typed during the DOM run was meant
          * for the DOM, not for the shell prompt about to come back. That is what

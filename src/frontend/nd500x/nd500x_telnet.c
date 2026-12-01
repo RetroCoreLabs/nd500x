@@ -119,6 +119,20 @@ static int in_wait(void) {
     return a;
 }
 
+/* Block until one more byte comes into the ring than is there now, or the client goes
+ * away (ndmonlib ConsoleIO wait_for_new_input: a read that waits for a whole line has
+ * already seen the bytes in the ring). 1 = a new byte came. */
+static int in_wait_new(void) {
+    pthread_mutex_lock(&g_in_mtx);
+    const int head = g_in_head;
+    while (g_in_head == head && g_connected && !g_shutdown) {
+        pthread_cond_wait(&g_in_cond, &g_in_mtx);
+    }
+    int a = (g_in_head != head);
+    pthread_mutex_unlock(&g_in_mtx);
+    return a;
+}
+
 /* Byte-exact TX trace, gated by env ND500X_TELNET_TXLOG. Logs every byte we
  * hand to send() as hex to stderr, so it can be diffed against the terminal
  * client's RECEIVE log to prove (or rule out) transport byte loss. */
@@ -245,6 +259,7 @@ static int tel_read_char(void* ctx) {
 }
 static bool tel_char_avail(void* ctx) { (void)ctx; return in_available() != 0; }
 static int tel_wait_input(void* ctx) { (void)ctx; return in_wait(); }
+static int tel_wait_new_input(void* ctx) { (void)ctx; return in_wait_new(); }
 static int tel_peek_char(void* ctx) { (void)ctx; return in_peek(); }
 /* 13B ClearInBuffer: the bytes in the ring were typed at the remote terminal and not
  * read yet, so they are dropped (never blocks: only what is there now). */
@@ -288,6 +303,7 @@ static ConsoleIO g_tel_console = {
     .peek_char = tel_peek_char,
     .discard_typeahead = tel_discard_typeahead,
     .peek_waiting = tel_peek_waiting,
+    .wait_for_new_input = tel_wait_new_input,
 };
 
 ConsoleIO* nd500x_telnet_console(void) { return &g_tel_console; }
