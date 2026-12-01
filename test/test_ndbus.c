@@ -5582,6 +5582,110 @@ static void port_post_dmem(NdbusPool *pool, uint16_t micfu, uint32_t logical,
     (void)ndbus_pool_write16(pool, MBX_MSG + NDBUS_MSG_X5CPU * 2u, x5cpu);
 }
 
+/* The host's walk for a failed DMEMRD/DMEMWR: says whether it found a page fault. */
+static int      s_fault_calls;
+static bool     s_fault_found;
+static int      s_fault_is_write;
+static uint32_t s_fault_logical;
+static uint32_t s_fault_count;
+
+static bool port_find_data_fault(void *ctx, uint32_t logical, uint32_t count, int is_write,
+                                 NdbusDataFault *fault)
+{
+    (void)ctx;
+    s_fault_calls++;
+    s_fault_logical  = logical;
+    s_fault_count    = count;
+    s_fault_is_write = is_write;
+    if (!s_fault_found)
+    {
+        return false;
+    }
+    fault->logical_address  = logical + 1u;
+    fault->mms_status       = is_write ? 0xA000000Fu : 0x8000000Fu;
+    fault->physical_segment = 12u;
+    return true;
+}
+
+/*
+ * A DMEMRD or DMEMWR on a page that is not in memory answers 5ERANSWER with TRAPN
+ * 46B and the page-fault part of the trap record (fault address 17B-20B, physical
+ * segment 21B, MMS status 22B-23B), so SINTRAN's DECOERRMESS starts the swapper
+ * for that page (MP-P2-N500.NPL 135240-135367). The request's own fields (N500A,
+ * N100A, NRBYT, 5DITN, words 7B-14B) are kept: SINTRAN sends the same message again
+ * after the swap (135654-135670). nd-lang BUGS.md P15: without this TRAPN kept an
+ * older stop's 46B, the swapper was asked for a page that was there, and COBOL-85
+ * K01's first MON 162B was read again for ever.
+ */
+static void test_port_dmem_page_fault(void)
+{
+    NdbusPool   pool;
+    NdbusFabric fabric;
+    NdbusNd5000 nd;
+    port_open(&pool, &fabric, &nd);
+    nd.servicer.host.read_nd500_data_bytes  = port_read_data;
+    nd.servicer.host.write_nd500_data_bytes = port_write_data;
+    nd.servicer.host.load_named_process     = port_load_named_process;
+    nd.servicer.host.find_data_fault        = port_find_data_fault;
+    s_fault_calls = 0;
+
+    const uint32_t logical = 0x08002F5Au;          /* the address COBOL-85 K01 read */
+    const uint32_t buffer  = MBX_BASE + 0x2400u;
+
+    /* Read: the host read fails, the walk finds the page fault. */
+    s_port_read_ok = false;
+    s_fault_found  = true;
+    port_post_dmem(&pool, NDBUS_MICFU_DMEMRD, logical, buffer, 2u, 0u, 1u);
+    (void)ndbus_pool_write16(&pool, MBX_MSG + NDBUS_MSG_TRAPN * 2u, 0x1234u);
+    CHECK(ndbus_nd5000_service_mailbox(&nd) &&
+              mbx_msg_status(&pool) == NDBUS_N5STA_ERROR_ANSWER,
+          "a DMEMRD on a missing page answers 5ERANSWER(4)");
+    CHECK(s_fault_calls == 1 && s_fault_logical == logical && s_fault_count == 2u &&
+              s_fault_is_write == 0,
+          "the host walked the read's own bytes, as a read");
+    CHECK(mbx_read(&pool, MBX_MSG + NDBUS_MSG_TRAPN * 2u) == NDBUS_TRAP_PAGE_FAULT,
+          "TRAPN (16B) is 46B, so DECOERRMESS goes to the swapper");
+    CHECK(mbx_read(&pool, MBX_MSG + 0x0Fu * 2u) == 0x0800u &&
+              mbx_read(&pool, MBX_MSG + 0x10u * 2u) == 0x2F5Bu,
+          "the fault address is in 17B-20B");
+    CHECK(mbx_read(&pool, MBX_MSG + 0x11u * 2u) == 12u, "the physical segment in 21B");
+    CHECK(mbx_read(&pool, MBX_MSG + 0x12u * 2u) == 0x8000u &&
+              mbx_read(&pool, MBX_MSG + 0x13u * 2u) == 0x000Fu,
+          "the MMS status in 22B-23B");
+    CHECK(mbx_read(&pool, MBX_MSG + NDBUS_MSG_N500A * 2u) == 0x0800u &&
+              mbx_read(&pool, MBX_MSG + NDBUS_MSG_SWRST * 2u) == 0x2F5Au &&
+              mbx_read(&pool, MBX_MSG + NDBUS_MSG_STOPR * 2u) == 0u &&
+              mbx_read(&pool, MBX_MSG + NDBUS_MSG_NUMPA * 2u) == (uint16_t)buffer &&
+              mbx_read(&pool, MBX_MSG + NDBUS_MSG_MCNO * 2u) == 2u &&
+              mbx_read(&pool, MBX_MSG + NDBUS_MSG_MSWMC * 2u) == 0u,
+          "N500A, N100A, NRBYT and 5DITN are kept for the same message sent again");
+    CHECK(nd.servicer.dmem_page_faults == 1u, "one page fault counted");
+
+    /* Read: the walk finds no page fault - declined as before, TRAPN not touched. */
+    s_fault_found = false;
+    port_post_dmem(&pool, NDBUS_MICFU_DMEMRD, logical, buffer, 2u, 0u, 1u);
+    (void)ndbus_pool_write16(&pool, MBX_MSG + NDBUS_MSG_TRAPN * 2u, 0x1234u);
+    CHECK(ndbus_nd5000_service_mailbox(&nd) &&
+              mbx_msg_status(&pool) == NDBUS_N5STA_ERROR_ANSWER &&
+              mbx_read(&pool, MBX_MSG + NDBUS_MSG_TRAPN * 2u) == 0x1234u,
+          "with no page fault found the read is declined and TRAPN is not written");
+    s_port_read_ok = true;
+
+    /* Write: the same, walked as a write. */
+    s_port_write_ok = false;
+    s_fault_found   = true;
+    port_post_dmem(&pool, NDBUS_MICFU_DMEMWR, logical, buffer, 2u, 0u, 1u);
+    CHECK(ndbus_nd5000_service_mailbox(&nd) &&
+              mbx_msg_status(&pool) == NDBUS_N5STA_ERROR_ANSWER &&
+              mbx_read(&pool, MBX_MSG + NDBUS_MSG_TRAPN * 2u) == NDBUS_TRAP_PAGE_FAULT &&
+              mbx_read(&pool, MBX_MSG + 0x12u * 2u) == 0xA000u,
+          "a DMEMWR on a missing page answers 5ERANSWER with TRAPN 46B and a write status");
+    CHECK(s_fault_is_write == 1, "the host walked it as a write");
+    s_port_write_ok = true;
+
+    port_close(&pool, &nd);
+}
+
 /* Item 1, read half. Mirrors Nd500MicrocodeServicer.cs:2748-2991. */
 static void test_port_dmemrd(void)
 {
@@ -6173,6 +6277,7 @@ static void test_reference_port(void)
 
     test_port_dmemrd();
     test_port_dmemwr();
+    test_port_dmem_page_fault();
     test_port_mon_value_slot_skip();
     test_port_dispatch_answers();
     test_port_trapped_restart_keeps_micfu();

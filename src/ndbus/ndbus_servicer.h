@@ -331,6 +331,17 @@ bool ndbus_micfu_is_start_class(uint16_t micfu);
  *  (nd100x BUGS.md P2). */
 #define NDBUS_SERVICER_CPU_PARAMETER_DEFAULT 0x0038u
 
+/**
+ * @brief The page fault a DMEMRD (10B) or DMEMWR (11B) ran into, as the host's
+ *        MMU walk recorded it. Filled by NdbusServicerHost.find_data_fault.
+ */
+typedef struct NdbusDataFault
+{
+    uint32_t logical_address;   /**< the first byte whose page is not there */
+    uint32_t mms_status;        /**< memory-management status word, the trap-stop form */
+    uint16_t physical_segment;  /**< the physical segment the walk used */
+} NdbusDataFault;
+
 /** @brief What the servicer needs from whoever owns the shared memory. */
 typedef struct NdbusServicerHost
 {
@@ -444,6 +455,38 @@ typedef struct NdbusServicerHost
      * @return true only when every byte was written.
      */
     bool (*write_nd500_data_bytes)(void *ctx, uint32_t logical_address, const uint8_t *source, uint32_t count);   /* C# TryWriteDataBytes */
+
+    /**
+     * After a DMEMRD or DMEMWR whose read or write failed: walk the same bytes
+     * through the loaded process's data MMU as the transfer does, and report the
+     * first PAGE FAULT (trap 46B) the walk meets.
+     *
+     * WHY: SINTRAN treats a page fault in these two transfers as an ordinary page
+     * fault. DECOERRMESS (MP-P2-N500.NPL 135240-135273) takes an error answer
+     * (N5STA = 4) whose TRAPN is 46B and whose MICFU is 3RMED (10B) or 3WMED
+     * (11B) to ITRAPDECODER, which tags the message and starts the swapper
+     * (135336-135367); after the swapper's OK, SWPDECODER sends the same message
+     * again (135654-135670). So the answer must carry the fault for the swapper
+     * to bring the page in. Without it TRAPN still holds an older stop's 46B,
+     * the swapper is asked for a page that is already there, and the same
+     * request comes back for ever (COBOL-85 K01's first MON 162B, nd-lang
+     * BUGS.md P15).
+     *
+     * The walk raises a trap inside the host's CPU; the host must clear it again
+     * and leave the named process parked exactly as it was.
+     *
+     * May be NULL, which means the transfer is declined as before.
+     *
+     * @param ctx      The owner.
+     * @param logical  ND-500 logical data address of the first byte of the transfer.
+     * @param count    How many bytes the transfer has.
+     * @param is_write 1 for DMEMWR, 0 for DMEMRD.
+     * @param fault    Filled when the walk found a page fault.
+     * @return true when a page fault was found and fault is filled; false when
+     *         every byte translates or the walk stopped on another trap.
+     */
+    bool (*find_data_fault)(void *ctx, uint32_t logical, uint32_t count, int is_write,
+                            NdbusDataFault *fault);
 
     /**
      * Asked by the queue walk before it serves each message. True means the CPU
@@ -621,6 +664,7 @@ typedef struct NdbusServicer
     unsigned long logical_copies_refused;
     uint32_t dmemrd_seen;    /**< 10B DMEMRD messages that reached perform_dmemrd() */
     uint32_t dmemrd_served;  /**< ... of those, answered ANSWER with bytes moved */
+    uint32_t dmem_page_faults; /**< DMEMRD/DMEMWR answered 5ERANSWER with a 46B record */
     uint32_t dmemwr_seen;    /**< 11B DMEMWR messages that reached perform_dmemwr() */
     uint32_t dmemwr_served;  /**< ... of those, answered ANSWER with bytes moved */
 

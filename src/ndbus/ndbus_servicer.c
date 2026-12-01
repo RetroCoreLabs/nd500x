@@ -846,6 +846,67 @@ static bool decline_dmem(NdbusServicer *sv, const char *kind, const DmemRequest 
 }
 
 /**
+ * A DMEMRD or DMEMWR whose bytes did not all translate: when the host's walk finds
+ * a page fault, write it into the message for SINTRAN and the swapper, and decline.
+ *
+ * WHAT SINTRAN DOES WITH IT (MP-P2-N500.NPL): DECOERRMESS 135240-135273 reads
+ * TRAPN and MICFU of an error answer; 46B with 3RMED or 3WMED goes to
+ * ITRAPDECODER, which writes MSWPFAULT into TRAPN and starts the swapper with the
+ * message's address (135336-135367). After the swapper's OK answer SWPDECODER
+ * marks the same message MSGN500 again and activates it (135654-135670): the
+ * transfer is made again from the same fields.
+ *
+ * WHICH WORDS ARE WRITTEN: TRAPN (16B) := 46B and the page-fault part of the
+ * trap record, fault logical address (17B-20B), physical segment (21B) and MMS
+ * status (22B-23B), the layout answer_trap_stop_locked writes for a process
+ * stopped on 46B. STOPR (11B) and the two saved P's (12B-15B) of that record are
+ * NOT written here: in a DMEMRD/DMEMWR those words are N100A, NRBYT and 5DITN,
+ * SINTRAN sends the message again without setting them again (SWPDECODER sets
+ * them again only for 3WMONCO, 135641-135652), and no process stopped here, so
+ * there is no P to report. That choice is read from SINTRAN's code, not from a
+ * manual: ND-05.012.01 section 13.5/13.6 lists the fields of the two transfers
+ * and says nothing about a fault in them.
+ *
+ * The process the message names stays stopped where it was (on its monitor
+ * call), so nothing about its stop kind changes.
+ *
+ * @return true when the record was written (the caller answers 5ERANSWER).
+ */
+static bool note_dmem_page_fault(NdbusServicer *sv, uint32_t msg_byte, const char *kind,
+                                 const DmemRequest *rq, int is_write)
+{
+    if (sv->host.find_data_fault == NULL)
+    {
+        return false;
+    }
+
+    NdbusDataFault fault;
+    memset(&fault, 0, sizeof fault);
+    if (!sv->host.find_data_fault(sv->host.ctx, rq->logical, rq->count, is_write, &fault))
+    {
+        return false;
+    }
+
+    (void)write16(sv, msg_word(msg_byte, NDBUS_MSG_TRAPN), NDBUS_TRAP_PAGE_FAULT);
+    (void)write16(sv, msg_word(msg_byte, 0x0Fu), (uint16_t)(fault.logical_address >> 16u));
+    (void)write16(sv, msg_word(msg_byte, 0x10u), (uint16_t)(fault.logical_address & 0xFFFFu));
+    (void)write16(sv, msg_word(msg_byte, 0x11u), fault.physical_segment);
+    (void)write16(sv, msg_word(msg_byte, 0x12u), (uint16_t)(fault.mms_status >> 16u));
+    (void)write16(sv, msg_word(msg_byte, 0x13u), (uint16_t)(fault.mms_status & 0xFFFFu));
+    sv->dmem_page_faults++;
+
+    char line[200];
+    (void)snprintf(line, sizeof line,
+                   "mailbox %s page fault: X5CPU=%u N500A=0x%08X NRBYT=%u - fault at 0x%08X "
+                   "psn=%u mms=0x%08X, answered 5ERANSWER with TRAPN 46B",
+                   kind, (unsigned)rq->x5cpu, (unsigned)rq->logical, (unsigned)rq->count,
+                   (unsigned)fault.logical_address, (unsigned)fault.physical_segment,
+                   (unsigned)fault.mms_status);
+    servicer_log(sv, line);
+    return true;
+}
+
+/**
  * 10B DMEMRD (SINTRAN's 3RMED): ND-500 data memory -> the ND-100 buffer.
  * Ported from Nd500MicrocodeServicer.cs:2748-2991, rule for rule and in its order.
  *
@@ -897,6 +958,10 @@ static bool perform_dmemrd(NdbusServicer *sv, uint32_t msg_byte)
     uint8_t buffer[NDBUS_MON_INLINE_MAX_BYTES];
     if (!sv->host.read_nd500_data_bytes(sv->host.ctx, rq.logical, buffer, rq.count))
     {
+        if (note_dmem_page_fault(sv, msg_byte, "DMEMRD", &rq, 0))
+        {
+            return false;
+        }
         return decline_dmem(sv, "DMEMRD", &rq, "the host's data read failed");
     }
 
@@ -1003,6 +1068,10 @@ static bool perform_dmemwr(NdbusServicer *sv, uint32_t msg_byte)
 
     if (!sv->host.write_nd500_data_bytes(sv->host.ctx, rq.logical, buffer, rq.count))
     {
+        if (note_dmem_page_fault(sv, msg_byte, "DMEMWR", &rq, 1))
+        {
+            return false;
+        }
         return decline_dmem(sv, "DMEMWR", &rq, "the host's data write failed");
     }
 
