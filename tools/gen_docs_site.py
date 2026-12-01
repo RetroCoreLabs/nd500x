@@ -93,6 +93,7 @@ SECTIONS = [
         "docker/README.md",
         "docs/INIT_SCRIPT_FORMAT.md",
         "docs/SINTRAN-SHELL-SPEC.md",
+        "docs/RUN-PROGRAM-LIBRARY.md",
         "docs/NC_INTERACTIVE_COMMANDS.md",
         "docs/RUN_500_SH_CONFIG_RECONSTRUCTION.md",
         "docs/PATH_CONVENTIONS.md",
