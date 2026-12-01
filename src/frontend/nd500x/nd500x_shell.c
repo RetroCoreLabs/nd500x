@@ -1221,23 +1221,33 @@ static char* shell_ahead_line(void) {
     return NULL;
 }
 
-/* The bytes taken back with no line end among them: put them in front of the line the
- * shell then read from standard input. */
-static char* shell_reclaim_pushback(char* line) {
+/* The bytes taken back with no line end among them, without the CR or LF a program's
+ * last line left in front: they are the start of the next command line. Copied to out
+ * (NUL-ended) and removed; returns how many. */
+static size_t shell_take_ahead_start(char* out, size_t n) {
     size_t skip = 0;
     while (skip < g_shell_ahead_len && (g_shell_ahead[skip] == '\r' || g_shell_ahead[skip] == '\n')) skip++;
     size_t k = g_shell_ahead_len - skip;
+    if (k > n - 1) k = n - 1;
+    memcpy(out, g_shell_ahead + skip, k);
+    out[k] = '\0';
     g_shell_ahead_len = 0;
-    if (k == 0 || !line) return line;
-
-    size_t n = strlen(line);
-    char* joined = (char*)malloc(k + n + 1);
-    if (!joined) return line;              /* out of memory: the bytes are lost, the line is not */
-    memcpy(joined, g_shell_ahead + skip, k);
-    memcpy(joined + k, line, n + 1);
-    free(line);
-    return joined;
+    return k;
 }
+
+#ifdef HAVE_READLINE
+/* readline starts its line with these bytes (rl_startup_hook), so they are echoed after
+ * the prompt and can be edited like keys typed there. Without it the shell ran the whole
+ * line but echoed only what readline read itself: EXIT typed while a program ran showed
+ * as "@XIT", CPU-STAT then FILES as "@ILES". */
+static char g_rl_start[8192];
+static int shell_rl_insert_start(void) {
+    if (g_rl_start[0]) rl_insert_text(g_rl_start);
+    g_rl_start[0] = '\0';
+    rl_startup_hook = NULL;
+    return 0;
+}
+#endif
 
 static char* shell_readline(const char* prompt) {
     if (g_use_telnet) {
@@ -1259,17 +1269,24 @@ static char* shell_readline(const char* prompt) {
         }
     }
 #ifdef HAVE_READLINE
-    char* line = shell_reclaim_pushback(readline(prompt));
+    if (shell_take_ahead_start(g_rl_start, sizeof g_rl_start) > 0)
+        rl_startup_hook = shell_rl_insert_start;
+    char* line = readline(prompt);
     if (line && *line) add_history(line);
     return line;
 #else
     static char buf[1024];
+    size_t k = shell_take_ahead_start(buf, sizeof buf);
     fputs(prompt, stdout);
+    fputs(buf, stdout);                 /* the start of the line, echoed as typed */
     fflush(stdout);
-    if (!fgets(buf, sizeof(buf), stdin)) return NULL;
+    if (!fgets(buf + k, (int)(sizeof(buf) - k), stdin)) {
+        if (k == 0) return NULL;
+        fputs("\n", stdout);
+    }
     size_t n = strlen(buf);
     if (n && buf[n-1] == '\n') buf[n-1] = '\0';
-    return shell_reclaim_pushback(strdup(buf));
+    return strdup(buf);
 #endif
 }
 

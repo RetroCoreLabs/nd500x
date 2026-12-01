@@ -740,3 +740,21 @@ foreach(_t IN LISTS _test_dir_targets)
         target_link_libraries(${_t} PRIVATE nd500x_warnings)
     endif()
 endforeach()
+
+# The shell echoes the typed-ahead start of a command line (shell_typeahead.cmake). Needs the
+# real CPU-STAT:DOM (SINTRAN III VSX/500 L system program, not in this repository) and the
+# USERS.JSON of its root: from ND500X_CPU_STAT_DOM, else the SYSTEM folder of ~/ND500USERS;
+# skipped when not there.
+set(ND500X_CPU_STAT_DOM "$ENV{HOME}/ND500USERS/SYSTEM/CPU-STAT.DOM"
+    CACHE FILEPATH "CPU-STAT:DOM for the shell type-ahead test")
+get_filename_component(_cpustat_dir "${ND500X_CPU_STAT_DOM}" DIRECTORY)
+get_filename_component(_cpustat_root "${_cpustat_dir}" DIRECTORY)
+if(EXISTS ${ND500X_CPU_STAT_DOM} AND EXISTS ${_cpustat_root}/USERS.JSON)
+    add_test(NAME shell_typeahead
+             COMMAND ${CMAKE_COMMAND} -DND500X=$<TARGET_FILE:nd500x>
+                     -DDOM=${ND500X_CPU_STAT_DOM}
+                     -DUSERS=${_cpustat_root}/USERS.JSON
+                     -DWORK=${CMAKE_BINARY_DIR}/shell_typeahead
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_typeahead.cmake)
+    set_tests_properties(shell_typeahead PROPERTIES TIMEOUT 90)
+endif()
