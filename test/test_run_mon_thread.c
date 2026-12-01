@@ -299,7 +299,11 @@ int main(void) {
     mkdir(dir, 0755);
     make_domains(dir, descp, sizeof descp);
 
-    /* SINTRAN state in the temporary folder, so the scratch file lands there. */
+    /* SINTRAN state in the temporary folder, so the scratch file lands there. mon_init opens
+     * the scratch file before the root is set, under the working folder: work in the
+     * temporary folder so nothing is left behind. */
+    char cwd[600];
+    if (!getcwd(cwd, sizeof cwd) || chdir(root) != 0) { perror("chdir"); return 1; }
     mon_init();
     mon_config_set_sintran_root(root);
     Nd500MonGlue start_glue;
@@ -376,6 +380,7 @@ int main(void) {
     pthread_join(mon_tid, NULL);
     nd500_run_machine_stop(&g_machine, &g_cpu);
 
+    if (chdir(cwd) != 0) perror("chdir");
     char cmd[700];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
     if (system(cmd) != 0) fprintf(stderr, "could not remove %s\n", root);
