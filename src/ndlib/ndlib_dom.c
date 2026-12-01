@@ -569,20 +569,6 @@ static int olddom_strieq(const char* a, const char* b) {
     return *a == '\0' && *b == '\0';
 }
 
-/* Segment number from a use bitmap: the index of its single set bit.
- * Returns -1 for zero and -2 for more than one bit. */
-static int olddom_bitmap_segno(uint32_t bm) {
-    if (bm == 0) return -1;
-    int seg = -1;
-    for (int i = 0; i < 32; i++) {
-        if (bm & (1u << i)) {
-            if (seg >= 0) return -2;
-            seg = i;
-        }
-    }
-    return seg;
-}
-
 /* Directory part of a path (no trailing slash); "." when there is none. */
 static void olddom_dirname(const char* path, char* out, size_t n) {
     const char* last = NULL;
@@ -644,6 +630,142 @@ static void olddom_write32(uint8_t* p, uint32_t v) {
     p[2] = (uint8_t)(v >> 8);  p[3] = (uint8_t)v;
 }
 
+/* The segment number of a segment entry: the word at byte 86, program segment in bits 15-11,
+ * data segment in bits 10-6. Read from the DESCRIPTION-FILE:DESC of HD00_imaged.img user
+ * DOMAIN-USER (2026-12-01): in all 12 entries the number is the one the domain's use bitmaps
+ * name (LINKAGE-LOAD-H02 22, FORTRAN-LIB-K02 30, WP-DUMMY-ENCRYPT 3, WP-PRINT-N08 2, the
+ * others 1), and the two numbers are the same in every entry. */
+#define OLDDOM_SEGNO_OFFSET 86
+/* An element of the list at DESC_SEGMENT_ADDSGELEM_OFFSET: a segment of another domain this
+ * one uses. Bytes 0-3 the file position of that segment's entry, bytes 6-7 its program segment
+ * number here in bits 15-11 (bits 10-6 are 0: 1800H and 0800H); the data segment number is the
+ * other entry's own, which is the same number there. Read from the same DESC: WP-500-N08 (own segment 1,
+ * use bitmaps 0AH) has one element naming WP-DUMMY-ENCRYPT's entry as segment 3, WP-PRINT-N08
+ * (own 2, bitmaps 06H) one naming WP-500-N08's entry as segment 1; the next element is zero.
+ * Bytes 4-5 (0186H and 0102H) are not understood. The list ends at a zero position. */
+#define OLDDOM_ADD_SEGNO_OFFSET 6
+#define OLDDOM_MAX_SEGS (2 * ND500_MAX_SEGMENTS)
+/* The word at byte 58 (SEGTYPE in the manual). Bit 20B is set on every entry named ...-COM,
+ * ...-COMMON or ...-FIX of HD00_imaged.img users SIB2-500 (11 entries): PSIZE 0, no :PSEG
+ * file, and data files that do not follow DLB+DSIZE+1 (SIB-MAIN-COM-F04:DSEG 0 bytes for DSIZE
+ * 22AF4H, SIB2A-COMMON:DSEG DSIZE+1 bytes with DLB 4). How SINTRAN loads them is not known,
+ * so such a segment is refused by name. */
+#define OLDDOM_FLAGS_OFFSET 58
+#define OLDDOM_FLAG_NOT_UNDERSTOOD 020u
+/* Bit 4B of the same word: set on the entries of the DESC's own user, clear on the copies a
+ * DESC holds of other users' entries (DIALOG-SYS: WP-500-N08 154001B, SIBAS-LIBRARY-F
+ * 154401B; at home 154005B and 154405B). A copy keeps its element list, whose positions are
+ * in the other user's DESC (SIBAS-LIBRARY-F's copy points at 43000B, no entry in
+ * DIALOG-SYS's DESC), so elements are followed for own entries only. Read from the DESC files
+ * of HD00_imaged.img users DOMAIN-USER, SIB2-500 and DIALOG-SYS (2026-12-01). */
+#define OLDDOM_FLAG_OWN 04u
+
+typedef struct {
+    uint32_t entry;   /* file position of the segment entry */
+    int segno;        /* the segment number in this domain */
+    int other;        /* 1: the segment of another domain or another user */
+} OldDomSeg;
+
+static int olddom_word_segno(uint16_t w, int* pno, int* dno) {
+    *pno = (w >> 11) & 31;
+    *dno = (w >> 6) & 31;
+    return *pno == *dno;
+}
+
+/* The domain's segments, following its own entry chain from `link` and the elements each
+ * entry lists. Anything that does not fit the layout above is refused by name. */
+static int olddom_collect(const uint8_t* desc, uint32_t desc_size, uint32_t link,
+                          OldDomSeg* segs, int* nsegs, const char* desc_path,
+                          const char* domain_name, char* err, size_t err_len) {
+    uint32_t seen = 0;
+    int guard = 0;
+    while (link != 0) {
+        if (link + DESC_SEGMENT_ENTRY_SIZE > desc_size || ++guard > ND500_MAX_SEGMENTS) {
+            olddom_err(err, err_len, "%s: domain %s: segment entry chain broken at 0x%08X",
+                       desc_path, domain_name, link);
+            return -1;
+        }
+        const uint8_t* e = desc + link;
+        int pno, dno;
+        if (desc_read16(e + OLDDOM_FLAGS_OFFSET) & OLDDOM_FLAG_NOT_UNDERSTOOD) {
+            char sn[DESC_SEGMENT_SNAME_SIZE + 1];
+            olddom_name(e + DESC_SEGMENT_SNAME_OFFSET, DESC_SEGMENT_SNAME_SIZE, sn, sizeof sn);
+            olddom_err(err, err_len, "%s: domain %s: segment %s has flag 20B in its type word "
+                       "(a data segment without program part, like the ...-COMMON segments); "
+                       "how SINTRAN loads it is not known", desc_path, domain_name, sn);
+            return -1;
+        }
+        if (!olddom_word_segno(desc_read16(e + OLDDOM_SEGNO_OFFSET), &pno, &dno)) {
+            olddom_err(err, err_len, "%s: domain %s: segment entry at 0x%08X has program segment "
+                       "%d and data segment %d (different numbers not seen in any DESC)",
+                       desc_path, domain_name, link, pno, dno);
+            return -1;
+        }
+        if (seen & (1u << pno)) {
+            olddom_err(err, err_len, "%s: domain %s names segment %d twice", desc_path,
+                       domain_name, pno);
+            return -1;
+        }
+        seen |= 1u << pno;
+        const int own = (desc_read16(e + OLDDOM_FLAGS_OFFSET) & OLDDOM_FLAG_OWN) != 0;
+        segs[(*nsegs)++] = (OldDomSeg){ link, pno, !own };
+        for (int k = 0; own && k < DESC_SEGMENT_MAX_COMMON_SEGMENTS; k++) {
+            const uint8_t* el = e + DESC_SEGMENT_ADDSGELEM_OFFSET + k * DESC_SEGMENT_ADDSGELEM_SIZE;
+            uint32_t other = desc_read32(el);
+            if (other == 0) break;
+            int apno, adno, opno, odno;
+            (void)olddom_word_segno(desc_read16(el + OLDDOM_ADD_SEGNO_OFFSET), &apno, &adno);
+            if (other + DESC_SEGMENT_ENTRY_SIZE > desc_size || adno != 0) {
+                olddom_err(err, err_len, "%s: domain %s: element %d of the entry at 0x%08X is not "
+                           "understood", desc_path, domain_name, k, link);
+                return -1;
+            }
+            /* Seen: the number here is the other entry's own. A different one would put the
+             * segment at another number, which no DESC shows. */
+            if (desc_read16(desc + other + OLDDOM_FLAGS_OFFSET) & OLDDOM_FLAG_NOT_UNDERSTOOD) {
+                olddom_err(err, err_len, "%s: domain %s: the segment of another domain at 0x%08X "
+                           "has flag 20B in its type word; how SINTRAN loads it is not known",
+                           desc_path, domain_name, other);
+                return -1;
+            }
+            int same = olddom_word_segno(desc_read16(desc + other + OLDDOM_SEGNO_OFFSET), &opno, &odno);
+            if (!same || opno != apno || (seen & (1u << apno)) || *nsegs >= OLDDOM_MAX_SEGS) {
+                olddom_err(err, err_len, "%s: domain %s: the segment of another domain at 0x%08X "
+                           "is %d here and %d there, or named twice (not seen)", desc_path,
+                           domain_name, other, apno, opno);
+                return -1;
+            }
+            seen |= 1u << apno;
+            segs[(*nsegs)++] = (OldDomSeg){ other, apno, 1 };
+        }
+        link = desc_read32(e + DESC_SEGMENT_SEGLINK_OFFSET);
+    }
+    return 0;
+}
+
+/* Finds and reads one segment file, checking its size against the entry. */
+static int olddom_read_segment(const char* desc_path, const char* sname, const char* type,
+                               uint64_t want, char* path, size_t pathn, uint8_t** buf,
+                               uint32_t* bytes, char* err, size_t err_len) {
+    if (!olddom_segment_file(desc_path, sname, type, path, pathn)) {
+        olddom_err(err, err_len, "%s: segment file %s:%s not found (looked for %s)",
+                   desc_path, sname, type, path);
+        return -1;
+    }
+    if (olddom_read_file(path, buf, bytes) != 0) {
+        olddom_err(err, err_len, "cannot read %s", path);
+        return -1;
+    }
+    if ((uint64_t)*bytes != want) {
+        olddom_err(err, err_len, "%s is %u bytes but the DESC entry says %llu", path, *bytes,
+                   (unsigned long long)want);
+        free(*buf);
+        *buf = NULL;
+        return -1;
+    }
+    return 0;
+}
+
 int ndlib_load_old_domain(const char* desc_path, const char* domain_name,
                           char* err, size_t err_len) {
     if (err && err_len) err[0] = '\0';
@@ -683,86 +805,88 @@ int ndlib_load_old_domain(const char* desc_path, const char* domain_name,
         free(desc);
         return -1;
     }
-    const uint8_t* sent = desc + seglink;
-    uint32_t next = desc_read32(sent + DESC_SEGMENT_SEGLINK_OFFSET);
-    if (next != 0) {
-        olddom_err(err, err_len, "%s: domain %s has more than one segment entry; "
-                   "only single-segment old-format domains are supported "
-                   "(the per-entry segment number is not decoded)",
-                   desc_path, domain_name);
-        free(desc);
-        return -1;
-    }
-
-    int pseg_no = olddom_bitmap_segno(pbitmap);
-    int dseg_no = olddom_bitmap_segno(dbitmap);
-    if (pseg_no == -2 || dseg_no == -2) {
-        olddom_err(err, err_len, "%s: domain %s uses more than one segment "
-                   "(PSEG use 0x%08X, DSEG use 0x%08X) - not supported",
-                   desc_path, domain_name, pbitmap, dbitmap);
-        free(desc);
-        return -1;
-    }
-    if (pseg_no < 0 && dseg_no < 0) {
+    if (pbitmap == 0 && dbitmap == 0) {
         olddom_err(err, err_len, "%s: domain %s has empty PSEG/DSEG use bitmaps",
                    desc_path, domain_name);
         free(desc);
         return -1;
     }
 
-    char sname[DESC_SEGMENT_SNAME_SIZE + 1];
-    olddom_name(sent + DESC_SEGMENT_SNAME_OFFSET, DESC_SEGMENT_SNAME_SIZE, sname, sizeof sname);
-    uint32_t plb   = desc_read32(sent + DESC_SEGMENT_PLB_OFFSET);
-    uint32_t psize = desc_read32(sent + DESC_SEGMENT_PSIZE_OFFSET);
-    uint32_t dlb   = desc_read32(sent + DESC_SEGMENT_DLB_OFFSET);
-    uint32_t dsize = desc_read32(sent + DESC_SEGMENT_DSIZE_OFFSET);
-    uint64_t want_pseg = DESC_PSEG_FILE_SIZE(plb, psize);
-    uint64_t want_dseg = DESC_DSEG_FILE_SIZE(dlb, dsize);
-
-    /* ---- read the segment files, checking them against the entry ---- */
-    uint8_t* pbuf = NULL; uint32_t pbytes = 0;
-    uint8_t* dbuf = NULL; uint32_t dbytes = 0;
-    char ppath[1024] = "", dpath[1024] = "";
-
-    if (pseg_no >= 0) {
-        if (!olddom_segment_file(desc_path, sname, "PSEG", ppath, sizeof ppath)) {
-            olddom_err(err, err_len, "%s: segment file %s:PSEG not found (looked for %s)",
-                       desc_path, sname, ppath);
-            free(desc);
-            return -1;
-        }
-        if (olddom_read_file(ppath, &pbuf, &pbytes) != 0) {
-            olddom_err(err, err_len, "cannot read %s", ppath);
-            free(desc);
-            return -1;
-        }
-        if ((uint64_t)pbytes != want_pseg) {
-            olddom_err(err, err_len, "%s is %u bytes but the DESC entry says PLB+PSIZE+1 = %llu",
-                       ppath, pbytes, (unsigned long long)want_pseg);
-            free(pbuf); free(desc);
-            return -1;
-        }
+    /* ---- the segments the domain uses: its own entries, then the segments of other
+     * domains its entries name (olddom_collect) ---- */
+    OldDomSeg segs[OLDDOM_MAX_SEGS];
+    int nsegs = 0;
+    if (olddom_collect(desc, desc_size, seglink, segs, &nsegs, desc_path, domain_name,
+                       err, err_len) != 0) {
+        free(desc);
+        return -1;
     }
-    if (dseg_no >= 0) {
-        if (!olddom_segment_file(desc_path, sname, "DSEG", dpath, sizeof dpath)) {
-            olddom_err(err, err_len, "%s: segment file %s:DSEG not found (looked for %s)",
-                       desc_path, sname, dpath);
-            free(pbuf); free(desc);
-            return -1;
+    uint32_t pseen = 0, dseen = 0;
+    for (int i = 0; i < nsegs; i++) {
+        pseen |= 1u << segs[i].segno;
+        dseen |= 1u << segs[i].segno;
+    }
+    /* Every segment of the use bitmaps must be named by an entry. A segment named by an
+     * entry may be absent from one bitmap (a program part without a data part, or the
+     * other way): only the parts the bitmaps name are loaded. */
+    if ((pbitmap & ~pseen) != 0 || (dbitmap & ~dseen) != 0) {
+        olddom_err(err, err_len, "%s: domain %s uses segments no entry names "
+                   "(PSEG use 0x%08X, DSEG use 0x%08X, named 0x%08X)",
+                   desc_path, domain_name, pbitmap, dbitmap, pseen);
+        free(desc);
+        return -1;
+    }
+
+    /* ---- read the segment files, checking them against their entries ---- */
+    char own_sname[DESC_SEGMENT_SNAME_SIZE + 1] = "";
+    char own_path[1024] = "";
+    uint32_t own_pbytes = 0, own_dbytes = 0;
+    int own_segno = -1;
+    uint8_t* pbufs[ND500_MAX_SEGMENTS] = {0};
+    uint8_t* dbufs[ND500_MAX_SEGMENTS] = {0};
+    uint32_t psizes[ND500_MAX_SEGMENTS] = {0};
+    uint32_t dsizes[ND500_MAX_SEGMENTS] = {0};
+    int failed = 0;
+    for (int i = 0; i < nsegs && !failed; i++) {
+        const uint8_t* sent = desc + segs[i].entry;
+        int no = segs[i].segno;
+        char sname[DESC_SEGMENT_SNAME_SIZE + 1];
+        olddom_name(sent + DESC_SEGMENT_SNAME_OFFSET, DESC_SEGMENT_SNAME_SIZE, sname, sizeof sname);
+        uint32_t plb   = desc_read32(sent + DESC_SEGMENT_PLB_OFFSET);
+        uint32_t psize = desc_read32(sent + DESC_SEGMENT_PSIZE_OFFSET);
+        uint32_t dlb   = desc_read32(sent + DESC_SEGMENT_DLB_OFFSET);
+        uint32_t dsize = desc_read32(sent + DESC_SEGMENT_DSIZE_OFFSET);
+        char ppath[1024] = "", dpath[1024] = "";
+        if (pbitmap & (1u << no)) {
+            if (olddom_read_segment(desc_path, sname, "PSEG", DESC_PSEG_FILE_SIZE(plb, psize),
+                                    ppath, sizeof ppath, &pbufs[no], &psizes[no], err, err_len) != 0)
+                failed = 1;
         }
-        if (olddom_read_file(dpath, &dbuf, &dbytes) != 0) {
-            olddom_err(err, err_len, "cannot read %s", dpath);
-            free(pbuf); free(desc);
-            return -1;
+        if (!failed && (dbitmap & (1u << no))) {
+            if (olddom_read_segment(desc_path, sname, "DSEG", DESC_DSEG_FILE_SIZE(dlb, dsize),
+                                    dpath, sizeof dpath, &dbufs[no], &dsizes[no], err, err_len) != 0)
+                failed = 1;
         }
-        if ((uint64_t)dbytes != want_dseg) {
-            olddom_err(err, err_len, "%s is %u bytes but the DESC entry says DLB+DSIZE+1 = %llu",
-                       dpath, dbytes, (unsigned long long)want_dseg);
-            free(pbuf); free(dbuf); free(desc);
-            return -1;
+        if (!failed && !segs[i].other) {
+            if (own_segno < 0) {
+                own_segno = no;
+                snprintf(own_sname, sizeof own_sname, "%s", sname);
+                snprintf(own_path, sizeof own_path, "%s", ppath[0] ? ppath : dpath);
+            }
+            own_pbytes += psizes[no];
+            own_dbytes += dsizes[no];
+        }
+        if (!failed) {
+            nd500_log("OLD-FORMAT Load: %s segment %d%s: %s, PSEG %u bytes, DSEG %u bytes",
+                      domain_name, no, segs[i].other ? " (of another domain)" : "", sname,
+                      psizes[no], dsizes[no]);
         }
     }
     free(desc);
+    if (failed) {
+        for (int i = 0; i < ND500_MAX_SEGMENTS; i++) { free(pbufs[i]); free(dbufs[i]); }
+        return -1;
+    }
 
     /* ---- stage it as a DOM (values as CONVERT-DOMAIN A03 writes them) ---- */
     ndlib_close_dom();
@@ -779,25 +903,35 @@ int ndlib_load_old_domain(const char* desc_path, const char* domain_name,
     olddom_write32(&raw[0xFC],  0x0000001Fu);             /* TEMM2 */
     olddom_write32(&raw[0x100], 0xFFFFFA00u);             /* TEMM1 */
 
-    if (pseg_no >= 0 && pbytes > 0) {
-        uint8_t* part = &raw[OFF_DOM_SEGTAB + pseg_no * SEG_DESC_SIZE];
-        olddom_write32(&part[SEG_OFF_SZ], pbytes);
-        olddom_write32(&part[SEG_OFF_ATT], 0x10002000u);
-        g_dom_file.segment_data[pseg_no] = pbuf;
-        g_dom_file.segment_size[pseg_no] = pbytes;
-        g_dom_file.segment_load_addr[pseg_no] = 0;
-        pbuf = NULL;
+    /* The attribute words are the ones CONVERT-DOMAIN A03 wrote for the one segment of the
+     * converted samples. That a segment of another domain gets the same words is inference:
+     * no converted domain with such a segment was compared. */
+    for (int no = 0; no < ND500_MAX_SEGMENTS; no++) {
+        if (pbufs[no] && psizes[no] > 0) {
+            uint8_t* part = &raw[OFF_DOM_SEGTAB + no * SEG_DESC_SIZE];
+            olddom_write32(&part[SEG_OFF_SZ], psizes[no]);
+            olddom_write32(&part[SEG_OFF_ATT], 0x10002000u);
+            g_dom_file.segment_data[no] = pbufs[no];
+            g_dom_file.segment_size[no] = psizes[no];
+            g_dom_file.segment_load_addr[no] = 0;
+            pbufs[no] = NULL;
+        }
+        if (dbufs[no] && dsizes[no] > 0) {
+            uint8_t* part = &raw[OFF_DOM_SEGTAB + no * SEG_DESC_SIZE + SEG_PART_SIZE];
+            olddom_write32(&part[SEG_OFF_SZ], dsizes[no]);
+            olddom_write32(&part[SEG_OFF_ATT], 0xE1002000u);
+            g_dom_file.data_data[no] = dbufs[no];
+            g_dom_file.data_size[no] = dsizes[no];
+            g_dom_file.data_load_addr[no] = 0;
+            dbufs[no] = NULL;
+        }
+        free(pbufs[no]); free(dbufs[no]);
     }
-    if (dseg_no >= 0 && dbytes > 0) {
-        uint8_t* part = &raw[OFF_DOM_SEGTAB + dseg_no * SEG_DESC_SIZE + SEG_PART_SIZE];
-        olddom_write32(&part[SEG_OFF_SZ], dbytes);
-        olddom_write32(&part[SEG_OFF_ATT], 0xE1002000u);
-        g_dom_file.data_data[dseg_no] = dbuf;
-        g_dom_file.data_size[dseg_no] = dbytes;
-        g_dom_file.data_load_addr[dseg_no] = 0;
-        dbuf = NULL;
-    }
-    free(pbuf); free(dbuf);
+    const char* sname = own_sname;
+    const char* ppath = own_path;
+    const char* dpath = own_path;
+    int pseg_no = own_segno, dseg_no = own_segno;
+    uint32_t pbytes = own_pbytes, dbytes = own_dbytes;
 
     g_dom_file.is_dom = 1;
     g_dom_file.file = NULL;

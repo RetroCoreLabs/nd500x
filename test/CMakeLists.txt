@@ -345,6 +345,11 @@ add_executable(test_segment_autoassign
 )
 target_link_libraries(test_segment_autoassign PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib mon)
 
+add_executable(test_old_domain
+    test_old_domain.c
+)
+target_link_libraries(test_old_domain PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib mon)
+
 add_executable(test_page_bits
     test_page_bits.c
 )
@@ -604,6 +609,7 @@ add_test(NAME double_register COMMAND test_double_register)
 add_test(NAME ents_pending_call_trap COMMAND test_ents_pending_call_trap)
 add_test(NAME page_bits COMMAND test_page_bits)
 add_test(NAME segment_autoassign COMMAND test_segment_autoassign)
+add_test(NAME old_domain COMMAND test_old_domain)
 add_test(NAME rpgu_operand COMMAND test_rpgu_operand)
 add_test(NAME rphs_wphs COMMAND test_rphs_wphs)
 add_test(NAME wext_clock COMMAND test_wext_clock)
