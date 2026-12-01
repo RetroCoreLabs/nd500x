@@ -33,6 +33,11 @@
  * 5. OPCODE ZERO IS TRAP 41B (trap sink attached only).
  *    $RETROCORE/Emulated.HW/ND/CPU/ND500/CpuND500.Execute.cs:796-806.
  *
+ * 7. A PENDING TRAP WHOSE HANDLER PAGE IS NOT IN MEMORY (every lane). The
+ *    handler fetch is an ordinary instruction-fetch page fault with that
+ *    page's own record (ND-05.009.4 pp.51, 67, 68, 75, 76; nd-lang BUGS.md
+ *    P13), not a stop that keeps the previous fault's record.
+ *
  * Every "trap sink attached only" case has a control WITHOUT a sink that pins
  * the free-running behaviour: a free-running nd500x must not change.
  *
@@ -553,6 +558,115 @@ static void test_opcode_zero(Nd500Machine *m, Nd500Cpu *cpu)
     nd500_trap_clear();
 }
 
+/* ---- 7. a pending trap whose handler page is not in memory ---------------
+ *
+ * ND-05.009.4 p.75 (6.5.3.3): a page fault "may be caused by all instructions"
+ * and "is also caused if a memory management table lookup gives zero as
+ * result"; p.76 (6.5.4): IR tells "if there was a page fault on an instruction
+ * or on a data reference". So fetching a handler whose page is absent is an
+ * ordinary INSTRUCTION-fetch page fault, and its record names the handler
+ * page: the fault address, the instruction bit, the walk's fault code and the
+ * physical segment. p.68: the status bit is cleared only "before the trap
+ * handler is entered", and p.51: OTE is cleared "at the ENTT instruction" -
+ * neither happens when the handler is not reached. p.76 (PRT): "as soon as it
+ * becomes active the trap will occur", so PRT stays set for the restart.
+ *
+ * Measured on lane 2 (nd-lang BUGS.md P13): the handler page of LINK-LOAD-ADA
+ * (0x08022E22) was reported with the PREVIOUS fault's code D and physical
+ * segment 14. The stale record below has the same shape. */
+#define SEG_HANDLER      12      /* program segment of the absent handler */
+#define PSN_HANDLER      15u     /* its PST entry is zero */
+#define SEG_HANDLER_IN   13      /* program segment of a handler that is in memory */
+#define PSN_HANDLER_IN   16u
+#define PFN_HANDLER_IN   0x94u
+#define TRAPN_PRT        29u
+#define STALE_INFO       0xDu    /* "0 in PST entry", data side, as on lane 2 */
+#define STALE_FAULT_ADDR 0x18000000u
+#define OLD_INSTR_PC     0x00001FF0u   /* the instruction that ran before */
+
+static void prepare_prt_case(Nd500Machine *m, Nd500Cpu *cpu, uint32_t handler,
+                             int stale_aborted)
+{
+    const uint32_t tha = seg_addr(SEG_READONLY, 0u);
+
+    reset_case(m, cpu, 0);
+    put_be32(m, (PFN_READONLY << PGSHIFT) + (TRAPN_PRT * 4u), handler);
+    cpu->THA = tha;
+    cpu->OTE1 = (uint32_t)TRAP_PRT;
+    cpu->ST1 = (uint32_t)TRAP_PRT;
+    cpu->ST2 = 0u;
+    cpu->cur_instr_pc = OLD_INSTR_PC;
+    cpu->instr_aborted = (uint32_t)stale_aborted;
+    cpu->trap_saved_info = STALE_INFO;
+    cpu->trap_saved_psn = 14u;
+    cpu->trap_saved_fault_addr = STALE_FAULT_ADDR;
+}
+
+static void check_absent_handler_record(Nd500Machine *m, Nd500Cpu *cpu,
+                                        uint32_t handler, const char *lane)
+{
+    char name[160];
+
+    snprintf(name, sizeof(name), "%s: the record names the handler address", lane);
+    CHECK(cpu->trap_saved_fault_addr == handler, name);
+    snprintf(name, sizeof(name), "%s: the record has the handler page's physical segment", lane);
+    CHECK(cpu->trap_saved_psn == PSN_HANDLER, name);
+    snprintf(name, sizeof(name), "%s: the record is an instruction fetch, 0 in PST entry", lane);
+    CHECK(cpu->trap_saved_info == (MMW_INST | MMW_PFZPST), name);
+    snprintf(name, sizeof(name), "%s: the CPU stopped on a page fault", lane);
+    CHECK(m->run_flag == 0 && m->stop_reason == STOP_TRAP_PAGE_FAULT, name);
+    snprintf(name, sizeof(name), "%s: the page fault is charged to the restart P", lane);
+    CHECK(m->stop_addr == INSTR_PC && cpu->PC == INSTR_PC, name);
+    snprintf(name, sizeof(name), "%s: PRT is still set, so the trap comes again", lane);
+    CHECK((cpu->ST1 & (uint32_t)TRAP_PRT) != 0u, name);
+    snprintf(name, sizeof(name), "%s: OTE is not cleared and the handler is not entered", lane);
+    CHECK(cpu->OTE1 == (uint32_t)TRAP_PRT && !cpu->in_trap_handler
+          && cpu->trap_dispatch_pending == 0u, name);
+    snprintf(name, sizeof(name), "%s: the instruction pointer of the last instruction is kept", lane);
+    CHECK(cpu->cur_instr_pc == OLD_INSTR_PC, name);
+}
+
+static void test_absent_trap_handler_page(Nd500Machine *m, Nd500Cpu *cpu)
+{
+    const uint32_t handler = seg_addr(SEG_HANDLER, 0x0E22u);
+    const uint32_t handler_in = seg_addr(SEG_HANDLER_IN, 0x0010u);
+
+    printf("7. a pending trap whose handler page is not in memory\n");
+
+    set_program_cap(m, SEG_HANDLER, PSN_HANDLER);
+    set_pst(m, PSN_HANDLER, PS_AZI, 0u);
+    set_program_cap(m, SEG_HANDLER_IN, PSN_HANDLER_IN);
+    set_pst(m, PSN_HANDLER_IN, PS_AZI, PFN_HANDLER_IN);
+    nd500_bus_write8(m, (PFN_HANDLER_IN << PGSHIFT) + 0x0010u, 0xBCu);   /* ENTT */
+
+    /* With an ND-100 beside the CPU, as nd100x's activation calls it: the
+     * stale abort flag is what the last fault before the park leaves. */
+    (void)nd500_cpu_set_trap_sink(cpu, recording_sink, NULL);
+    prepare_prt_case(m, cpu, handler, 1);
+    check_pending_traps(cpu, cpu->PC);
+    CHECK(sink_calls == 1 && sink_last_trap == TRAPN_PGF && sink_last_pc == INSTR_PC,
+          "sink: the ND-100 is told of one page fault at the restart P");
+    check_absent_handler_record(m, cpu, handler, "sink");
+
+    /* Free-running control: no ND-100, it stops on the same fault. */
+    (void)nd500_cpu_set_trap_sink(cpu, NULL, NULL);
+    prepare_prt_case(m, cpu, handler, 0);
+    check_pending_traps(cpu, cpu->PC);
+    check_absent_handler_record(m, cpu, handler, "no sink");
+
+    /* A handler that IS in memory is still entered, through the same fetch. */
+    prepare_prt_case(m, cpu, handler_in, 0);
+    check_pending_traps(cpu, cpu->PC);
+    CHECK(cpu->PC == handler_in && cpu->trap_dispatch_pending == 1u && cpu->OTE1 == 0u
+          && m->stop_reason == STOP_NONE,
+          "handler in memory: it is entered, OTE cleared, no stop");
+    CHECK(cpu->trap_saved_psn == 14u && cpu->trap_saved_info == STALE_INFO,
+          "handler in memory: no fault record is written");
+    nd500_set_in_trap_handler(cpu, false);
+    cpu->trap_dispatch_pending = 0u;
+    cpu->ST1 = 0u;
+}
+
 int main(void)
 {
     Nd500Machine m;
@@ -605,6 +719,7 @@ int main(void)
     test_zero_capability_in_memory(&m, &cpu);
     test_stop_line_stream(&m, &cpu);
     test_no_trap_after_aborted_instruction(&m, &cpu);
+    test_absent_trap_handler_page(&m, &cpu);
     test_opcode_zero(&m, &cpu);      /* last: it switches the MMU off */
 
     (void)nd500_cpu_set_trap_sink(&cpu, NULL, NULL);

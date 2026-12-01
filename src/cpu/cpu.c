@@ -1526,8 +1526,10 @@ int nd500_cpu_set_trap_sink(Nd500Cpu* cpu,
 /* SET THE TRAP STATE AND STOP, which is how a trap reaches the host on a lane
  * that has one: the sink only RECORDS the raise (mfbus_trap_sink returns 0 by
  * design and says so), and the stop is what the bridge turns into a park and
- * reports to SINTRAN. Factored out of raise_trap's tail so the handler-residency
- * path below can report a fault the same way instead of growing a second copy. */
+ * reports to SINTRAN. Factored out of raise_trap's tail. (The handler-residency
+ * check in invoke_trap_handler used to call it directly; since 2026-12-01 an
+ * absent handler page goes through the walk and raise_trap instead, so its
+ * report carries that page's own fault record.) */
 static void nd500_stop_on_trap(Nd500Cpu* cpu, uint64_t trapBit,
                                uint32_t trapPC, uint32_t dataAddr) {
     nd500_trap_set_state(trapBit, trapPC, dataAddr, NULL);
@@ -2197,51 +2199,84 @@ void invoke_trap_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP) {
         return;
     }
 
-    /* Verify ENTT instruction at handler address (PROG space).
+    /* Fetch the handler's first instruction (PROG space) through the normal
+     * instruction-fetch walk, so that a handler page that is not in memory is an
+     * ordinary instruction-fetch page fault with this page's own record.
      *
-     * WITH A NON-FAULTING PEEK, AND AN ABSENT PAGE IS NOT A BAD HANDLER.
-     * nd500_mmu_translate RAISES a page fault when the handler's own page is not
-     * resident, which is a fault raised while handling a fault: the nested one
-     * overwrites the trap state, the station reports the handler address as the
-     * faulting address, and the retry finds the page still absent.
+     * WHAT THE MANUAL SAYS (ND-05.009.4):
+     *  - p.75, 6.5.3.3: PGF "may be caused by all instructions, and is a signal
+     *    to the I/O processor that another page has to be swapped in"; "Page
+     *    fault is also caused if a memory management table lookup gives zero as
+     *    result". The handler start address goes through that lookup like any
+     *    other program address.
+     *  - p.76, 6.5.4: IR "is used by the paging system microprogram to indicate
+     *    if there was a page fault on an instruction or on a data reference".
+     *    The handler fetch is an instruction reference: MMW_INST in the record.
+     *  - p.68: "Before the trap handler is entered, the status bit causing the
+     *    trap is cleared", and p.51: OTE "is cleared by hardware at the ENTT
+     *    instruction". The handler is not entered here, so the status bit and
+     *    OTE stay as they are and nothing is saved for RETT.
+     *  - p.76, PRT: "If the process is not in the active state, as soon as it
+     *    becomes active the trap will occur." With the bit still set, the trap
+     *    is taken again when the process restarts after the page-in.
+     *  - p.67: the saved P equals trapping P for a trap handled before the
+     *    instruction (it is re-executed), and is the next instruction for one
+     *    handled after it. That is the P the process restarts at, so it is what
+     *    the page fault is charged to.
      *
-     * MEASURED 04-OCT-2026 on PLACE-DOMAIN CPU-STAT, immediately after the
-     * swapper's install loop at 0x08004743 finally ran with a real THA: a page
-     * fault at PC=0x08000012 dispatched to the installed handler for trap 38,
-     * 0x08004924 (0x080047C2 + 29 steps, the loop's own arithmetic, and the
-     * handlers really are ENTT instructions 12 bytes apart from 0x080047C2).
-     * That page was not resident, the byte read as 0x00, this check called it
-     * "No ENTT instruction", cleared the trap bit and returned - so the
-     * instruction retried, faulted identically, and after 500 repeats the
-     * runaway guard halted the CPU. The run then sat for 2300 seconds with
-     * SINTRAN polling MICFU=1B and nothing to run.
+     * WHY. The page-fault record (trap_saved_info, trap_saved_psn,
+     * trap_saved_is_write, trap_saved_fault_addr) is written only by raise_trap,
+     * from what the walk latched. Until 2026-12-01 this check used a
+     * non-faulting peek and stopped with nd500_stop_on_trap, so the record kept
+     * the PREVIOUS fault's values. Measured on lane 2 (nd-lang BUGS.md P13): the
+     * LINK-LOAD-ADA PRT handler 0x08022E22 was reported with code D and physical
+     * segment 14 from an earlier data fault at 0x18000000, the page did not come
+     * in, and SINTRAN ended the program with NO SUCH PAGE after 11 identical
+     * faults.
      *
-     * An absent handler page is an ordinary page fault ON THE HANDLER ADDRESS.
-     * Report that to the sink so the swapper pages it in and the restart finds a
-     * handler; a machine with no sink keeps the old behaviour. */
-    uint32_t paddr_handler = nd500_mmu_peek_space(cpu, handlerAddr, (uint8_t)cpu->CED, 1);
-    if (paddr_handler == 0xFFFFFFFFu) {
-        /* NOT via nd500_offer_trap_to_sink: that helper treats a 0 return as
-         * "declined" and CLEARS the trap state, and on this lane the sink always
-         * returns 0 - it records the raise and the STOP is what the bridge reports.
-         * Offering it there wiped the state and printed a "no sink" line that was
-         * simply untrue, measured 04-OCT-2026. Stop on a page fault naming the
-         * HANDLER address so the swapper pages it in; the retry then finds it. */
-        if (nd500_settings()->traplog)
-            fprintf(stderr, "[TRAP] handler 0x%08X for trap %d is not resident - "
-                            "reporting a page fault on it\n", handlerAddr, trapNumber);
-        /* BOTH STEPS, IN THE ORDER raise_trap USES THEM. The sink RECORDS the
-         * raise - that is what gives the host the trap number to report - and the
-         * stop is what the host turns into a park. Calling only the stop left the
-         * host with nothing recorded: measured 04-OCT-2026, the run went back to
-         * stalling after 68 parks instead of reaching 0x080008F6, because the CPU
-         * stopped and nobody said why. If a sink ever does accept the trap
-         * outright, honour that and do not also stop. */
-        if (nd500_offer_trap_to_sink(cpu, TRAP_PGF, trappingP, handlerAddr)) {
+     * Three pieces of CPU state are set for the walk and put back after it:
+     *  - cur_instr_pc = the restart P. raise_trap charges a page fault to
+     *    cur_instr_pc. At trap entry no instruction is in progress; from
+     *    check_pending_traps after a completed instruction cur_instr_pc still
+     *    names that completed instruction, and restarting there would run it
+     *    twice.
+     *  - instr_aborted = 0. The handler fetch is not one of the aborted
+     *    instruction's own operand accesses, which mmu_raise_page_fault records
+     *    without raising. Left at 1 - by the aborted instruction on the
+     *    non-ignorable path, or by the last fault before a park on the ND-100's
+     *    activation path - the fault would not be raised at all. It is put back
+     *    afterwards: an after-class trap raised inside an instruction lets that
+     *    instruction complete (p.67), so its remaining stores must not be dropped.
+     *  - trap_dispatch_pending = 1. A dispatch is in progress: raise_trap must not
+     *    dispatch the page fault to a local handler from inside this one (PGF is
+     *    fatal, "always reported directly to the I/O processor", p.65). A machine
+     *    with no ND-100 stops on it, as it did before.
+     *
+     * Earlier history of this check, kept because it explains the shape: on
+     * 04-OCT-2026 an absent page read as byte 0x00 and was called "No ENTT
+     * instruction" (PLACE-DOMAIN CPU-STAT, 500 identical retries); the peek that
+     * replaced it reported the fault without a walk, which is the defect above. */
+    uint32_t restartP = (trapBit & (TRAP_AFTER_MASK | TRAP_PRT)) ? cpu->PC : trappingP;
+    uint32_t paddr_handler;
+    {
+        uint32_t saved_cur_instr_pc = cpu->cur_instr_pc;
+        uint32_t saved_instr_aborted = cpu->instr_aborted;
+        uint32_t saved_dispatch_pending = cpu->trap_dispatch_pending;
+        cpu->cur_instr_pc = restartP;
+        cpu->instr_aborted = 0;
+        cpu->trap_dispatch_pending = 1;
+        paddr_handler = nd500_mmu_translate(cpu, handlerAddr, 0, 1);
+        uint32_t faulted = cpu->instr_aborted;
+        cpu->cur_instr_pc = saved_cur_instr_pc;
+        cpu->instr_aborted = saved_instr_aborted;
+        cpu->trap_dispatch_pending = saved_dispatch_pending;
+        if (faulted) {
+            if (nd500_settings()->traplog)
+                fprintf(stderr, "[TRAP] handler 0x%08X for trap %d: its fetch faulted - "
+                                "reported as a page fault, restart P 0x%08X\n",
+                        handlerAddr, trapNumber, restartP);
             return;
         }
-        nd500_stop_on_trap(cpu, TRAP_PGF, trappingP, handlerAddr);
-        return;
     }
     uint8_t byte0 = nd500_bus_read8(cpu->machine, paddr_handler);
     if (byte0 != 0xBC) {
