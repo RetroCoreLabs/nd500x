@@ -1430,32 +1430,32 @@ static void test_mon_1B_inbt_device0_cr_terminated(void) {
 }
 
 /*
- * Test MON 321B UEADM (UEAdministrator) - deprecated, always returns error
+ * Test MON 321B UEADM (UEAdministrator) with a function outside 1 to 8 (the word at the argument
+ * is 0). SINTRAN III VSX/500 L gave the error return with ERRCODE -2 and left the function word
+ * alone (nd-lang probe G321F on lane 2); -2 is not understood, so ndmonlib stops by name
+ * (ndmonlib BUGS.md M33).
  */
 static void test_mon_321B_ueadm_deprecated(void) {
-    printf("\nTesting MON 321B UEADM (deprecated)...\n");
+    printf("\nTesting MON 321B UEADM (function outside 1 to 8)...\n");
     setup();
 
-    /* 321B is deprecated and should always return error 52 */
     MonContext ctx;
     uint32_t args[1] = { 0x1000 };
     setup_mon_context(&ctx, 209, 1, args);  /* 321B = 209 decimal */
+    uint32_t before = ctx.read_word(ctx.cpu, 0x1000);
 
     MonResult result = mon_dispatch(&ctx);
 
-    if (result == MON_ERROR) {
-        TEST_PASS("MON 321B returns error (deprecated)");
+    if (result == MON_ERROR && ctx.halt_requested) {
+        TEST_PASS("MON 321B function 0: stops by name (G321F: ERRCODE -2, not understood)");
     } else {
-        TEST_FAIL("MON 321B returns error (deprecated)", "should fail");
+        TEST_FAIL("MON 321B function 0: stops by name (G321F: ERRCODE -2, not understood)", "did not stop");
     }
 
-    /* Verify error code is 124 (174B Illegal parameter) */
-    if (cpu.I[0] == MON_ERR_ILLEGAL_PARAMETER) {
-        TEST_PASS("MON 321B error code is 124 (illegal parameter)");
+    if (ctx.read_word(ctx.cpu, 0x1000) == before) {
+        TEST_PASS("MON 321B function 0: the function word not written (G321F)");
     } else {
-        char msg[64];
-        snprintf(msg, sizeof(msg), "got %u", cpu.I[0]);
-        TEST_FAIL("MON 321B error code is 124 (illegal parameter)", msg);
+        TEST_FAIL("MON 321B function 0: the function word not written (G321F)", "written");
     }
 
     teardown();
