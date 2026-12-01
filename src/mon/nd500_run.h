@@ -98,6 +98,25 @@ void nd500_run_release(const Nd500RunRequest* req, Nd500Placed* placed);
 Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd500RunResult* res,
                               char* why, size_t whyn);
 
+/* ---- The machine and CPU a program runs on ----------------------------------------------- */
+
+/* The memory `nd500x --shell` gives the machine: 16 MB of physical memory. */
+#define ND500_RUN_MACHINE_MEMORY (16u * 1024u * 1024u)
+
+/* Set up `machine` and `cpu` as `nd500x --shell` does: the monitor-call services first (the
+ * machine sets up the SINTRAN file table through them, machine/io.c), nd500_machine_init with
+ * `mem_size` bytes (0: ND500_RUN_MACHINE_MEMORY), nd500_cpu_init, the glue as the CPU's MON
+ * handler for `glue` (NULL: the console session), nd500_cpu_reset. Everything is in the two
+ * structs the caller owns; the services are one table per process and the same for every
+ * machine. ndmonlib's own mon_init() is not called: it resets the SINTRAN state of the whole
+ * process, which is the caller's to do once. Segment 31 (the MON calls) is set up per program
+ * by the :DOM loader (ndlib_dom_loader.c) when nd500_run_place places a domain. */
+void nd500_run_machine_start(Nd500Machine* machine, Nd500Cpu* cpu, Nd500MonGlue* glue,
+                             uint32_t mem_size);
+
+/* Give back what nd500_run_machine_start took: the CPU's tables, then the machine's memory. */
+void nd500_run_machine_stop(Nd500Machine* machine, Nd500Cpu* cpu);
+
 #ifdef __cplusplus
 }
 #endif

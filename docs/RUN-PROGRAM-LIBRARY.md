@@ -57,3 +57,13 @@ The same change is made in nd100x (its `docs/RUN-PROGRAM-LIBRARY.md`).
 The CPU's `nd500_mon_sintran_call` and the seam header keep their names, so `nd500_indirect.c`,
 `Call.c`, `io.c` and `debug_api.c` are untouched apart from what the header says.
 Several programs at once in one process is not part of this (sintranx phase 1 step 8).
+
+## The machine and CPU as one call (added 2026-12-01, evening)
+
+`nd500_run_machine_start(machine, cpu, glue, mem_size)` in `nd500_run` sets up the
+`Nd500Machine` and `Nd500Cpu` the caller owns exactly as `nd500x --shell` does: the
+monitor-call services, `nd500_machine_init` (0 = `ND500_RUN_MACHINE_MEMORY`, 16 MB),
+`nd500_cpu_init`, `nd500_mon_install` for `glue`, `nd500_cpu_reset`.
+`nd500_run_machine_stop` frees both. The shell uses it. The ndmonlib call `mon_init()` stays with
+the caller, since it resets the SINTRAN state of the whole process; segment 31 is set per
+program by the :DOM loader when `nd500_run_place` places a domain.
