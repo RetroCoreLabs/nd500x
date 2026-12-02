@@ -202,8 +202,8 @@ void nd500_instr_Chain(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             switch (op0->data_len) {
                 case 1: start_address = op0->data[0]; break;
                 case 2: start_address = (uint32_t)((op0->data[0] << 8) | op0->data[1]); break;
-                case 4: start_address = (uint32_t)((op0->data[0] << 24) | (op0->data[1] << 16) |
-                                                    (op0->data[2] << 8) | op0->data[3]); break;
+                case 4: start_address = ((uint32_t)op0->data[0] << 24) | ((uint32_t)op0->data[1] << 16) |
+                                        ((uint32_t)op0->data[2] << 8) | (uint32_t)op0->data[3]; break;
                 default: start_address = 0; break;
             }
         } else {

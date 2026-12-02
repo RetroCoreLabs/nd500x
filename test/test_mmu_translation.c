@@ -767,6 +767,29 @@ int main(void) {
 #undef T13_CHECK
 
     /* ---------------------------------------------------------
+     * TEST 14: read a page-table entry with bit 31 set
+     * Bit 31 is pg_prot (read-only page). nd500_mmu_read_pte joins the four
+     * big-endian bytes into a 32-bit value; each byte must be widened to
+     * uint32_t before the shift, or 0x80 << 24 shifts into the sign bit of a
+     * promoted int (undefined behaviour, reported by -fsanitize=undefined).
+     * --------------------------------------------------------- */
+    printf("Test 14: read-only PTE (bit 31 set)\n");
+    printf("-----------------------------------\n");
+    int t14_failed = 0;
+    {
+        const uint32_t pte_addr = 0x8000u;
+        const uint32_t raw = 0x80000123u;            /* RO, PFN 0x123 */
+        for (uint32_t i = 0; i < 4u; i++) {
+            nd500_bus_write8(&machine, pte_addr + i, (uint8_t)(raw >> (24u - i * 8u)));
+        }
+        PageTableEntry p = nd500_mmu_read_pte(&cpu, pte_addr);
+        int ok = (p.protection == 1) && (p.physical_pfn == 0x123u) && (p.valid == 1);
+        printf("prot=%u pfn=0x%X valid=%u: %s\n\n", (unsigned)p.protection,
+               (unsigned)p.physical_pfn, (unsigned)p.valid, ok ? "PASS" : "FAIL");
+        if (!ok) t14_failed++;
+    }
+
+    /* ---------------------------------------------------------
      * SUMMARY
      * --------------------------------------------------------- */
     printf("===========================================\n");
@@ -777,11 +800,11 @@ int main(void) {
     printf("      during Phase 5 (Memory Bus Integration).\n");
 
     if (t7_failed != 0 || t8_failed != 0 || t9_failed != 0 || t10_failed != 0 ||
-        t11_failed != 0 || t12_failed != 0 || t13_failed != 0) {
+        t11_failed != 0 || t12_failed != 0 || t13_failed != 0 || t14_failed != 0) {
         printf("\n%d check(s) FAILED in Test 7, %d in Test 8, %d in Test 9, %d in Test 10, "
-               "%d in Test 11, %d in Test 12, %d in Test 13\n",
+               "%d in Test 11, %d in Test 12, %d in Test 13, %d in Test 14\n",
                t7_failed, t8_failed, t9_failed, t10_failed, t11_failed, t12_failed,
-               t13_failed);
+               t13_failed, t14_failed);
         return 1;
     }
     return 0;

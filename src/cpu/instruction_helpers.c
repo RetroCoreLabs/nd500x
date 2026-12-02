@@ -1441,8 +1441,8 @@ uint64_t nd500_read_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, 
                 raw_val = (uint16_t)((op->data[0] << 8) | op->data[1]);
                 break;
             case 4:
-                raw_val = (uint32_t)((op->data[0] << 24) | (op->data[1] << 16) |
-                                    (op->data[2] << 8) | op->data[3]);
+                raw_val = ((uint32_t)op->data[0] << 24) | ((uint32_t)op->data[1] << 16) |
+                          ((uint32_t)op->data[2] << 8) | (uint32_t)op->data[3];
                 break;
             case 8:
                 raw_val = ((uint64_t)op->data[0] << 56) | ((uint64_t)op->data[1] << 48) |

@@ -85,8 +85,8 @@ void nd500_instr_Laddr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         switch (op->data_len) {
             case 1: address = op->data[0]; break;
             case 2: address = (op->data[0] << 8) | op->data[1]; break;
-            case 4: address = (op->data[0] << 24) | (op->data[1] << 16) |
-                              (op->data[2] << 8) | op->data[3]; break;
+            case 4: address = ((uint32_t)op->data[0] << 24) | ((uint32_t)op->data[1] << 16) |
+                              ((uint32_t)op->data[2] << 8) | (uint32_t)op->data[3]; break;
             default: address = 0; break;
         }
     } else {

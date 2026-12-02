@@ -1649,7 +1649,7 @@ PageTableEntry nd500_mmu_read_pte(Nd500Cpu* cpu, uint32_t physical_addr) {
     uint8_t b2 = nd500_bus_read8(cpu->machine, physical_addr + 2);
     uint8_t b3 = nd500_bus_read8(cpu->machine, physical_addr + 3);
 
-    uint32_t pte_value = (uint32_t)((b0 << 24) | (b1 << 16) | (b2 << 8) | b3);
+    uint32_t pte_value = ((uint32_t)b0 << 24) | ((uint32_t)b1 << 16) | ((uint32_t)b2 << 8) | (uint32_t)b3;
 
     /* PTE format (ND-500 hardware, struct pte in machine/pte.h, big-endian):
      * [31]   = pg_prot  write protection (PR_RO=0x80000000; 1=read-only)
