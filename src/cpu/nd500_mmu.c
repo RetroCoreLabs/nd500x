@@ -260,12 +260,17 @@ void nd500_mmu_init(Nd500Cpu* cpu) {
     cpu->mmu->program_enabled = 0;
 }
 
+/* Every translation of this CPU and of the others on its memory is dropped. */
+static void mmu_flush(Nd500Cpu* cpu) {
+    if (cpu) nd500_mmu_tlb_flush(cpu->machine ? cpu->machine->share : NULL, cpu->tlb);
+}
+
 // =======================================================
 // DATA MMU CONTROL (DMON/DMOF instructions)
 // =======================================================
 
 void nd500_mmu_enable_data(Nd500Cpu* cpu) {
-    nd500_mmu_tlb_flush();   /* MMU enable state changes every translation */
+    mmu_flush(cpu);   /* MMU enable state changes every translation */
     if (!cpu) return;
     cpu->mmu->data_enabled = 1;
     /* Also set machine->mmu_enabled so data access uses MMU translation */
@@ -279,7 +284,7 @@ void nd500_mmu_enable_data(Nd500Cpu* cpu) {
 }
 
 void nd500_mmu_disable_data(Nd500Cpu* cpu) {
-    nd500_mmu_tlb_flush();   /* MMU enable state changes every translation */
+    mmu_flush(cpu);   /* MMU enable state changes every translation */
     if (!cpu) return;
     cpu->mmu->data_enabled = 0;
     /* Disable machine mmu_enabled only if both program AND data MMU are disabled */
@@ -302,7 +307,7 @@ int nd500_mmu_is_data_enabled(Nd500Cpu* cpu) {
 // =======================================================
 
 void nd500_mmu_enable_program(Nd500Cpu* cpu) {
-    nd500_mmu_tlb_flush();   /* MMU enable state changes every translation */
+    mmu_flush(cpu);   /* MMU enable state changes every translation */
     if (!cpu) return;
     cpu->mmu->program_enabled = 1;
     /* Also set machine->mmu_enabled so instruction decode uses MMU translation */
@@ -316,7 +321,7 @@ void nd500_mmu_enable_program(Nd500Cpu* cpu) {
 }
 
 void nd500_mmu_disable_program(Nd500Cpu* cpu) {
-    nd500_mmu_tlb_flush();   /* MMU enable state changes every translation */
+    mmu_flush(cpu);   /* MMU enable state changes every translation */
     if (!cpu) return;
     cpu->mmu->program_enabled = 0;
     /* Disable machine mmu_enabled only if both program AND data MMU are disabled */
@@ -464,7 +469,7 @@ static uint32_t nd500_mmu_walk_pst(Nd500Cpu* cpu,
     PhysicalSegmentTableEntry pst_entry;
     if (use_guest && cpu->PSTP) {
         uint32_t pa = cpu->PSTP + (uint32_t)psn * 4u;
-        nd500_tlb_note_xlat_page(pa);             /* guest PST - invalidate on write */
+        nd500_tlb_note_xlat_page(cpu->machine->share, pa);             /* guest PST - invalidate on write */
         uint32_t w = ((uint32_t)nd500_bus_read8(cpu->machine, pa)     << 24)
                    | ((uint32_t)nd500_bus_read8(cpu->machine, pa + 1) << 16)
                    | ((uint32_t)nd500_bus_read8(cpu->machine, pa + 2) << 8)
@@ -573,7 +578,7 @@ static uint32_t nd500_mmu_walk_pst(Nd500Cpu* cpu,
             uint32_t pte_addr = page_table_base + (l2_index * 4);  /* Use L2 index */
 
             /* Read PTE from memory */
-            nd500_tlb_note_xlat_page(pte_addr);   /* PS_ASI page table - invalidate on write */
+            nd500_tlb_note_xlat_page(cpu->machine->share, pte_addr);   /* PS_ASI page table - invalidate on write */
             PageTableEntry pte = nd500_mmu_read_pte(cpu, pte_addr);
 
             /* Check if page is present (valid bit must be set) */
@@ -667,7 +672,7 @@ static uint32_t nd500_mmu_walk_pst(Nd500Cpu* cpu,
 
             /* Read L1 PTE using l1_index */
             uint32_t l1_pte_addr = l1_table_base + (l1_index * 4);
-            nd500_tlb_note_xlat_page(l1_pte_addr);  /* PS_ADI L1 table - invalidate on write */
+            nd500_tlb_note_xlat_page(cpu->machine->share, l1_pte_addr);  /* PS_ADI L1 table - invalidate on write */
             PageTableEntry l1_pte = nd500_mmu_read_pte(cpu, l1_pte_addr);
 
             if (!l1_pte.valid) {
@@ -728,7 +733,7 @@ static uint32_t nd500_mmu_walk_pst(Nd500Cpu* cpu,
             uint32_t l2_pte_addr = l2_table_base + (l2_index * 4);
 
             /* Read L2 PTE */
-            nd500_tlb_note_xlat_page(l2_pte_addr);  /* PS_ADI L2 table - invalidate on write */
+            nd500_tlb_note_xlat_page(cpu->machine->share, l2_pte_addr);  /* PS_ADI L2 table - invalidate on write */
             PageTableEntry l2_pte = nd500_mmu_read_pte(cpu, l2_pte_addr);
 
             /* PST47DBG: full walk chain for the shared user-data segment (PSN 47 =
@@ -963,7 +968,7 @@ uint32_t nd500_mmu_translate_domain(Nd500Cpu* cpu, uint32_t virtual_addr, int is
     if (use_guest) {
         uint32_t cap_addr = cpu->DITBASE + (uint32_t)domain * 256u
                           + (is_instruction ? 0u : 64u) + (uint32_t)segment * 2u;
-        nd500_tlb_note_xlat_page(cap_addr);       /* guest DIT - invalidate on write */
+        nd500_tlb_note_xlat_page(cpu->machine->share, cap_addr);       /* guest DIT - invalidate on write */
         capability = (uint16_t)(((uint32_t)nd500_bus_read8(cpu->machine, cap_addr) << 8)
                               |  (uint32_t)nd500_bus_read8(cpu->machine, cap_addr + 1));
     } else {
@@ -1533,7 +1538,7 @@ PhysicalSegmentTableEntry nd500_mmu_get_pst_entry(Nd500Cpu* cpu, int psn) {
 }
 
 void nd500_mmu_set_pst_entry(Nd500Cpu* cpu, int psn, uint8_t index_mode, uint32_t pfn) {
-    nd500_mmu_tlb_flush();   /* shadow-table edit - drop cached translations */
+    mmu_flush(cpu);   /* shadow-table edit - drop cached translations */
     ensure_mmu_tables(cpu);
     if (!cpu->mmu->pst || psn < 0 || psn >= MAX_PST) {
         return;
@@ -1620,7 +1625,7 @@ uint16_t nd500_mmu_get_data_capability(Nd500Cpu* cpu, uint8_t domain, int segmen
 }
 
 void nd500_mmu_set_program_capability(Nd500Cpu* cpu, uint8_t domain, int segment, uint16_t capability) {
-    nd500_mmu_tlb_flush();   /* shadow-table edit - drop cached translations */
+    mmu_flush(cpu);   /* shadow-table edit - drop cached translations */
     if (!cpu->mmu->pcb_table || segment < 0 || segment >= MAXSEG) {
         return;
     }
@@ -1630,7 +1635,7 @@ void nd500_mmu_set_program_capability(Nd500Cpu* cpu, uint8_t domain, int segment
 }
 
 void nd500_mmu_set_data_capability(Nd500Cpu* cpu, uint8_t domain, int segment, uint16_t capability) {
-    nd500_mmu_tlb_flush();   /* shadow-table edit - drop cached translations */
+    mmu_flush(cpu);   /* shadow-table edit - drop cached translations */
     if (!cpu->mmu->pcb_table || segment < 0 || segment >= MAXSEG) {
         return;
     }
@@ -1684,7 +1689,7 @@ PageTableEntry nd500_mmu_read_pte(Nd500Cpu* cpu, uint32_t physical_addr) {
  * Written in big-endian (ND-500 native byte order)
  */
 void nd500_mmu_write_pte(Nd500Cpu* cpu, uint32_t physical_addr, PageTableEntry pte) {
-    nd500_mmu_tlb_flush();   /* shadow-table edit - drop cached translations */
+    mmu_flush(cpu);   /* shadow-table edit - drop cached translations */
     if (!cpu || !cpu->machine) {
         return;
     }
@@ -1763,7 +1768,7 @@ void nd500_mmu_state_restore(Nd500Cpu* cpu, void* blob) {
     if (!cpu || !cpu->mmu) { free(blob); return; }
     /* A nested UECOM run puts back a whole different PST + capability set;
      * every cached translation belongs to the other one. */
-    nd500_mmu_tlb_flush();
+    mmu_flush(cpu);
     MmuStateBlob* b = (MmuStateBlob*)blob;
     if (cpu->mmu->pst)
         memcpy(cpu->mmu->pst, b->pst, MAX_PST * sizeof(PhysicalSegmentTableEntry));

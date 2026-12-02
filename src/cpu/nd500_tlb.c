@@ -26,56 +26,81 @@ unsigned long long g_tlb_hits, g_tlb_misses, g_tlb_flushes;
  * make it a hard error, so say it properly. */
 void nd500_mmu_tlb_stat_install(void);
 
-uint8_t g_nd500_xlat_bm[ND500_TLB_XLAT_PAGES / 8];
-
-/*
- * The registry of attached caches.
- *
- * Kept here rather than reached through Nd500Cpu on purpose: this translation
- * unit deliberately has no dependency beyond stdlib (see the file comment), and
- * the coarse flush callers - machine_loader.c, nd500_phys_alloc.c, debug_api.c -
- * have no CPU pointer in hand at all.
- */
-static Nd500Tlb *s_tlbs[ND500_TLB_MAX_CPUS];
-static int       s_tlb_count;
-
-int g_nd500_tlb_active;
-
-/* Recompute the hot-path gate: non-zero while any registered cache is on. */
-static void tlb_recount_active(void) {
-    int active = 0;
-    for (int i = 0; i < s_tlb_count; i++)
-        if (s_tlbs[i] != NULL && s_tlbs[i]->on)
-            active = 1;
-    g_nd500_tlb_active = active;
+static void share_lock(Nd500MemoryShare *s) {
+    while (__atomic_exchange_n(&s->busy, 1, __ATOMIC_ACQUIRE)) { }
+}
+static void share_unlock(Nd500MemoryShare *s) {
+    __atomic_store_n(&s->busy, 0, __ATOMIC_RELEASE);
 }
 
-bool nd500_tlb_register(Nd500Tlb *tlb) {
-    if (tlb == NULL) return false;
-    for (int i = 0; i < s_tlb_count; i++)
-        if (s_tlbs[i] == tlb) return true;          /* already attached */
-    if (s_tlb_count >= ND500_TLB_MAX_CPUS) {
+Nd500MemoryShare *nd500_memory_share_new(void) {
+    Nd500MemoryShare *s = (Nd500MemoryShare *)calloc(1, sizeof(*s));
+    if (s != NULL) s->owned = 1;
+    return s;
+}
+
+/* Frees the record when nobody uses it any more. Called with the lock held, gives it up. */
+static void share_unlock_or_free(Nd500MemoryShare *s) {
+    const bool last = !s->owned && s->count == 0;
+    share_unlock(s);
+    if (last) free(s);
+}
+
+void nd500_memory_share_release(Nd500MemoryShare *share) {
+    if (share == NULL) return;
+    share_lock(share);
+    share->owned = 0;
+    share_unlock_or_free(share);
+}
+
+/* Recompute the hot-path gate: non-zero while any cache of the memory is on. Lock held. */
+static void tlb_recount_active(Nd500MemoryShare *s) {
+    int active = 0;
+    for (int i = 0; i < s->count; i++)
+        if (s->tlbs[i]->on)
+            active = 1;
+    __atomic_store_n(&s->active, active, __ATOMIC_RELAXED);
+}
+
+bool nd500_tlb_register(Nd500MemoryShare *share, Nd500Tlb *tlb) {
+    if (share == NULL || tlb == NULL) return false;
+    share_lock(share);
+    for (int i = 0; i < share->count; i++) {
+        if (share->tlbs[i] == tlb) {                    /* already attached */
+            share_unlock(share);
+            return true;
+        }
+    }
+    if (share->count >= ND500_TLB_MAX_CPUS) {
+        share_unlock(share);
         /* Refused, not dropped silently: a CPU that is not in the registry
          * never receives a shootdown and would run on stale translations
          * forever, which shows up as impossible memory contents much later. */
-        fprintf(stderr, "ND-500: TLB registry full (%d CPUs) - CPU not attached\n",
+        fprintf(stderr, "ND-500: TLB registry full (%d CPUs on one memory) - CPU not attached\n",
                 ND500_TLB_MAX_CPUS);
         return false;
     }
-    s_tlbs[s_tlb_count++] = tlb;
-    tlb_recount_active();
+    share->tlbs[share->count++] = tlb;
+    tlb->share = share;
+    tlb_recount_active(share);
+    share_unlock(share);
     return true;
 }
 
 void nd500_tlb_unregister(Nd500Tlb *tlb) {
-    for (int i = 0; i < s_tlb_count; i++) {
-        if (s_tlbs[i] != tlb) continue;
-        for (int j = i; j < s_tlb_count - 1; j++)
-            s_tlbs[j] = s_tlbs[j + 1];
-        s_tlbs[--s_tlb_count] = NULL;
-        tlb_recount_active();
-        return;
+    Nd500MemoryShare *s = tlb ? tlb->share : NULL;
+    if (s == NULL) return;
+    share_lock(s);
+    for (int i = 0; i < s->count; i++) {
+        if (s->tlbs[i] != tlb) continue;
+        for (int j = i; j < s->count - 1; j++)
+            s->tlbs[j] = s->tlbs[j + 1];
+        s->tlbs[--s->count] = NULL;
+        break;
     }
+    tlb->share = NULL;
+    tlb_recount_active(s);
+    share_unlock_or_free(s);
 }
 
 void nd500_tlb_flush_one(Nd500Tlb *tlb) {
@@ -85,19 +110,25 @@ void nd500_tlb_flush_one(Nd500Tlb *tlb) {
         tlb->entries[i].tag = ND500_TLB_EMPTY;
 }
 
-void nd500_mmu_tlb_flush(void) {
-    for (int i = 0; i < s_tlb_count; i++)
-        nd500_tlb_flush_one(s_tlbs[i]);
+void nd500_mmu_tlb_flush(Nd500MemoryShare *share, Nd500Tlb *own) {
+    nd500_tlb_flush_one(own);
+    if (share == NULL) return;
+    share_lock(share);
+    for (int i = 0; i < share->count; i++)
+        if (share->tlbs[i] != own)
+            __atomic_store_n(&share->tlbs[i]->flush_pending, 1u, __ATOMIC_RELAXED);
+    share_unlock(share);
 }
 
-void nd500_tlb_signal_flush(void) {
+void nd500_tlb_signal_flush(Nd500MemoryShare *share) {
     /* Set the flag in EVERY attached cache, INCLUDING the writer's own. The
      * writing CPU is just as capable of holding a translation it has now
      * invalidated as any other. Relaxed: the flag only has to arrive, and each
      * CPU re-reads it at the top of every instruction. */
-    for (int i = 0; i < s_tlb_count; i++)
-        if (s_tlbs[i] != NULL)
-            __atomic_store_n(&s_tlbs[i]->flush_pending, 1u, __ATOMIC_RELAXED);
+    share_lock(share);
+    for (int i = 0; i < share->count; i++)
+        __atomic_store_n(&share->tlbs[i]->flush_pending, 1u, __ATOMIC_RELAXED);
+    share_unlock(share);
 }
 
 void nd500_tlb_init_once(Nd500Tlb *tlb) {
@@ -107,7 +138,11 @@ void nd500_tlb_init_once(Nd500Tlb *tlb) {
         tlb->entries[i].tag = ND500_TLB_EMPTY;
     tlb->on = nd500_settings()->tlb_enabled;
     tlb->stat = nd500_settings()->tlbstat;
-    tlb_recount_active();
+    if (tlb->share != NULL) {
+        share_lock(tlb->share);
+        tlb_recount_active(tlb->share);
+        share_unlock(tlb->share);
+    }
     nd500_mmu_tlb_stat_install();
     if (!tlb->on)
         printf("ND-500: translation cache DISABLED (ND500X_NOTLB)\n");

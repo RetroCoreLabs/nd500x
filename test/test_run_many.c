@@ -27,6 +27,7 @@
 #include "../src/cpu/cpu_protos.h"
 #include "../src/cpu/nd500_mmu.h"
 #include "../src/cpu/nd500_settings.h"
+#include "../src/cpu/nd500_tlb.h"
 #include "../src/ndlib/ndlib.h"
 #include <ndmon/mon.h>
 #include <ndmon/mon_config.h>
@@ -635,6 +636,45 @@ static void case_grow(void)
     slot_free(s[1]);
 }
 
+/* Ten machines at the same time each have a translation cache; a page table written in one
+ * machine marks no cache of another; one machine is freed while another runs. */
+static void case_caches(void)
+{
+    enum { N = 10 };
+    Slot *s[N];
+    int have = 0;
+    for (int i = 0; i < N; i++)
+    {
+        s[i] = slot_new();
+        have += s[i]->cpu.tlb != NULL;
+    }
+    char what[100];
+    (void)snprintf(what, sizeof what, "%d of %d machines have a translation cache", have, N);
+    check(have == N, what);
+    if (!s[1]->cpu.tlb)
+    {
+        return;
+    }
+    check(slot_place(s[0], "GROW") && slot_place(s[1], "COUNT"), "two programs are placed");
+    uint32_t seg = 0;
+    check(nd500_mon_allocate_segment(&s[0]->cpu, &s[0]->machine, 1, 3, 2048, &seg) == 0,
+          "the first one's segment 3");
+    __atomic_store_n(&s[1]->cpu.tlb->flush_pending, 0u, __ATOMIC_RELAXED);
+    slot_run(s[0]); /* writes its page tables 40 times */
+    check(s[0]->end == ND500_RUN_ENDED, "the first one has grown and ended");
+    check(__atomic_load_n(&s[1]->cpu.tlb->flush_pending, __ATOMIC_RELAXED) == 0,
+          "its page table writes have not marked the second one's cache");
+    slot_thread(s[1]);
+    slot_free(s[0]);
+    for (int i = 2; i < N; i++)
+    {
+        slot_free(s[i]);
+    }
+    pthread_join(s[1]->thread, NULL);
+    check(s[1]->end == ND500_RUN_ENDED, "the second ran to its end while the others were freed");
+    slot_free(s[1]);
+}
+
 static int nothing_job(void *arg)
 {
     (void)arg;
@@ -701,6 +741,7 @@ static const struct
     void (*run)(void);
 } cases[] = {
     {"grow", case_grow},
+    {"caches", case_caches},
     {"wait_104", case_wait_104},
     {"session_end", case_session_end},
     {"stage", case_stage},

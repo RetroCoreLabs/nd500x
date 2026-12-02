@@ -16,7 +16,9 @@
 #include "../cpu/cpu_protos.h"
 
 void nd500_machine_init(Nd500Machine* m, uint32_t mem_size);
-void nd500_machine_init_shared(Nd500Machine* m, uint8_t* memory, uint32_t mem_size);
+/* share: the pool's (nd500_memory_share_new), the same one for every machine on it. */
+void nd500_machine_init_shared(Nd500Machine* m, uint8_t* memory, uint32_t mem_size,
+                               struct Nd500MemoryShare* share);
 void nd500_machine_free(Nd500Machine* m);
 
 uint8_t  nd500_bus_read8 (Nd500Machine* m, uint32_t addr);

@@ -70,6 +70,8 @@ int main(void)
 
     static Nd500Tlb cpu_a;
     static Nd500Tlb cpu_b;
+    Nd500MemoryShare *mem = nd500_memory_share_new();
+    CHECK(mem != NULL, "a memory's record");
     prime(&cpu_a);
     prime(&cpu_b);
 
@@ -81,17 +83,17 @@ int main(void)
     CHECK(offsetof(Nd500Tlb, entries) >= ND500_CACHE_LINE,
           "the entries do not share flush_pending's line");
 
-    CHECK(nd500_tlb_register(&cpu_a), "CPU A attaches");
-    CHECK(nd500_tlb_register(&cpu_b), "CPU B attaches");
-    CHECK(nd500_tlb_register(&cpu_a), "attaching twice is accepted and not duplicated");
-    CHECK(g_nd500_tlb_active != 0, "the hot-path gate is on while a cache is on");
+    CHECK(nd500_tlb_register(mem, &cpu_a), "CPU A attaches");
+    CHECK(nd500_tlb_register(mem, &cpu_b), "CPU B attaches");
+    CHECK(nd500_tlb_register(mem, &cpu_a), "attaching twice is accepted and not duplicated");
+    CHECK(mem->active != 0, "the hot-path gate is on while a cache is on");
 
     /* A walk on CPU A notes the page it read a table from. The bitmap is
      * SHARED - it describes the memory, not the CPU - so CPU B's write to that
      * same page must be seen. */
     const uint32_t table_phys = 0x48A000u;
     const uint32_t other_phys = 0x100000u;
-    nd500_tlb_note_xlat_page(table_phys);
+    nd500_tlb_note_xlat_page(mem, table_phys);
 
     uint32_t tag_a = nd500_tlb_tag(0x20000u, 3, 0);
     uint32_t tag_b = nd500_tlb_tag(0x30000u, 4, 1);
@@ -101,14 +103,14 @@ int main(void)
     CHECK(holds(&cpu_b, tag_b), "CPU B has a cached translation");
 
     /* A write somewhere that is not a page table changes nothing. */
-    nd500_tlb_on_phys_write(other_phys);
+    nd500_tlb_on_phys_write(mem, other_phys);
     CHECK(cpu_a.flush_pending == 0, "an ordinary write does not signal CPU A");
     CHECK(cpu_b.flush_pending == 0, "nor CPU B");
 
     /* A write to the page-table page signals EVERY attached CPU, including the
      * writer - which CPU's thread is doing the writing is not even knowable
      * here, and the writer can hold a stale translation just as easily. */
-    nd500_tlb_on_phys_write(table_phys);
+    nd500_tlb_on_phys_write(mem, table_phys);
     CHECK(cpu_a.flush_pending != 0, "the page-table write signals CPU A");
     CHECK(cpu_b.flush_pending != 0, "and CPU B");
     CHECK(holds(&cpu_a, tag_a), "but nothing is flushed inline");
@@ -125,21 +127,39 @@ int main(void)
 
     /* A byte anywhere in the 2KB page counts, not just the first one. */
     fill_one(&cpu_a, tag_a);
-    nd500_tlb_on_phys_write(table_phys + 2047u);
+    nd500_tlb_on_phys_write(mem, table_phys + 2047u);
     CHECK(cpu_a.flush_pending != 0, "the last byte of the page signals too");
     (void)nd500_tlb_take_pending(&cpu_a);
     fill_one(&cpu_a, tag_a);
-    nd500_tlb_on_phys_write(table_phys + 2048u);
+    nd500_tlb_on_phys_write(mem, table_phys + 2048u);
     CHECK(cpu_a.flush_pending == 0, "the first byte of the NEXT page does not");
 
-    /* The coarse path - image load, the debugger, the allocator - flushes every
-     * cache immediately, because all of them can change what ANY CPU would
-     * translate. */
+    /* The coarse path - image load, the debugger, the allocator - drops every
+     * cache of the memory: the CPU it is called for at once, another by its mark (its
+     * entries belong to its own thread). */
     fill_one(&cpu_a, tag_a);
     fill_one(&cpu_b, tag_b);
-    nd500_mmu_tlb_flush();
+    cpu_b.flush_pending = 0;
+    nd500_mmu_tlb_flush(mem, &cpu_a);
     CHECK(!holds(&cpu_a, tag_a), "the coarse flush empties CPU A immediately");
-    CHECK(!holds(&cpu_b, tag_b), "and CPU B");
+    CHECK(holds(&cpu_b, tag_b) && cpu_b.flush_pending != 0, "and marks CPU B, not touching it");
+    CHECK(nd500_tlb_take_pending(&cpu_b) && !holds(&cpu_b, tag_b), "which empties its own");
+
+    /* Another memory: its CPUs are not reached. */
+    Nd500MemoryShare *mem2 = nd500_memory_share_new();
+    static Nd500Tlb cpu_c;
+    prime(&cpu_c);
+    CHECK(nd500_tlb_register(mem2, &cpu_c), "CPU C attaches to another memory");
+    fill_one(&cpu_c, tag_a);
+    nd500_tlb_on_phys_write(mem, table_phys);
+    nd500_mmu_tlb_flush(mem, &cpu_a);
+    CHECK(cpu_c.flush_pending == 0 && holds(&cpu_c, tag_a), "CPU C is not marked by the first memory");
+    nd500_tlb_on_phys_write(mem2, table_phys);
+    CHECK(cpu_c.flush_pending == 0, "and that page holds no table in its memory");
+    nd500_memory_share_release(mem2);
+    nd500_tlb_unregister(&cpu_c); /* the last one frees the record */
+    (void)nd500_tlb_take_pending(&cpu_a);
+    (void)nd500_tlb_take_pending(&cpu_b);
 
     /* DCTSB / PCTSB are one CPU's own instruction and clear only that CPU. */
     fill_one(&cpu_a, tag_a);
@@ -152,7 +172,7 @@ int main(void)
      * keep a pointer to it. */
     nd500_tlb_unregister(&cpu_b);
     cpu_b.flush_pending = 0;
-    nd500_tlb_on_phys_write(table_phys);
+    nd500_tlb_on_phys_write(mem, table_phys);
     CHECK(cpu_a.flush_pending != 0, "the attached CPU still receives the shootdown");
     CHECK(cpu_b.flush_pending == 0, "the detached one does not");
     nd500_tlb_unregister(&cpu_b); /* must be safe twice */
@@ -167,7 +187,7 @@ int main(void)
     for (int i = 0; i < ND500_TLB_MAX_CPUS + 2; i++)
     {
         prime(&extra[i]);
-        if (nd500_tlb_register(&extra[i]))
+        if (nd500_tlb_register(mem, &extra[i]))
         {
             attached++;
         }
@@ -176,7 +196,7 @@ int main(void)
 
     /* NULL is safe everywhere: a CPU whose allocation failed has tlb == NULL and
      * simply walks every access. */
-    CHECK(!nd500_tlb_register(NULL), "registering NULL is refused");
+    CHECK(!nd500_tlb_register(mem, NULL), "registering NULL is refused");
     CHECK(!nd500_tlb_take_pending(NULL), "taking on NULL is safe");
     nd500_tlb_flush_one(NULL);
     nd500_tlb_unregister(NULL);

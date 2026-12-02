@@ -394,7 +394,7 @@ add_test(NAME run_dump COMMAND test_run_dump)
 # Several programs at the same time, each on a machine and a thread of its own.
 add_executable(test_run_many test_run_many.c)
 target_link_libraries(test_run_many PRIVATE nd500_run Threads::Threads)
-foreach(_c first files stage stage_dom grow wait_104 session_end two)
+foreach(_c first files stage stage_dom grow caches wait_104 session_end two)
     add_test(NAME run_many_${_c} COMMAND test_run_many ${_c})
 endforeach()
 

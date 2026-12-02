@@ -652,7 +652,7 @@ int main(void) {
 
         /* Process A translates and the result is cached. */
         t.DITBASE = dit_a;
-        nd500_mmu_tlb_flush();
+        nd500_mmu_tlb_flush(t.machine->share, t.tlb);
         nd500_trap_clear();
         uint32_t pa_a = nd500_mmu_translate(&t, va, 0, 1);
         T12_CHECK(!nd500_trap_occurred(), "process A translates its own page");
@@ -666,7 +666,7 @@ int main(void) {
 
         /* The flush is what makes it right - this is the ported dctsb. */
         t.DITBASE = dit_b;
-        nd500_mmu_tlb_flush();
+        nd500_mmu_tlb_flush(t.machine->share, t.tlb);
         nd500_trap_clear();
         uint32_t pa_b = nd500_mmu_translate(&t, va, 0, 1);
         T12_CHECK(!nd500_trap_occurred(), "process B translates after the flush");

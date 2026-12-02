@@ -141,6 +141,8 @@ void nd500_machine_init(Nd500Machine* m, uint32_t mem_size) {
     m->memory_size = mem_size;
     m->memory = (uint8_t*)calloc(1, mem_size);
     m->owns_memory = 1;        /* this machine allocated it, so it frees it */
+    m->share = nd500_memory_share_new();
+    m->owns_share = 1;
     m->run_flag = 0;
     m->stop_reason = STOP_NONE;
     m->stop_addr = 0;
@@ -167,12 +169,14 @@ void nd500_machine_init(Nd500Machine* m, uint32_t mem_size) {
  * that lands in ND-100 physical memory is the bank table's business, not this
  * machine's.
  */
-void nd500_machine_init_shared(Nd500Machine* m, uint8_t* memory, uint32_t mem_size) {
+void nd500_machine_init_shared(Nd500Machine* m, uint8_t* memory, uint32_t mem_size,
+                               Nd500MemoryShare* share) {
     if (!m) return;
     memset(m, 0, sizeof(*m));
     m->memory_size = mem_size;
     m->memory = memory;
     m->owns_memory = 0;        /* borrowed - do NOT free */
+    m->share = share;
     m->run_flag = 0;
     m->stop_reason = STOP_NONE;
     m->mmu_enabled = 0;
@@ -213,6 +217,10 @@ void nd500_machine_free(Nd500Machine* m) {
     if (m->owns_memory) {
         free(m->memory);
     }
+    if (m->owns_share) {
+        nd500_memory_share_release(m->share);
+    }
+    m->share = NULL;
     m->memory = NULL;
     m->memory_size = 0;
     m->run_flag = 0;
@@ -376,7 +384,7 @@ void nd500_bus_write8(Nd500Machine* m, uint32_t addr, uint8_t val) {
      * drop them all. This is what makes the translation cache correct without
      * trusting the guest to issue dctsb/pctsb. Every physical store in the
      * emulator reaches here, so there is no way around it. */
-    nd500_tlb_on_phys_write(addr);
+    nd500_tlb_on_phys_write(m->share, addr);
 
     /* DIT1DBG: watch writes to the domain-1 DIT (DITBASE=0x90000, +256..+512 =
      * domain-1 program+data capabilities). newproc must populate these when it

@@ -70,7 +70,7 @@ static uint32_t seg_addr(int segment, uint32_t offset)
 static void clear_traps(Nd500Cpu *cpu)
 {
     nd500_trap_clear();
-    nd500_mmu_tlb_flush();
+    nd500_mmu_tlb_flush(cpu->machine->share, cpu->tlb);
     cpu->instr_aborted = 0;
 }
 

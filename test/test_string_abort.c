@@ -233,7 +233,7 @@ static void put_descriptor(Nd500Machine *m, uint32_t offset, uint32_t count, uin
 static void new_instruction(Nd500Machine *m, Nd500Cpu *cpu)
 {
     nd500_trap_clear();
-    nd500_mmu_tlb_flush();
+    nd500_mmu_tlb_flush(cpu->machine->share, cpu->tlb);
     nd500_set_in_trap_handler(cpu, false);
     cpu->trap_dispatch_pending = 0;
     cpu->instr_aborted = 0;

@@ -648,7 +648,7 @@ size_t nd500_dbg_mem_write_raw(Nd500Machine* m, uint32_t addr, const uint8_t* da
     if (addr >= m->memory_size) return 0;
     uint32_t max = (uint32_t)((addr + len) > m->memory_size ? (m->memory_size - addr) : len);
     /* Bypasses nd500_bus_write8, so flush by hand - the debugger can overwrite a page table by hand. */
-    nd500_mmu_tlb_flush();
+    nd500_mmu_tlb_flush(m->share, m->cpu ? m->cpu->tlb : NULL);
     memcpy(m->memory + addr, data, max);
     return max;
 }

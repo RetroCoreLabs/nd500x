@@ -50,6 +50,10 @@ typedef struct Nd500Machine {
      * it: the pool outlives any one CPU, and several CPUs point at the same
      * bytes. See nd500_machine_init_shared(). */
     int owns_memory;
+    /* What the CPUs on this memory share (nd500_tlb.h): the map of pages that hold translation
+     * structures and the list of caches. Made here, or the shared pool's. */
+    struct Nd500MemoryShare* share;
+    int owns_share;
     volatile int run_flag;
     StopReason stop_reason;
     uint32_t stop_addr;      /* PC or data address where stop occurred */

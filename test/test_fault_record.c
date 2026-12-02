@@ -160,7 +160,7 @@ static uint32_t seg_addr(int segment, uint32_t offset)
 static void reset_case(Nd500Machine *m, Nd500Cpu *cpu, int stale_is_write)
 {
     nd500_trap_clear();
-    nd500_mmu_tlb_flush();
+    nd500_mmu_tlb_flush(cpu->machine->share, cpu->tlb);
     nd500_set_in_trap_handler(cpu, false);
     cpu->trap_dispatch_pending = 0;
     cpu->instr_aborted = 0;

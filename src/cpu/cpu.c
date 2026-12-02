@@ -208,7 +208,7 @@ void nd500_cpu_init(Nd500Cpu* cpu, Nd500Machine* machine) {
      * put Nd500Cpu on the stack. A failed allocation is not fatal: tlb stays
      * NULL and this CPU walks every access, which is exactly ND500X_NOTLB. */
     cpu->tlb = (Nd500Tlb*)calloc(1, sizeof(Nd500Tlb));
-    if (cpu->tlb != NULL && !nd500_tlb_register(cpu->tlb)) {
+    if (cpu->tlb != NULL && !nd500_tlb_register(machine ? machine->share : NULL, cpu->tlb)) {
         free(cpu->tlb);
         cpu->tlb = NULL;
     }
