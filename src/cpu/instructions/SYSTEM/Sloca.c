@@ -109,6 +109,19 @@ void nd500_instr_Sloca(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
          * honouring bit addressing for BI. */
         uint64_t element = nd500_string_read_element(cpu, &desc, index, fi->data_type);
 
+        /* A page fault on the element read aborts the instruction with nothing
+         * stored: I1 and the status flags stay as they were, and the restart after
+         * the page-in searches again from the same I1. ND-05.009.4 section 4, trap
+         * timing "During" (page fault): an instruction with one destination operand
+         * has not stored a result; SLOCA's one result is I1. Without this the loop
+         * ran on with every read failing, I1 was stored at the element count and
+         * the restart found nothing: COBOL-85 K01's run-time looked for LF in a
+         * record whose page was not in memory (SINTRAN III on nd100x), did not find
+         * it, and read the whole file as one record (nd-lang BUGS.md P15). */
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
+
         if ((uint32_t)element == test_value) {
             /* Found matching element */
             found = true;

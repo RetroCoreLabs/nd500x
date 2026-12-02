@@ -23,6 +23,8 @@
  * source page not present. The first attempt committed I1 = I2 = 20, the
  * restart copied nothing, and the file name "DDBTABLES-E" was never built.
  *
+ * SLOCA has the same shape with one result, I1 (test_sloca below).
+ *
  * Each case runs the instruction twice: once with the page missing (nothing
  * may change), once after the page is mapped (the full result must appear).
  * The second half is the control - a guard that simply refused to execute
@@ -44,6 +46,7 @@ extern void nd500_instr_Smove(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
 extern void nd500_instr_Sfill(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
 extern void nd500_instr_Smatch(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
 extern void nd500_instr_Scotr(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
+extern void nd500_instr_Sloca(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
 
 static int tests_passed = 0;
 static int tests_failed = 0;
@@ -74,6 +77,9 @@ static int tests_failed = 0;
 #define SEG_SCOTR     8
 #define PSN_SCOTR     23u
 #define PFN_SCOTR     0xA3u
+#define SEG_SLOCA     9
+#define PSN_SLOCA     24u
+#define PFN_SLOCA     0xA4u
 
 #define TRAPN_PGF     38u    /* 46B */
 
@@ -384,6 +390,50 @@ static void test_scotr(Nd500Machine *m, Nd500Cpu *cpu)
           "equal strings: K=0, Z=1");
 }
 
+/* ---- SLOCA --------------------------------------------------------------- */
+/* SLOCA's one result is I1. ND-05.009.4 section 4 (trap timing "During", the page
+ * fault row): an instruction with one destination operand has not stored a result
+ * when it traps, and a string instruction is restarted after the page-in. Measured
+ * failure this pins: COBOL-85 K01's run-time looks for LF (12B) in a record read
+ * from a file connected as a segment, "by sloca b.210B,$12B" at 0x08001EE5 of CIO1
+ * (nd-lang BUGS.md P15). On SINTRAN III (nd100x) the segment's page was not in memory:
+ * the first attempt ran on over 49 unreadable bytes and set I1 = 49, the restart
+ * found nothing, and the whole file came back as one record. */
+static void test_sloca(Nd500Machine *m, Nd500Cpu *cpu)
+{
+    static const char TEXT[] = "\r\nFIRST LINE\r\n";
+    const uint32_t count = 14u;
+    Nd500FetchedInstruction fi;
+
+    printf("SLOCA: searched string's page not present\n");
+    put_descriptor(m, OFF_DESC_A, count, seg_addr(SEG_SLOCA, OFF_IN_FAULT));
+    make_fi(&fi, 2);
+    fi.operands[0].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_A);
+    fi.operands[1].mode = ND500_ADDR_CONSTANT_SHORT;   /* $12B, as in the program */
+    fi.operands[1].address_code = 0x0Au;                /* LF, 12B */
+
+    new_instruction(m, cpu);
+    cpu->I[0] = 0;
+    nd500_set_flag(cpu, ND500_FLAG_Z);
+    uint32_t st1_before = cpu->ST1;
+    nd500_instr_Sloca(cpu, &fi);
+    printf("  faulted: sink_calls=%d trap=%u I1=%u ST1=0x%08X (before 0x%08X)\n", sink_calls,
+           (unsigned)sink_last_trap, (unsigned)cpu->I[0], (unsigned)cpu->ST1,
+           (unsigned)st1_before);
+    CHECK(sink_calls == 1 && sink_last_trap == TRAPN_PGF, "the fault is reported once, trap 46B");
+    CHECK(cpu->I[0] == 0u, "I1 is left at 0, not moved to the end of the string");
+    CHECK(cpu->ST1 == st1_before, "the status flags are left alone");
+
+    put_bytes(m, phys(PFN_SLOCA, OFF_IN_FAULT), TEXT, count);
+    set_pst(m, PSN_SLOCA, PS_AZI, PFN_SLOCA);
+    new_instruction(m, cpu);
+    nd500_instr_Sloca(cpu, &fi);
+    printf("  restart: sink_calls=%d I1=%u Z=%d\n", sink_calls, (unsigned)cpu->I[0],
+           (int)flag_set(cpu, ND500_FLAG_Z));
+    CHECK(sink_calls == 0, "the restart does not fault");
+    CHECK(cpu->I[0] == 1u && flag_set(cpu, ND500_FLAG_Z), "the restart finds LF at index 1, Z=1");
+}
+
 int main(void)
 {
     Nd500Machine m;
@@ -410,10 +460,12 @@ int main(void)
     set_data_cap(&m, SEG_SFILL, DC_WRP | PSN_SFILL);
     set_data_cap(&m, SEG_SMATCH, DC_WRP | PSN_SMATCH);
     set_data_cap(&m, SEG_SCOTR, DC_WRP | PSN_SCOTR);
+    set_data_cap(&m, SEG_SLOCA, DC_WRP | PSN_SLOCA);
     set_pst(&m, PSN_SMOVE, PS_AZI, 0u);     /* zero entry: page fault */
     set_pst(&m, PSN_SFILL, PS_AZI, 0u);
     set_pst(&m, PSN_SMATCH, PS_AZI, 0u);
     set_pst(&m, PSN_SCOTR, PS_AZI, 0u);
+    set_pst(&m, PSN_SLOCA, PS_AZI, 0u);
 
     /* Allocate the CPU's own table storage, the way the other MMU tests do. */
     nd500_mmu_set_pst_entry(&cpu, 100, PS_AZI, 0x1234);
@@ -427,6 +479,7 @@ int main(void)
     test_sfill(&m, &cpu);
     test_smatch(&m, &cpu);
     test_scotr(&m, &cpu);
+    test_sloca(&m, &cpu);
 
     (void)nd500_cpu_set_trap_sink(&cpu, NULL, NULL);
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
