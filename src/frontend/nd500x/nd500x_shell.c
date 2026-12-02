@@ -977,6 +977,9 @@ static void dispatch(char* line) {
     /* Match against the command table under the abbreviation rule. */
     int match = -1, matches = 0;
     for (int i = 0; i < NCOMMANDS; i++) {
+        /* a name typed whole is that command, also when a longer one begins with it
+         * (SHELL-DUMP and SHELL-DUMPS) */
+        if (strcmp(verb, COMMANDS[i].name) == 0) { match = i; matches = 1; break; }
         if (cmd_matches(verb, COMMANDS[i].name)) { match = i; matches++; }
     }
     if (matches > 1) { printf("AMBIGUOUS COMMAND\n"); return; }

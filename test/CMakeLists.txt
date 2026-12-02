@@ -829,6 +829,11 @@ if(TARGET nd500x AND UNIX)
              COMMAND ${CMAKE_COMMAND} -DND500X=$<TARGET_FILE:nd500x>
                      -DWORK=${CMAKE_BINARY_DIR}/shell_mode_answer
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_mode_answer.cmake)
+    add_test(NAME shell_dump
+             COMMAND ${CMAKE_COMMAND} -DND500X=$<TARGET_FILE:nd500x>
+                     -DWORK=${CMAKE_BINARY_DIR}/shell_dump
+                     -DDUMP=${CMAKE_SOURCE_DIR}/external/ndmonlib/test/golden/ND500.DUMP
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_dump.cmake)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME shell_telnet_output

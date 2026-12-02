@@ -425,8 +425,10 @@ static int end_makes_dump(const Nd500RunRequest* req, Nd500RunEnd end) {
     switch (end) {
         case ND500_RUN_FAULT:
             return !is_debugger_stop(req->machine->stop_reason);
-        case ND500_RUN_FAULTS:
         case ND500_RUN_MON_STOP:
+            /* a host handler without its glue: the program's own end cannot be told from a stop */
+            return req->machine->stop_reason != STOP_MON_HALT || !req->mon_handler || req->mon_glue;
+        case ND500_RUN_FAULTS:
         case ND500_RUN_STEP_LIMIT:
             return 1;
         case ND500_RUN_ABORTED:
