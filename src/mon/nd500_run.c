@@ -44,7 +44,8 @@ static void upper(char* s) {
     for (; *s; s++) *s = (char)toupper((unsigned char)*s);
 }
 
-void nd500_run_domain_info(const char* owner, const char* name, int old_format, MonDomainInfo* info) {
+void nd500_run_domain_info_of(Nd500StagedDom* staged, const char* owner, const char* name,
+                              int old_format, MonDomainInfo* info) {
     memset(info, 0, sizeof *info);
     snprintf(info->owner, sizeof info->owner, "%s", owner);
     snprintf(info->name, sizeof info->name, "%s", name);
@@ -54,18 +55,22 @@ void nd500_run_domain_info(const char* owner, const char* name, int old_format, 
     /* An old-format domain: 421B names its segment, not the domain (lane 2, nd-lang
      * docs/measurements/moncall-421b-old-format-2026-12-01.md). */
     if (old_format)
-        (void)ndlib_old_domain_segment(info->segment_name, sizeof info->segment_name,
+        (void)ndlib_staged_old_segment(staged, info->segment_name, sizeof info->segment_name,
                                        info->segment_owner, sizeof info->segment_owner);
     for (int s = 0; s < 32; s++) {
         int used = 0;
-        if (ndlib_dom_get_segment_info(s, NULL, NULL, NULL, NULL, NULL, &used) == 0 && used)
+        if (ndlib_staged_segment_info(staged, s, NULL, NULL, NULL, NULL, NULL, &used) == 0 && used)
             info->segment_mask |= 1u << s;
     }
     info->known = 1;
 }
 
+void nd500_run_domain_info(const char* owner, const char* name, int old_format, MonDomainInfo* info) {
+    nd500_run_domain_info_of(ndlib_staged_default(), owner, name, old_format, info);
+}
+
 /* <root>/<USER>/<NAME>.DOM -> owner USER, name NAME */
-static void domain_info_from_path(const char* path, MonDomainInfo* info) {
+static void domain_info_from_path(Nd500StagedDom* staged, const char* path, MonDomainInfo* info) {
     char tmp[1024], owner[64], fname[128];
     snprintf(tmp, sizeof tmp, "%s", path);
     char* slash = strrchr(tmp, '/');
@@ -76,7 +81,7 @@ static void domain_info_from_path(const char* path, MonDomainInfo* info) {
     if (dot) *dot = '\0';
     char* up = strrchr(tmp, '/');
     snprintf(owner, sizeof owner, "%s", up ? up + 1 : tmp);
-    nd500_run_domain_info(owner, fname, 0, info);
+    nd500_run_domain_info_of(staged, owner, fname, 0, info);
 }
 
 /* A domain that links a free segment (a :SEG file of its own) is not run without it. SINTRAN III
@@ -86,10 +91,10 @@ static void domain_info_from_path(const char* path, MonDomainInfo* info) {
  * name, or the domain's own folder and then SYSTEM's (inference: the order SINTRAN uses was not
  * measured). nd500x does not place a free segment, so a domain whose segment is there is refused
  * by name. 0 nothing linked, -2 with why[] set. */
-static int check_linked_segments(const char* path, char* why, size_t whyn) {
+static int check_linked_segments(Nd500StagedDom* staged, const char* path, char* why, size_t whyn) {
     for (int s = 0; s < 32; s++) {
         char name[128];
-        const int r = ndlib_dom_linked_segment(s, name, sizeof name);
+        const int r = ndlib_staged_linked_segment(staged, s, name, sizeof name);
         if (r == 0) continue;
         if (r < 0) {
             snprintf(why, whyn, "%s: segment %d links a free segment whose name cannot be read", path, s);
@@ -123,10 +128,15 @@ static int check_linked_segments(const char* path, char* why, size_t whyn) {
 }
 
 int nd500_run_stage_dom(const char* path, MonDomainInfo* info, char* why, size_t whyn) {
-    if (ndlib_load_dom_header(path) != 0) { snprintf(why, whyn, "DOM load failed: %s", path); return -2; }
-    if (ndlib_load_dom_segments() != 0)   { snprintf(why, whyn, "DOM segment load failed: %s", path); return -2; }
-    if (check_linked_segments(path, why, whyn) != 0) return -2;
-    domain_info_from_path(path, info);
+    return nd500_run_stage_dom_to(ndlib_staged_default(), path, info, why, whyn);
+}
+
+int nd500_run_stage_dom_to(Nd500StagedDom* staged, const char* path, MonDomainInfo* info, char* why,
+                           size_t whyn) {
+    if (ndlib_staged_load_header(staged, path) != 0) { snprintf(why, whyn, "DOM load failed: %s", path); return -2; }
+    if (ndlib_staged_load_segments(staged) != 0) { snprintf(why, whyn, "DOM segment load failed: %s", path); return -2; }
+    if (check_linked_segments(staged, path, why, whyn) != 0) return -2;
+    domain_info_from_path(staged, path, info);
     return 1;
 }
 
@@ -151,8 +161,9 @@ int nd500_run_place(const Nd500RunRequest* req, Nd500Placed* placed) {
      * capabilities; a DAP read landing in the middle of that sees neither the
      * old program nor the new one. Hold the CPU lock across the load too. */
     nd500_cpu_lock();
-    int rc = ndlib_dom_load_to_machine(req->machine, req->cpu, -1, req->load_log, NULL,
-                                       &placed->start, &placed->domain);
+    int rc = ndlib_staged_load_to_machine(req->staged ? req->staged : ndlib_staged_default(),
+                                          req->machine, req->cpu, -1, req->load_log, NULL,
+                                          &placed->start, &placed->domain);
     if (rc != 0) {
         nd500_mmu_state_restore(req->cpu, placed->mmu_backup);
         nd500_segment_alloc_state_restore(placed->seg_backup);
@@ -647,23 +658,28 @@ void nd500_run_release(const Nd500RunRequest* req, Nd500Placed* placed) {
 Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd500RunResult* res,
                               char* why, size_t whyn) {
     memset(res, 0, sizeof *res);
-    MonDomainInfo info;
-    if (nd500_run_stage_dom(path, &info, why, whyn) != 1) {
-        res->end = ND500_RUN_PLACE_FAILED;
-        return res->end;
-    }
+    res->end = ND500_RUN_PLACE_FAILED;
     Nd500RunRequest r = *req;
-    if (!r.domain) r.domain = &info;
-    if (!r.program_name) r.program_name = path;
-    Nd500Placed placed;
-    if (nd500_run_place(&r, &placed) != 0) {
-        snprintf(why, whyn, "DOM configuration failed");
-        res->end = ND500_RUN_PLACE_FAILED;
-        return res->end;
+    Nd500StagedDom* own = NULL;
+    if (!r.staged) {
+        own = ndlib_staged_new();
+        if (!own) { snprintf(why, whyn, "no memory for the domain"); return res->end; }
+        r.staged = own;
     }
-    Nd500RunEnd end = nd500_run_execute(&r, res);
-    nd500_run_release(&r, &placed);
-    return end;
+    MonDomainInfo info;
+    Nd500Placed placed;
+    if (nd500_run_stage_dom_to(r.staged, path, &info, why, whyn) == 1) {
+        if (!r.domain) r.domain = &info;
+        if (!r.program_name) r.program_name = path;
+        if (nd500_run_place(&r, &placed) != 0) {
+            snprintf(why, whyn, "DOM configuration failed");
+        } else {
+            (void)nd500_run_execute(&r, res);
+            nd500_run_release(&r, &placed);
+        }
+    }
+    ndlib_staged_free(own);
+    return res->end;
 }
 
 /* ---- The machine and CPU a program runs on ----------------------------------------------- */

@@ -109,6 +109,34 @@ int ndlib_load_aout_with_debug(Nd500Machine* m, const char* aout_path,
 /* Forward declaration - full type in nd500_dom.h */
 typedef union nd500_header nd500_header_t;
 
+/* A staged domain: its header and the bytes of its segments, not yet in a machine. The caller owns
+ * it, so several can be staged at the same time; each is used by one thread at a time. The
+ * functions without one work on one default object of the process. */
+typedef struct Nd500StagedDom Nd500StagedDom;
+Nd500StagedDom* ndlib_staged_new(void);             /* empty; NULL: no memory */
+void ndlib_staged_free(Nd500StagedDom* d);          /* closes it too; NULL is allowed */
+Nd500StagedDom* ndlib_staged_default(void);
+
+/* For a staged domain; what each does is said at the function of the default object below. */
+int ndlib_staged_load_header(Nd500StagedDom* d, const char* path);
+int ndlib_staged_load_segments(Nd500StagedDom* d);
+void ndlib_staged_close(Nd500StagedDom* d);
+int ndlib_staged_old_segment(Nd500StagedDom* d, char* name, size_t name_len, char* owner, size_t owner_len);
+const nd500_header_t* ndlib_staged_header(Nd500StagedDom* d);
+FILE* ndlib_staged_file(Nd500StagedDom* d);
+int ndlib_staged_is_loaded(Nd500StagedDom* d);
+int ndlib_staged_is_dom_file(Nd500StagedDom* d);
+const char* ndlib_staged_filepath(Nd500StagedDom* d);
+int ndlib_staged_segment_count(Nd500StagedDom* d);
+const uint8_t* ndlib_staged_segment_data(Nd500StagedDom* d, int index, uint32_t* out_size, uint32_t* out_load_addr);
+const uint8_t* ndlib_staged_data_section(Nd500StagedDom* d, int index, uint32_t* out_size, uint32_t* out_load_addr);
+int ndlib_staged_linked_segment(Nd500StagedDom* d, int index, char* name, size_t size);
+int ndlib_staged_segment_info(Nd500StagedDom* d, int index, uint32_t* prog_size, uint32_t* prog_addr,
+                               uint32_t* data_size, uint32_t* data_addr,
+                               int* is_linked, int* is_used);
+int ndlib_staged_load_old(Nd500StagedDom* d, const char* desc_path, const char* domain_name,
+                          char* err, size_t err_len);
+
 /* Load DOM/SEG file header (4096 bytes). File stays open for segment loading.
  * Returns: 0 on success, -1 file not found, -2 read error */
 int ndlib_load_dom_header(const char* path);
@@ -193,6 +221,16 @@ typedef struct Nd500Cpu Nd500Cpu;
  * Returns: 0 on success, -1 on error
  */
 int ndlib_dom_load_to_machine(
+    Nd500Machine* m,
+    Nd500Cpu* cpu,
+    int target_domain,
+    void (*log_callback)(void* ctx, const char* fmt, ...),
+    void* log_context,
+    uint32_t* out_start_addr,
+    int* out_domain);
+
+int ndlib_staged_load_to_machine(
+    Nd500StagedDom* d,
     Nd500Machine* m,
     Nd500Cpu* cpu,
     int target_domain,

@@ -1,5 +1,6 @@
 /* The loaded-domain table: see ndlib_domains.h. Moved from debugger/commands.c on 2026-12-01. */
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -11,11 +12,15 @@ _Static_assert(MAX_DOMAINS > UINT8_MAX, "one entry per domain number");
 /* Global domain tracking array */
 LoadedDomainInfo ndlib_loaded_domains[MAX_DOMAINS];
 
+/* Two programs on machines of their own may be placed at the same moment. */
+static bool s_register_busy;
+
 /* Register a loaded domain (called from ndlib_dom_loader.c when a :DOM is placed) */
 void ndlib_register_domain(uint8_t domain_num, const char* name,
                            const char* filepath, uint32_t entry,
                            uint32_t tha, int seg_count) {
     LoadedDomainInfo* info = &ndlib_loaded_domains[domain_num];
+    while (__atomic_test_and_set(&s_register_busy, __ATOMIC_ACQUIRE)) { }
     info->is_loaded = 1;
     info->domain_number = domain_num;
     if (name) {
@@ -33,4 +38,5 @@ void ndlib_register_domain(uint8_t domain_num, const char* name,
     info->entry_point = entry;
     info->trap_handler = tha;
     info->segment_count = seg_count;
+    __atomic_clear(&s_register_busy, __ATOMIC_RELEASE);
 }

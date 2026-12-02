@@ -21,7 +21,7 @@
 /*============================================================================
  * Loaded file structure - holds header and all segment data
  *============================================================================*/
-typedef struct {
+struct Nd500StagedDom {
     nd500_header_t header;
     int is_dom;                         /* 1=DOM, 0=SEG */
     uint8_t *segment_data[32];          /* Loaded segment program data */
@@ -33,14 +33,25 @@ typedef struct {
     char filepath[256];
     FILE* file;
     int is_loaded;
-} nd500_file_t;
 
-static nd500_file_t g_dom_file = {0};
+    /* The segment of the old-format domain staged last (ndlib_staged_old_segment). */
+    char old_segment_name[64];
+    char old_segment_owner[64];
+    int old_segment_set;
+};
 
-/* The segment of the old-format domain staged last (ndlib_old_domain_segment). */
-static char g_old_segment_name[64];
-static char g_old_segment_owner[64];
-static int g_old_segment_set;
+/* The object of the functions without one: the shell's, the debugger's and the tools'. */
+static Nd500StagedDom g_default_dom;
+
+Nd500StagedDom* ndlib_staged_new(void) {
+    return (Nd500StagedDom*)calloc(1, sizeof(Nd500StagedDom));
+}
+
+void ndlib_staged_free(Nd500StagedDom* d) {
+    if (!d) return;
+    ndlib_staged_close(d);
+    free(d);
+}
 
 /*============================================================================
  * Offset constants for reading from raw header
@@ -122,9 +133,9 @@ static uint32_t get_body_start(const uint8_t* raw) {
 /*============================================================================
  * Load DOM file segments (32 segment descriptors at 0x254)
  *============================================================================*/
-static int load_dom_segments(void) {
-    FILE* f = g_dom_file.file;
-    const uint8_t* raw = g_dom_file.header.raw;
+static int load_dom_segments(Nd500StagedDom* d) {
+    FILE* f = d->file;
+    const uint8_t* raw = d->header.raw;
 
     /* Get file size */
     fseek(f, 0, SEEK_END);
@@ -149,21 +160,21 @@ static int load_dom_segments(void) {
 
             int valid = validate_segment_bounds(lb, sz, file_size);
             if (valid == 1) {
-                g_dom_file.segment_data[i] = malloc(sz);
-                if (g_dom_file.segment_data[i]) {
+                d->segment_data[i] = malloc(sz);
+                if (d->segment_data[i]) {
                     fseek(f, lb, SEEK_SET);
-                    size_t read = fread(g_dom_file.segment_data[i], 1, sz, f);
+                    size_t read = fread(d->segment_data[i], 1, sz, f);
                     if (read == sz) {
-                        g_dom_file.segment_size[i] = sz;
+                        d->segment_size[i] = sz;
                         /* FLA (Fixed Lower Address) is the load address */
-                        g_dom_file.segment_load_addr[i] = nd500_read32(&prog_ptr[SEG_OFF_FLA]);
+                        d->segment_load_addr[i] = nd500_read32(&prog_ptr[SEG_OFF_FLA]);
                         /* Track for overlap detection */
                         prog_lb = lb; prog_sz = sz; prog_loaded = 1;
                         nd500_log("DOM Load: Seg[%d] PROG: file=0x%08X..0x%08X size=%u load_addr=0x%08X",
-                                  i, lb, lb + sz - 1, sz, g_dom_file.segment_load_addr[i]);
+                                  i, lb, lb + sz - 1, sz, d->segment_load_addr[i]);
                     } else {
-                        free(g_dom_file.segment_data[i]);
-                        g_dom_file.segment_data[i] = NULL;
+                        free(d->segment_data[i]);
+                        d->segment_data[i] = NULL;
                     }
                 }
             }
@@ -177,20 +188,20 @@ static int load_dom_segments(void) {
 
             int valid = validate_segment_bounds(lb, sz, file_size);
             if (valid == 1) {
-                g_dom_file.data_data[i] = malloc(sz);
-                if (g_dom_file.data_data[i]) {
+                d->data_data[i] = malloc(sz);
+                if (d->data_data[i]) {
                     fseek(f, lb, SEEK_SET);
-                    size_t read = fread(g_dom_file.data_data[i], 1, sz, f);
+                    size_t read = fread(d->data_data[i], 1, sz, f);
                     if (read == sz) {
-                        g_dom_file.data_size[i] = sz;
-                        g_dom_file.data_load_addr[i] = nd500_read32(&data_ptr[SEG_OFF_FLA]);
+                        d->data_size[i] = sz;
+                        d->data_load_addr[i] = nd500_read32(&data_ptr[SEG_OFF_FLA]);
                         /* Track for overlap detection */
                         data_lb = lb; data_sz = sz; data_loaded = 1;
                         nd500_log("DOM Load: Seg[%d] DATA: file=0x%08X..0x%08X size=%u load_addr=0x%08X",
-                                  i, lb, lb + sz - 1, sz, g_dom_file.data_load_addr[i]);
+                                  i, lb, lb + sz - 1, sz, d->data_load_addr[i]);
                     } else {
-                        free(g_dom_file.data_data[i]);
-                        g_dom_file.data_data[i] = NULL;
+                        free(d->data_data[i]);
+                        d->data_data[i] = NULL;
                     }
                 }
             }
@@ -219,9 +230,9 @@ static int load_dom_segments(void) {
 #define OFF_SEG_PROGRAM 0x14    /* Program part at 0024 octal = 0x14 */
 #define OFF_SEG_DATA    0x30    /* Data part at 0060 octal = 0x30 */
 
-static int load_seg_segments(void) {
-    FILE* f = g_dom_file.file;
-    const uint8_t* raw = g_dom_file.header.raw;
+static int load_seg_segments(Nd500StagedDom* d) {
+    FILE* f = d->file;
+    const uint8_t* raw = d->header.raw;
 
     /* Get file size */
     fseek(f, 0, SEEK_END);
@@ -244,16 +255,16 @@ static int load_seg_segments(void) {
 
         int valid = validate_segment_bounds(lb, sz, file_size);
         if (valid == 1) {
-            g_dom_file.segment_data[0] = malloc(sz);
-            if (g_dom_file.segment_data[0]) {
+            d->segment_data[0] = malloc(sz);
+            if (d->segment_data[0]) {
                 fseek(f, lb, SEEK_SET);
-                size_t read = fread(g_dom_file.segment_data[0], 1, sz, f);
+                size_t read = fread(d->segment_data[0], 1, sz, f);
                 if (read == sz) {
-                    g_dom_file.segment_size[0] = sz;
-                    g_dom_file.segment_load_addr[0] = nd500_read32(&prog_ptr[SEG_OFF_FLA]);
+                    d->segment_size[0] = sz;
+                    d->segment_load_addr[0] = nd500_read32(&prog_ptr[SEG_OFF_FLA]);
                 } else {
-                    free(g_dom_file.segment_data[0]);
-                    g_dom_file.segment_data[0] = NULL;
+                    free(d->segment_data[0]);
+                    d->segment_data[0] = NULL;
                 }
             }
         }
@@ -269,16 +280,16 @@ static int load_seg_segments(void) {
 
         int valid = validate_segment_bounds(lb, sz, file_size);
         if (valid == 1) {
-            g_dom_file.data_data[0] = malloc(sz);
-            if (g_dom_file.data_data[0]) {
+            d->data_data[0] = malloc(sz);
+            if (d->data_data[0]) {
                 fseek(f, lb, SEEK_SET);
-                size_t read = fread(g_dom_file.data_data[0], 1, sz, f);
+                size_t read = fread(d->data_data[0], 1, sz, f);
                 if (read == sz) {
-                    g_dom_file.data_size[0] = sz;
-                    g_dom_file.data_load_addr[0] = nd500_read32(&data_ptr[SEG_OFF_FLA]);
+                    d->data_size[0] = sz;
+                    d->data_load_addr[0] = nd500_read32(&data_ptr[SEG_OFF_FLA]);
                 } else {
-                    free(g_dom_file.data_data[0]);
-                    g_dom_file.data_data[0] = NULL;
+                    free(d->data_data[0]);
+                    d->data_data[0] = NULL;
                 }
             }
         }
@@ -290,18 +301,18 @@ static int load_seg_segments(void) {
 /*============================================================================
  * Free loaded segment data
  *============================================================================*/
-static void free_segment_data(void) {
+static void free_segment_data(Nd500StagedDom* d) {
     for (int i = 0; i < 32; i++) {
-        if (g_dom_file.segment_data[i]) {
-            free(g_dom_file.segment_data[i]);
-            g_dom_file.segment_data[i] = NULL;
+        if (d->segment_data[i]) {
+            free(d->segment_data[i]);
+            d->segment_data[i] = NULL;
         }
-        if (g_dom_file.data_data[i]) {
-            free(g_dom_file.data_data[i]);
-            g_dom_file.data_data[i] = NULL;
+        if (d->data_data[i]) {
+            free(d->data_data[i]);
+            d->data_data[i] = NULL;
         }
-        g_dom_file.segment_size[i] = 0;
-        g_dom_file.data_size[i] = 0;
+        d->segment_size[i] = 0;
+        d->data_size[i] = 0;
     }
 }
 
@@ -309,9 +320,9 @@ static void free_segment_data(void) {
  * Public API
  *============================================================================*/
 
-int ndlib_load_dom_header(const char* path) {
+int ndlib_staged_load_header(Nd500StagedDom* d, const char* path) {
     /* Close any previously open file and free data */
-    ndlib_close_dom();
+    ndlib_staged_close(d);
 
     /* Open DOM file */
     FILE* f = fopen(path, "rb");
@@ -320,110 +331,110 @@ int ndlib_load_dom_header(const char* path) {
     }
 
     /* Read 4096-byte header */
-    size_t bytes_read = fread(g_dom_file.header.raw, 1, ND500_HEADER_SIZE, f);
+    size_t bytes_read = fread(d->header.raw, 1, ND500_HEADER_SIZE, f);
     if (bytes_read != ND500_HEADER_SIZE) {
         fclose(f);
         return -2;  /* Header read failed */
     }
 
     /* Detect file type */
-    g_dom_file.is_dom = nd500_is_dom_file(&g_dom_file.header);
+    d->is_dom = nd500_is_dom_file(&d->header);
 
     /* Keep file open for segment loading */
-    g_dom_file.file = f;
-    strncpy(g_dom_file.filepath, path, sizeof(g_dom_file.filepath) - 1);
-    g_dom_file.filepath[sizeof(g_dom_file.filepath) - 1] = '\0';
-    g_dom_file.is_loaded = 1;
+    d->file = f;
+    strncpy(d->filepath, path, sizeof(d->filepath) - 1);
+    d->filepath[sizeof(d->filepath) - 1] = '\0';
+    d->is_loaded = 1;
 
     return 0;
 }
 
-int ndlib_load_dom_segments(void) {
-    if (!g_dom_file.is_loaded || !g_dom_file.file) {
+int ndlib_staged_load_segments(Nd500StagedDom* d) {
+    if (!d->is_loaded || !d->file) {
         return -1;
     }
 
-    if (g_dom_file.is_dom) {
-        return load_dom_segments();
+    if (d->is_dom) {
+        return load_dom_segments(d);
     } else {
-        return load_seg_segments();
+        return load_seg_segments(d);
     }
 }
 
-void ndlib_close_dom(void) {
-    free_segment_data();
-    if (g_dom_file.file) {
-        fclose(g_dom_file.file);
+void ndlib_staged_close(Nd500StagedDom* d) {
+    free_segment_data(d);
+    if (d->file) {
+        fclose(d->file);
     }
-    memset(&g_dom_file, 0, sizeof(g_dom_file));
-    g_old_segment_set = 0;
+    memset(d, 0, sizeof *d);
+    d->old_segment_set = 0;
 }
 
-int ndlib_old_domain_segment(char* name, size_t name_len, char* owner, size_t owner_len) {
-    if (!g_old_segment_set) return -1;
-    if (name && name_len) snprintf(name, name_len, "%s", g_old_segment_name);
-    if (owner && owner_len) snprintf(owner, owner_len, "%s", g_old_segment_owner);
+int ndlib_staged_old_segment(Nd500StagedDom* d, char* name, size_t name_len, char* owner, size_t owner_len) {
+    if (!d->old_segment_set) return -1;
+    if (name && name_len) snprintf(name, name_len, "%s", d->old_segment_name);
+    if (owner && owner_len) snprintf(owner, owner_len, "%s", d->old_segment_owner);
     return 0;
 }
 
-const nd500_header_t* ndlib_get_dom_header(void) {
-    return g_dom_file.is_loaded ? &g_dom_file.header : NULL;
+const nd500_header_t* ndlib_staged_header(Nd500StagedDom* d) {
+    return d->is_loaded ? &d->header : NULL;
 }
 
-FILE* ndlib_get_dom_file(void) {
-    return g_dom_file.file;
+FILE* ndlib_staged_file(Nd500StagedDom* d) {
+    return d->file;
 }
 
-int ndlib_dom_is_loaded(void) {
-    return g_dom_file.is_loaded;
+int ndlib_staged_is_loaded(Nd500StagedDom* d) {
+    return d->is_loaded;
 }
 
-int ndlib_dom_is_dom_file(void) {
-    return g_dom_file.is_loaded ? g_dom_file.is_dom : 0;
+int ndlib_staged_is_dom_file(Nd500StagedDom* d) {
+    return d->is_loaded ? d->is_dom : 0;
 }
 
-const char* ndlib_get_dom_filepath(void) {
-    return g_dom_file.is_loaded ? g_dom_file.filepath : NULL;
+const char* ndlib_staged_filepath(Nd500StagedDom* d) {
+    return d->is_loaded ? d->filepath : NULL;
 }
 
 /*============================================================================
  * Segment access functions
  *============================================================================*/
 
-int ndlib_dom_get_segment_count(void) {
-    if (!g_dom_file.is_loaded) return 0;
+int ndlib_staged_segment_count(Nd500StagedDom* d) {
+    if (!d->is_loaded) return 0;
 
     int count = 0;
     for (int i = 0; i < 32; i++) {
-        if (g_dom_file.segment_data[i] || g_dom_file.data_data[i]) {
+        if (d->segment_data[i] || d->data_data[i]) {
             count++;
         }
     }
     return count;
 }
 
-const uint8_t* ndlib_dom_get_segment_data(int index, uint32_t* out_size, uint32_t* out_load_addr) {
-    if (!g_dom_file.is_loaded || index < 0 || index >= 32) {
+const uint8_t* ndlib_staged_segment_data(Nd500StagedDom* d, int index, uint32_t* out_size, uint32_t* out_load_addr) {
+    if (!d->is_loaded || index < 0 || index >= 32) {
         if (out_size) *out_size = 0;
         if (out_load_addr) *out_load_addr = 0;
         return NULL;
     }
 
-    if (out_size) *out_size = g_dom_file.segment_size[index];
-    if (out_load_addr) *out_load_addr = g_dom_file.segment_load_addr[index];
-    return g_dom_file.segment_data[index];
+    if (out_size) *out_size = d->segment_size[index];
+    if (out_load_addr) *out_load_addr = d->segment_load_addr[index];
+    return d->segment_data[index];
 }
 
-const uint8_t* ndlib_dom_get_data_section(int index, uint32_t* out_size, uint32_t* out_load_addr) {
-    if (!g_dom_file.is_loaded || index < 0 || index >= 32) {
+const uint8_t* ndlib_staged_data_section(Nd500StagedDom* d, int index, uint32_t* out_size, uint32_t* out_load_addr) {
+    if (!d->is_loaded || index < 0 || index >= 32) {
         if (out_size) *out_size = 0;
         if (out_load_addr) *out_load_addr = 0;
         return NULL;
     }
 
-    if (out_size) *out_size = g_dom_file.data_size[index];
-    if (out_load_addr) *out_load_addr = g_dom_file.data_load_addr[index];
-    return g_dom_file.data_data[index];
+    if (out_size) *out_size = d->data_size[index];
+    if (out_load_addr) *out_load_addr = d->data_load_addr[index];
+    return d->data_data[index];
 }
 
 /*============================================================================
@@ -437,9 +448,9 @@ const uint8_t* ndlib_dom_get_data_section(int index, uint32_t* out_size, uint32_
  * pool, which follows the 32 segment descriptors (read off BM-FILERE-B02:DOM and TEST-REAL:DOM;
  * no manual describes it). 1 with name[] set, 0 not linked, -1 linked and the name cannot be
  * read. */
-int ndlib_dom_linked_segment(int index, char* name, size_t size) {
-    if (!g_dom_file.is_loaded || !g_dom_file.is_dom || index < 0 || index >= 32 || size == 0) return 0;
-    const uint8_t* raw = g_dom_file.header.raw;
+int ndlib_staged_linked_segment(Nd500StagedDom* d, int index, char* name, size_t size) {
+    if (!d->is_loaded || !d->is_dom || index < 0 || index >= 32 || size == 0) return 0;
+    const uint8_t* raw = d->header.raw;
     const uint32_t pool = OFF_DOM_SEGTAB + 32u * SEG_DESC_SIZE;
     name[0] = '\0';
     for (int part = 0; part < 2; part++) {
@@ -447,7 +458,7 @@ int ndlib_dom_linked_segment(int index, char* name, size_t size) {
         if (!is_linked_segment(&p[SEG_OFF_ATT])) continue;
         const uint32_t lb = nd500_read32(&p[SEG_OFF_LB]);
         const uint32_t first = lb >> 16, last = lb & 0xFFFFu;
-        if (last < first || pool + last >= sizeof g_dom_file.header.raw || last - first >= size ||
+        if (last < first || pool + last >= sizeof d->header.raw || last - first >= size ||
             raw[pool + last] != '\'')
             return -1;
         memcpy(name, &raw[pool + first], last - first);
@@ -461,16 +472,16 @@ int ndlib_dom_linked_segment(int index, char* name, size_t size) {
  * Segment info for display
  *============================================================================*/
 
-int ndlib_dom_get_segment_info(int index, uint32_t* prog_size, uint32_t* prog_addr,
+int ndlib_staged_segment_info(Nd500StagedDom* d, int index, uint32_t* prog_size, uint32_t* prog_addr,
                                uint32_t* data_size, uint32_t* data_addr,
                                int* is_linked, int* is_used) {
-    if (!g_dom_file.is_loaded || index < 0 || index >= 32) {
+    if (!d->is_loaded || index < 0 || index >= 32) {
         return -1;
     }
 
-    const uint8_t* raw = g_dom_file.header.raw;
+    const uint8_t* raw = d->header.raw;
 
-    if (g_dom_file.is_dom) {
+    if (d->is_dom) {
         /* DOM: segment descriptor at 0x254 + index * 56 */
         uint32_t seg_offset = OFF_DOM_SEGTAB + (index * SEG_DESC_SIZE);
         const uint8_t* prog_ptr = &raw[seg_offset];
@@ -515,7 +526,7 @@ int ndlib_dom_get_segment_info(int index, uint32_t* prog_size, uint32_t* prog_ad
  * the start address, the trap handler address (THA), the trap enable word and
  * the segment number. The DESC byte layout is include/nd500_desc.h.
  *
- * This loader stages such a domain into g_dom_file exactly as if it had been
+ * This loader stages such a domain exactly as if it had been
  * read from a :DOM, so ndlib_dom_load_to_machine() places it unchanged. The
  * mapping below is not invented: it reproduces what the vendor CONVERT-DOMAIN
  * (A03) program writes when it converts the same files, checked on two
@@ -797,7 +808,7 @@ static int olddom_read_segment(const char* desc_path, const char* sname, const c
     return 0;
 }
 
-int ndlib_load_old_domain(const char* desc_path, const char* domain_name,
+int ndlib_staged_load_old(Nd500StagedDom* d, const char* desc_path, const char* domain_name,
                           char* err, size_t err_len) {
     if (err && err_len) err[0] = '\0';
     if (!desc_path || !domain_name || !*domain_name) return -1;
@@ -920,8 +931,8 @@ int ndlib_load_old_domain(const char* desc_path, const char* domain_name,
     }
 
     /* ---- stage it as a DOM (values as CONVERT-DOMAIN A03 writes them) ---- */
-    ndlib_close_dom();
-    uint8_t* raw = g_dom_file.header.raw;
+    ndlib_staged_close(d);
+    uint8_t* raw = d->header.raw;
     raw[OFF_VERSION]  = 97;     /* both converted samples */
     raw[OFF_REVISION] = 3;
     raw[OFF_FLAGS]    = 0xF8;   /* includes ND500_FLAG_IS_DOMAIN_FILE */
@@ -942,18 +953,18 @@ int ndlib_load_old_domain(const char* desc_path, const char* domain_name,
             uint8_t* part = &raw[OFF_DOM_SEGTAB + no * SEG_DESC_SIZE];
             olddom_write32(&part[SEG_OFF_SZ], psizes[no]);
             olddom_write32(&part[SEG_OFF_ATT], 0x10002000u);
-            g_dom_file.segment_data[no] = pbufs[no];
-            g_dom_file.segment_size[no] = psizes[no];
-            g_dom_file.segment_load_addr[no] = 0;
+            d->segment_data[no] = pbufs[no];
+            d->segment_size[no] = psizes[no];
+            d->segment_load_addr[no] = 0;
             pbufs[no] = NULL;
         }
         if (dbufs[no] && dsizes[no] > 0) {
             uint8_t* part = &raw[OFF_DOM_SEGTAB + no * SEG_DESC_SIZE + SEG_PART_SIZE];
             olddom_write32(&part[SEG_OFF_SZ], dsizes[no]);
             olddom_write32(&part[SEG_OFF_ATT], 0xE1002000u);
-            g_dom_file.data_data[no] = dbufs[no];
-            g_dom_file.data_size[no] = dsizes[no];
-            g_dom_file.data_load_addr[no] = 0;
+            d->data_data[no] = dbufs[no];
+            d->data_size[no] = dsizes[no];
+            d->data_load_addr[no] = 0;
             dbufs[no] = NULL;
         }
         free(pbufs[no]); free(dbufs[no]);
@@ -964,13 +975,13 @@ int ndlib_load_old_domain(const char* desc_path, const char* domain_name,
     int pseg_no = own_segno, dseg_no = own_segno;
     uint32_t pbytes = own_pbytes, dbytes = own_dbytes;
 
-    g_dom_file.is_dom = 1;
-    g_dom_file.file = NULL;
+    d->is_dom = 1;
+    d->file = NULL;
     /* The PSEG path names the domain for the debugger's domain registry
      * (basename without extension), the same way a :DOM path does. */
-    snprintf(g_dom_file.filepath, sizeof g_dom_file.filepath, "%s",
+    snprintf(d->filepath, sizeof d->filepath, "%s",
              ppath[0] ? ppath : dpath);
-    g_dom_file.is_loaded = 1;
+    d->is_loaded = 1;
 
     /* The segment's name without its (directory:user) part, and the folder that held its
      * files: the user 421B GetActiveSegment puts in the name it gives. */
@@ -983,13 +994,67 @@ int ndlib_load_old_domain(const char* desc_path, const char* domain_name,
         char seg_dir[512];
         olddom_dirname(ppath[0] ? ppath : dpath, seg_dir, sizeof seg_dir);
         const char* slash = strrchr(seg_dir, '/');
-        snprintf(g_old_segment_name, sizeof g_old_segment_name, "%s", bare);
-        snprintf(g_old_segment_owner, sizeof g_old_segment_owner, "%s", slash ? slash + 1 : seg_dir);
-        g_old_segment_set = 1;
+        snprintf(d->old_segment_name, sizeof d->old_segment_name, "%s", bare);
+        snprintf(d->old_segment_owner, sizeof d->old_segment_owner, "%s", slash ? slash + 1 : seg_dir);
+        d->old_segment_set = 1;
     }
 
     nd500_log("OLD-FORMAT Load: %s from %s: PSEG seg %d %u bytes, DSEG seg %d %u bytes, "
               "start 0x%08X THA 0x%08X ENABLEINT 0x%08X",
               domain_name, desc_path, pseg_no, pbytes, dseg_no, dbytes, stadr, tha, enabint);
     return 0;
+}
+
+/* ---- The same for the one default object ------------------------------------------------- */
+
+int ndlib_load_dom_header(const char* path) {
+    return ndlib_staged_load_header(&g_default_dom, path);
+}
+int ndlib_load_dom_segments(void) {
+    return ndlib_staged_load_segments(&g_default_dom);
+}
+void ndlib_close_dom(void) {
+    ndlib_staged_close(&g_default_dom);
+}
+int ndlib_old_domain_segment(char* name, size_t name_len, char* owner, size_t owner_len) {
+    return ndlib_staged_old_segment(&g_default_dom, name, name_len, owner, owner_len);
+}
+const nd500_header_t* ndlib_get_dom_header(void) {
+    return ndlib_staged_header(&g_default_dom);
+}
+FILE* ndlib_get_dom_file(void) {
+    return ndlib_staged_file(&g_default_dom);
+}
+int ndlib_dom_is_loaded(void) {
+    return ndlib_staged_is_loaded(&g_default_dom);
+}
+int ndlib_dom_is_dom_file(void) {
+    return ndlib_staged_is_dom_file(&g_default_dom);
+}
+const char* ndlib_get_dom_filepath(void) {
+    return ndlib_staged_filepath(&g_default_dom);
+}
+int ndlib_dom_get_segment_count(void) {
+    return ndlib_staged_segment_count(&g_default_dom);
+}
+const uint8_t* ndlib_dom_get_segment_data(int index, uint32_t* out_size, uint32_t* out_load_addr) {
+    return ndlib_staged_segment_data(&g_default_dom, index, out_size, out_load_addr);
+}
+const uint8_t* ndlib_dom_get_data_section(int index, uint32_t* out_size, uint32_t* out_load_addr) {
+    return ndlib_staged_data_section(&g_default_dom, index, out_size, out_load_addr);
+}
+int ndlib_dom_linked_segment(int index, char* name, size_t size) {
+    return ndlib_staged_linked_segment(&g_default_dom, index, name, size);
+}
+int ndlib_dom_get_segment_info(int index, uint32_t* prog_size, uint32_t* prog_addr,
+                               uint32_t* data_size, uint32_t* data_addr,
+                               int* is_linked, int* is_used) {
+    return ndlib_staged_segment_info(&g_default_dom, index, prog_size, prog_addr, data_size, data_addr, is_linked, is_used);
+}
+int ndlib_load_old_domain(const char* desc_path, const char* domain_name,
+                          char* err, size_t err_len) {
+    return ndlib_staged_load_old(&g_default_dom, desc_path, domain_name, err, err_len);
+}
+Nd500StagedDom* ndlib_staged_default(void) {
+    return &g_default_dom;
 }

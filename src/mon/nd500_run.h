@@ -22,6 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "cpu_protos.h"
+#include "../ndlib/ndlib.h"         /* Nd500StagedDom */
 #include "nd500_mon_glue.h"
 #include <ndmon/mon_config.h>      /* MonDomainInfo */
 #include <ndmon/mon_file_table.h>  /* ConsoleIO */
@@ -48,6 +49,7 @@ typedef struct Nd500RunRequest {
     Nd500Machine* machine;
     Nd500Cpu*     cpu;
     const char*   args;               /* the command line after the program name (MON 12B) */
+    Nd500StagedDom* staged;           /* the domain to place (NULL: the one default object) */
     const MonDomainInfo* domain;      /* what 421B names, from the staging (NULL: none known) */
     struct MonSession* session;       /* the session it runs in (NULL: the console session) */
     ConsoleIO*    console;            /* its terminal (NULL: the console the session has now) */
@@ -119,9 +121,15 @@ typedef struct Nd500RunResult {
  * 1 staged; -2 with why[] set. */
 int nd500_run_stage_dom(const char* path, MonDomainInfo* info, char* why, size_t whyn);
 
+/* The same into `staged`, an object of the caller's (ndlib_staged_new). */
+int nd500_run_stage_dom_to(Nd500StagedDom* staged, const char* path, MonDomainInfo* info, char* why,
+                           size_t whyn);
+
 /* Fill *info for a staged domain: the user whose directory held it, its name, old format or
  * not (then 421B names its segment), the segments it uses. */
 void nd500_run_domain_info(const char* owner, const char* name, int old_format, MonDomainInfo* info);
+void nd500_run_domain_info_of(Nd500StagedDom* staged, const char* owner, const char* name,
+                              int old_format, MonDomainInfo* info);
 
 /* Place the staged domain. 0 placed; -1 not (the machine is as it was). */
 int nd500_run_place(const Nd500RunRequest* req, Nd500Placed* placed);
@@ -132,7 +140,8 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res);
 /* Give back what place took: the MMU tables, the pages, the domain number. */
 void nd500_run_release(const Nd500RunRequest* req, Nd500Placed* placed);
 
-/* All four steps for the :DOM at `path`. why[] says why a staging failed. */
+/* All four steps for the :DOM at `path`, staged into req->staged or, when that is NULL, an object
+ * of the run's own. why[] says why a staging failed. */
 Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd500RunResult* res,
                               char* why, size_t whyn);
 

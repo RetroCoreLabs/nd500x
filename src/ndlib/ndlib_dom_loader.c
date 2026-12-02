@@ -214,7 +214,8 @@ typedef struct {
  *
  * Returns: 0 on success, -1 on error
  */
-int ndlib_dom_load_to_machine(
+int ndlib_staged_load_to_machine(
+    Nd500StagedDom* d,
     Nd500Machine* m,
     Nd500Cpu* cpu,
     int target_domain,
@@ -223,13 +224,13 @@ int ndlib_dom_load_to_machine(
     uint32_t* out_start_addr,
     int* out_domain)
 {
-    if (!m || !cpu) {
+    if (!d || !m || !cpu) {
         return -1;
     }
 
     /* Get header - must have been loaded already */
-    const nd500_header_t* hdr = ndlib_get_dom_header();
-    if (!hdr || !ndlib_dom_is_loaded()) {
+    const nd500_header_t* hdr = ndlib_staged_header(d);
+    if (!hdr || !ndlib_staged_is_loaded(d)) {
         return -1;
     }
 
@@ -264,7 +265,7 @@ int ndlib_dom_load_to_machine(
         *out_domain = domain;
     }
 
-    int is_dom = ndlib_dom_is_dom_file();
+    int is_dom = ndlib_staged_is_dom_file(d);
     uint32_t start_addr = nd500_read32(&hdr->raw[0xD8]);
 
     /* Read trap registers from DOM header */
@@ -313,8 +314,8 @@ int ndlib_dom_load_to_machine(
     for (int i = 0; i < max_segs; i++) {
         uint32_t prog_size = 0, prog_addr = 0;
         uint32_t data_size = 0, data_addr = 0;
-        const uint8_t* prog_data = ndlib_dom_get_segment_data(i, &prog_size, &prog_addr);
-        const uint8_t* dat_data = ndlib_dom_get_data_section(i, &data_size, &data_addr);
+        const uint8_t* prog_data = ndlib_staged_segment_data(d, i, &prog_size, &prog_addr);
+        const uint8_t* dat_data = ndlib_staged_data_section(d, i, &data_size, &data_addr);
 
         if ((!prog_data || prog_size == 0) && (!dat_data || data_size == 0)) {
             continue;  /* Skip empty segments */
@@ -697,7 +698,7 @@ int ndlib_dom_load_to_machine(
 
     /* Register domain in debugger tracking system */
     {
-        const char* filepath = ndlib_get_dom_filepath();
+        const char* filepath = ndlib_staged_filepath(d);
         /* Extract domain name from filename (basename without extension) */
         const char* base = filepath ? filepath : "unknown";
         const char* p;
@@ -715,11 +716,24 @@ int ndlib_dom_load_to_machine(
             }
         }
 
-        int seg_count = ndlib_dom_get_segment_count();
+        int seg_count = ndlib_staged_segment_count(d);
         ndlib_register_domain((uint8_t)domain, domain_name, filepath, start_addr, tha, seg_count);
     }
 
     return 0;
+}
+
+int ndlib_dom_load_to_machine(
+    Nd500Machine* m,
+    Nd500Cpu* cpu,
+    int target_domain,
+    void (*log_callback)(void* ctx, const char* fmt, ...),
+    void* log_context,
+    uint32_t* out_start_addr,
+    int* out_domain)
+{
+    return ndlib_staged_load_to_machine(ndlib_staged_default(), m, cpu, target_domain, log_callback,
+                                        log_context, out_start_addr, out_domain);
 }
 
 /*

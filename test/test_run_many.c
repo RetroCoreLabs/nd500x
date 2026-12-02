@@ -215,6 +215,7 @@ typedef struct Slot
     MonSession session;
     Nd500MonGlue glue;
     ConsoleIO console;
+    Nd500StagedDom *staged;
     MonDomainInfo info;
     Nd500RunRequest req;
     Nd500Placed placed;
@@ -225,7 +226,7 @@ typedef struct Slot
     int done;
 } Slot;
 
-static char g_descp[700];
+static char g_descp[700], g_dir[600];
 
 static int con_read(void *c)
 {
@@ -320,6 +321,8 @@ static Slot *slot_new(void)
     s->req.machine = &s->machine;
     s->req.cpu = &s->cpu;
     s->req.args = "";
+    s->staged = ndlib_staged_new();
+    s->req.staged = s->staged;
     s->req.session = &s->session;
     s->req.console = &s->console;
     s->req.domain = &s->info;
@@ -334,21 +337,24 @@ static Slot *slot_new(void)
 static void slot_free(Slot *s)
 {
     (void)on_mon(NULL, slot_stop_job, s);
+    ndlib_staged_free(s->staged);
     free(s);
 }
 
-static int slot_place(Slot *s, const char *name)
+static int slot_stage(Slot *s, const char *name)
 {
     char why[400];
-    if (ndlib_load_old_domain(g_descp, name, why, sizeof why) != 0)
+    if (ndlib_staged_load_old(s->staged, g_descp, name, why, sizeof why) != 0)
     {
         printf("  could not stage %s: %s\n", name, why);
         return 0;
     }
-    nd500_run_domain_info("U", name, 1, &s->info);
-    const int r = nd500_run_place(&s->req, &s->placed);
-    ndlib_close_dom();
-    return r == 0;
+    nd500_run_domain_info_of(s->staged, "U", name, 1, &s->info);
+    return 1;
+}
+static int slot_place(Slot *s, const char *name)
+{
+    return slot_stage(s, name) && nd500_run_place(&s->req, &s->placed) == 0;
 }
 
 static void slot_run(Slot *s)
@@ -515,11 +521,81 @@ static void case_files(void)
     slot_free(one);
 }
 
+/* Two domains staged, the first placed after the second was staged; then one domain twice. */
+static void case_stage(void)
+{
+    static const char *const names[2][2] = {{"COUNT", "LEAVE"}, {"COUNT", "COUNT"}};
+    static const uint64_t steps[2][2] = {{3000002, 1}, {3000002, 3000002}};
+    char what[200];
+    for (int round = 0; round < 2; round++)
+    {
+        Slot *s[2];
+        for (int i = 0; i < 2; i++)
+        {
+            s[i] = slot_new();
+            check(slot_stage(s[i], names[round][i]), "staged");
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            check(nd500_run_place(&s[i]->req, &s[i]->placed) == 0, "placed after both were staged");
+            slot_run(s[i]);
+            (void)snprintf(what, sizeof what, "%s: end %d, %llu instructions (%llu)",
+                           names[round][i], (int)s[i]->end, (unsigned long long)s[i]->res.steps,
+                           (unsigned long long)steps[round][i]);
+            check(s[i]->end == ND500_RUN_ENDED && s[i]->res.steps == steps[round][i], what);
+        }
+        slot_free(s[0]);
+        slot_free(s[1]);
+    }
+}
+
+/* The same with a :DOM file: it runs until the end from the object that holds it, while the default
+ * object holds another. */
+static void case_stage_dom(void)
+{
+    /* a :DOM with one program segment (1): COUNT, then LEAVE */
+    static uint8_t dom[0x1000 + 0x800];
+    const uint32_t seg = 0x254u + 56u; /* segment 1 */
+    char path[2][700], why[300];
+    memset(dom, 0, sizeof dom);
+    put32(dom, 0xD0, 0x1000);      /* the link part: the body starts behind it */
+    put32(dom, 0xD8, 0x08000000u); /* the start address */
+    dom[6] = 0xF8; /* a domain */
+    put32(dom, seg + 0, 0x1000);
+    put32(dom, seg + 4, sizeof code_count);
+    put32(dom, seg + 8, 1u << 13);
+    memcpy(&dom[0x1000], code_count, sizeof code_count);
+    write_file(g_dir, "ONE", "DOM", dom, sizeof dom);
+    put32(dom, seg + 4, sizeof code_leave);
+    memcpy(&dom[0x1000], code_leave, sizeof code_leave);
+    write_file(g_dir, "TWO", "DOM", dom, sizeof dom);
+    Slot *s[2];
+    for (int i = 0; i < 2; i++)
+    {
+        s[i] = slot_new();
+        (void)snprintf(path[i], sizeof path[i], "%s/%s.DOM", g_dir, i ? "TWO" : "ONE");
+        check(nd500_run_stage_dom_to(s[i]->staged, path[i], &s[i]->info, why, sizeof why) == 1,
+              "the :DOM is staged");
+    }
+    for (int i = 0; i < 2; i++)
+    {
+        check(nd500_run_place(&s[i]->req, &s[i]->placed) == 0, "placed after both were staged");
+        slot_run(s[i]);
+        char what[200];
+        (void)snprintf(what, sizeof what, "%s.DOM: end %d, %llu instructions (%.60s)", i ? "TWO" : "ONE",
+                       (int)s[i]->end, (unsigned long long)s[i]->res.steps, s[i]->res.text);
+        check(s[i]->end == ND500_RUN_ENDED && s[i]->res.steps == (i ? 1u : 3000002u), what);
+        slot_free(s[i]);
+    }
+}
+
 static const struct
 {
     const char *name;
     void (*run)(void);
 } cases[] = {
+    {"stage", case_stage},
+    {"stage_dom", case_stage_dom},
     {"first", case_first},
     {"files", case_files},
     {"two", case_two},
@@ -543,6 +619,7 @@ int main(int argc, char **argv)
     }
     (void)snprintf(dir, sizeof dir, "%s/U", root);
     (void)mkdir(dir, 0755);
+    (void)snprintf(g_dir, sizeof g_dir, "%s", dir);
     make_domains(dir, g_descp, sizeof g_descp);
     pthread_t mon;
     if (pthread_create(&mon, NULL, mon_thread_main, NULL) != 0)
