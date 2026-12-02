@@ -133,12 +133,18 @@ static Nd500Machine* g_machine = NULL;
 static Nd500Cpu*     g_cpu     = NULL;
 static int           g_logged_in = 0;
 static volatile int  g_running = 1;          /* shell REPL keeps going */
-static volatile int  g_hangup = 0;           /* the console is gone (SIGHUP, the telnet line): the
-                                              * program's run ends, then the shell */
+/* ndmonlib's mon_console_stop_flag: the console is gone (SIGHUP, the telnet line), or Ctrl-C: the
+ * program's run ends, then the shell. Set in signal handlers and by the telnet thread. */
+static volatile int* g_hangup = NULL;
 
+/* Any thread; a signal handler. The shell has started (nd500x_shell_run set g_hangup). */
 void nd500x_shell_hangup(void) {
-    g_hangup = 1;
-    g_running = 0;
+    if (g_hangup) *g_hangup = 1;
+}
+
+/* The shell reads its next line. */
+static int shell_goes_on(void) {
+    return g_running && !(g_hangup && *g_hangup);
 }
 
 #ifndef _WIN32
@@ -149,8 +155,8 @@ static void on_hangup(int sig) {
 #endif
 
 /* A closed terminal ends the program and the shell, and the session with them (ndmonlib's release
- * at exit): not SA_RESTART, so that a read of the next line ends too. Again after
- * mon_install_stdio_console, which sets a handler of its own that calls exit() in the signal. */
+ * at exit): not SA_RESTART, so that a read of the next line ends too. Set once:
+ * mon_install_stdio_console leaves a handler that is there. */
 static void catch_hangup(void) {
 #ifndef _WIN32
     struct sigaction hup;
@@ -528,7 +534,7 @@ static void run_staged(const char* name, const char* args) {
     req.args = args;
     req.domain = &g_staged_domain;
     req.session = NULL;                /* the console session */
-    req.stop_flag = &g_hangup;
+    req.stop_flag = g_hangup;
     req.console = NULL;                /* chosen below, as before */
     req.max_steps = SHELL_MAX_STEPS;
     req.fault_limit = g_fault_limit;
@@ -549,7 +555,7 @@ static void run_staged(const char* name, const char* args) {
      * (CHECK/GENERATE-CODE/EXIT...) from the same script stream, not the tty. */
     if (g_mode_active)     { /* keep g_mode_console */ }
     else if (g_use_telnet) mon_file_table_set_console(nd500x_telnet_console());
-    else                   { mon_install_stdio_console(); catch_hangup(); shell_give_back_ahead(); }
+    else                   { mon_install_stdio_console(); shell_give_back_ahead(); }
 
     Nd500RunResult res;
     (void)nd500_run_execute(&req, &res);
@@ -696,7 +702,7 @@ static ConsoleIO g_cmd_console = { NULL, sh_cmd_put, NULL, NULL, NULL, NULL, NUL
 /* readline calls this ten times a second while it waits: a hang-up that comes just before the
  * wait, so interrupts no read, ends the line too. */
 static int shell_rl_hangup(void) {
-    if (g_hangup) rl_done = 1;
+    if (!shell_goes_on()) rl_done = 1;
     return 0;
 }
 #endif
@@ -1095,7 +1101,7 @@ static void cmd_mode(int argc, char** argv) {
      * starts a program lets that program consume the following lines from the
      * same stream. */
     char line[2048];
-    while (g_running) {
+    while (shell_goes_on()) {
         int n = mode_getline(line, sizeof line);
         if (n < 0) break;                                /* end of script */
         char* s = line;
@@ -1245,6 +1251,7 @@ int nd500x_shell_run(Nd500Machine* machine, Nd500Cpu* cpu, const char* script_pa
     g_cpu = cpu;
     g_logged_in = 0;
     g_running = 1;
+    g_hangup = mon_console_stop_flag();
 
     catch_hangup();
 
@@ -1295,7 +1302,7 @@ int nd500x_shell_run(Nd500Machine* machine, Nd500Cpu* cpu, const char* script_pa
             printf("Cannot open script: %s\n", script_path);
         } else {
             char line[1024];
-            while (g_running && fgets(line, sizeof(line), f)) {
+            while (shell_goes_on() && fgets(line, sizeof(line), f)) {
                 size_t n = strlen(line);
                 if (n && line[n-1] == '\n') line[n-1] = '\0';
                 if (line[0] == '\0' || line[0] == '@') {
@@ -1309,7 +1316,7 @@ int nd500x_shell_run(Nd500Machine* machine, Nd500Cpu* cpu, const char* script_pa
         }
     }
 
-    while (g_running) {
+    while (shell_goes_on()) {
         char* line = shell_readline("@");
         if (!line) break;                 /* EOF */
         dispatch(line);

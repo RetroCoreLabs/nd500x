@@ -3,7 +3,7 @@
 # The console of the shell goes away (its terminal is closed, SIGHUP): at the prompt, and while a program computes without end. The
 # shell ends by itself, so the session's end is made (ndmonlib mon_session_end at exit), not cut off.
 #   shell_hangup.py <nd500x>
-import os, pty, select, shutil, signal, struct, sys, tempfile, time
+import os, pty, select, shutil, signal, socket, struct, subprocess, sys, tempfile, time
 
 def make_loop(d):
     """LOOP: an old-format domain that goes to itself (C0 00)."""
@@ -46,6 +46,38 @@ def run(nd500x, root, lines, wait_for):
     os.waitpid(pid, 0)
     return "still running", out
 
+def run_telnet(nd500x, root, lines, wait_for):
+    """The shell on a telnet line; the client closes the line."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    p = subprocess.Popen([nd500x, "--monitor", "--telnet=%d" % port, "--config", os.path.join(root, "nd500x.ini")],
+                         cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    out = b""
+    line = None
+    sent = False
+    end = time.time() + 20
+    while time.time() < end and wait_for not in out:
+        if line is None:
+            try:
+                line = socket.create_connection(("127.0.0.1", port), 1)
+            except OSError:
+                time.sleep(0.05)
+            continue
+        if not sent and b"SINTRAN root" in out:
+            line.sendall(lines.replace(b"\n", b"\r"))
+            sent = True
+        if select.select([line], [], [], 0.1)[0]:
+            out += line.recv(4096)
+    time.sleep(0.5)
+    line.close()
+    try:
+        return p.wait(20), out
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        return "still running", out
+
 def main():
     root = tempfile.mkdtemp(prefix="nd500x-hangup-")
     bad = 0
@@ -56,12 +88,13 @@ def main():
         make_loop(os.path.join(root, "GUEST"))
         for what, lines, wait_for in (("at the prompt", b"LIST-USERS\n", b"SCRATCH\r\n"),
                                       ("a program computes", b"LOOP\n", b"-- LOOP placed")):
-            rc, out = run(sys.argv[1], root, lines, wait_for)
-            ok = rc == 0 and wait_for in out
-            print("%s: %s: exit status %s" % ("PASS" if ok else "FAIL", what, rc))
-            if not ok:
-                bad = 1
-                print(out[-600:].decode("latin-1"))
+            for line, fn in (("terminal", run), ("telnet line", run_telnet)):
+                rc, out = fn(sys.argv[1], root, lines, wait_for)
+                ok = rc == 0 and wait_for in out
+                print("%s: %s closed %s: exit status %s" % ("PASS" if ok else "FAIL", line, what, rc))
+                if not ok:
+                    bad = 1
+                    print(out[-600:].decode("latin-1"))
     finally:
         shutil.rmtree(root)
     return bad

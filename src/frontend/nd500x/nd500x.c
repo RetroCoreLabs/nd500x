@@ -683,6 +683,7 @@ int main(int argc, char** argv) {
 #ifdef DAP_ENABLED
         /* Install stdio console so MON call output is visible */
         mon_install_stdio_console();
+        volatile const int* stop = mon_console_stop_flag();   /* the terminal closed, Ctrl-C */
         if (nd500_dap_start(&machine, dap_port) != 0) {
             printf("Failed to start DAP server on port %d\n", dap_port);
             return 1;
@@ -705,7 +706,7 @@ int main(int argc, char** argv) {
          * DAP callbacks serialize on the CPU lock (nd500_cpu_lock). */
         if (!debug && !monitor_mode) {
             /* Headless: keep serving until the DAP thread exits */
-            while (nd500_dap_is_active()) {
+            while (nd500_dap_is_active() && !*stop) {
                 struct timespec ts = {0, 100000000}; /* 100ms */
                 nanosleep(&ts, NULL);
             }
@@ -847,6 +848,7 @@ int main(int argc, char** argv) {
     if (run_mode) {
         /* Install stdio console for interactive I/O */
         mon_install_stdio_console();
+        volatile const int* stop = mon_console_stop_flag();   /* the terminal closed, Ctrl-C */
 
         machine.run_flag = 1;
         machine.stop_reason = STOP_NONE;
@@ -861,7 +863,7 @@ int main(int argc, char** argv) {
         }
         printf("...\n");
 
-        while (machine.run_flag) {
+        while (machine.run_flag && !*stop) {
             /* Check step limit */
             if (max_steps > 0 && steps >= max_steps) {
                 printf("Reached max steps limit (%llu)\n", (unsigned long long)max_steps);
