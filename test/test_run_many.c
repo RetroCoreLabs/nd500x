@@ -427,11 +427,66 @@ static void case_two(void)
     }
 }
 
+/* A program's session has a file open and a device reserved; another machine starts and ends. */
+static int files_open_job(void *arg)
+{
+    Slot *s = (Slot *)arg;
+    MonSession *before = mon_session_serve(&s->session);
+    mon_config_set_current_user("U");
+    const int n = mon_file_open("LEAVE", "PSEG", ACCESS_SEQ_READ);
+    const int r = mon_reserve_device(60u, IO_FLAG_INPUT, false);
+    (void)mon_session_serve(before);
+    return r == 0 ? n : -1;
+}
+static int files_left_job(void *arg)
+{
+    Slot *s = (Slot *)arg;
+    MonSession *before = mon_session_serve(&s->session);
+    const OpenFileEntry *e = mon_file_table_get(s->info.known);
+    const int r = (e && e->in_use && e->host_file ? 1 : 0) |
+                  (mon_is_device_reserved(60u, IO_FLAG_INPUT) ? 2 : 0);
+    (void)mon_session_serve(before);
+    return r;
+}
+static int files_serve_job(void *arg)
+{
+    (void)mon_session_serve((MonSession *)arg);
+    return 0;
+}
+static int files_close_job(void *arg)
+{
+    (void)arg;
+    mon_file_table_close_all_for_exit(NULL);
+    return 0;
+}
+static void case_files(void)
+{
+    Slot *one = slot_new();
+    one->info.known = on_mon(NULL, files_open_job, one);
+    check(one->info.known >= 64, "a file is open and a device reserved");
+    Slot *two = slot_new();
+    int left = on_mon(NULL, files_left_job, one);
+    check((left & 1) != 0, "another machine started: the file is still open");
+    check((left & 2) != 0, "another machine started: the device is still reserved");
+    /* the end of a machine while the first session is the one being served */
+    (void)on_mon(NULL, files_serve_job, &one->session);
+    slot_free(two);
+    (void)on_mon(NULL, files_serve_job, NULL);
+    left = on_mon(NULL, files_left_job, one);
+    check((left & 1) != 0, "the other machine ended: the file is still open");
+    check((left & 2) != 0, "the other machine ended: the device is still reserved");
+    (void)on_mon(NULL, files_serve_job, &one->session);
+    (void)on_mon(NULL, files_close_job, NULL);
+    (void)on_mon(NULL, files_serve_job, NULL);
+    slot_free(one);
+}
+
 static const struct
 {
     const char *name;
     void (*run)(void);
 } cases[] = {
+    {"files", case_files},
     {"two", case_two},
 };
 

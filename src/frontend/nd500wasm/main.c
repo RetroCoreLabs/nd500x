@@ -50,6 +50,7 @@ void nd500wasm_init(void) {
     printf("ND-500X WASM BUILD: %s %s\n", __DATE__, __TIME__);
     printf("========================================\n");
     nd500_mon_set_services(nd500_mon_glue_services());
+    nd500_mon_files_init();   /* once: the tables are not a machine's */
     nd500_machine_init(&g_machine, 16 * 1024 * 1024);
     nd500_cpu_init(&g_cpu, &g_machine);
     nd500_mon_install(&g_cpu, NULL);   /* monitor calls through ndmonlib (src/mon) */

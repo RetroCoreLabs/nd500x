@@ -472,13 +472,11 @@ static const Nd500MonServices g_glue_services = {
 const Nd500MonServices* nd500_mon_glue_services(void) { return &g_glue_services; }
 
 void nd500_mon_install(Nd500Cpu* cpu, Nd500MonGlue* glue) {
-    /* The machine layer initialises the file table through the services when it is set up
-     * (machine/io.c); a host that gives the services only now, after the machine, gets that
-     * first initialisation here, once. A host that gave them before never sees it again, so
-     * a shared SINTRAN state is never reset by an install. */
+    /* The SINTRAN file tables are the host's to set up, once (mon_init, or
+     * nd500_mon_files_init): they are the same for every machine and an install must not
+     * reset them. */
     if (nd500_mon_get_services() != &g_glue_services) {
         nd500_mon_set_services(&g_glue_services);
-        glue_files_init();
     }
     nd500_cpu_set_mon_handler(cpu, nd500_mon_glue_call, glue);
 }

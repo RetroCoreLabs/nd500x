@@ -152,9 +152,6 @@ void nd500_machine_init(Nd500Machine* m, uint32_t mem_size) {
     if (m->bp_mgr) {
         bp_mgr_init(m->bp_mgr);
     }
-
-    /* Initialize file system tables (for MON 50/43/122/123 etc) */
-    nd500_mon_files_init();
 }
 
 /*
@@ -184,8 +181,6 @@ void nd500_machine_init_shared(Nd500Machine* m, uint8_t* memory, uint32_t mem_si
     if (m->bp_mgr) {
         bp_mgr_init(m->bp_mgr);
     }
-
-    nd500_mon_files_init();
 }
 
 void nd500_machine_free(Nd500Machine* m) {
@@ -226,9 +221,6 @@ void nd500_machine_free(Nd500Machine* m) {
         free(m->bp_mgr);
         m->bp_mgr = NULL;
     }
-
-    /* Reset file system tables */
-    nd500_mon_files_reset();
 }
 
 static inline int in_range(Nd500Machine* m, uint32_t addr, uint32_t size) {
