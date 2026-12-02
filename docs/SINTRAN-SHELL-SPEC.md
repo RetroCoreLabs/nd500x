@@ -170,22 +170,29 @@ typed program name to `<user>/<NAME>.DOM` then `SYSTEM/<NAME>.DOM` and runs it. 
 commands abbreviate to a unique prefix per hyphen-word (`LIST-F` -> LIST-FILES);
 ambiguous -> `AMBIGUOUS COMMAND`; a leading `@` herald is tolerated.
 
+The SINTRAN III commands (kind A) are ndmonlib's, one list for every shell (`mon_command_line.h`): the cut of
+the line, the questions and the texts were measured on SINTRAN III VSX/500 L on the nd100x emulator (nd-lang
+`docs/measurements/sintran-command-lines-2026-12-02.md`). A short form that fits a SINTRAN III command is that
+command, whether the shell has it or not; a command that is not carried out says so by name. `MODE` is
+nd500x's own. `RECOVER <name>` starts an ND-100 program in SINTRAN III and is refused with a hint.
+
 ### Command table (A = authentic SINTRAN, X = nd500x convenience)
 
 | Command | Kind | Purpose |
 |---|---|---|
-| `HELP [<cmd>]` | A | list commands + one-line help |
+| `HELP [<cmd>],[<output file>]` | A | SINTRAN III's command list, then the shell's own commands |
 | `LOGIN <user>` | X | log in (real SINTRAN is the ESC-driven "User Name" flow) |
 | `LOGOUT` | A | end the session |
 | `EXIT` | X | leave the emulator |
 | `LIST-FILES [<pattern>]` | A | list files in the current user's directory |
-| `SET-TERMINAL-TYPE [<term>],<type>` / `GET-TERMINAL-TYPE` | A | terminal type (from the VTM file) |
+| `SET-TERMINAL-TYPE [<term>],<type>` / `GET-TERMINAL-TYPE [<term>]` | A | terminal type, a number |
+| `SHELL-TERMINAL-TYPES` | X | the types of the VTM file |
 | `RECOVER-DOMAIN <name>` (or just type `<name>`) | A | load + run a `:DOM`, or an old-format `:PSEG`/`:DSEG` pair listed in `DESCRIPTION-FILE:DESC` (see below) |
-| `CREATE-FILE <name>[:<type>]` | A | create an empty file (default type `:DATA`) |
+| `CREATE-FILE <name>[:<type>],<pages>` | A | create a file; asks for the number of pages |
 | `DELETE-FILE <name>:<type>` | A | delete a file |
 | `RENAME-FILE <old>,<new>` | A | rename a file |
 | `COPY-FILE <destination>,<source>` | A | copy a file (SINTRAN dest,source order) |
-| `LIST-USERS` / `CREATE-USER <name>` | A | user directories under the SINTRAN root |
+| `LIST-USERS [<name>],[<output file>]` / `CREATE-USER <name>` | A | the users of `USERS.JSON`; CREATE-USER by user SYSTEM only |
 | `TYPE <name>:<type>` | X | copy a file's contents to the terminal (SINTRAN COPY-TERMINAL, shortened; CR->LF for display; searches current user then SYSTEM) |
 | `EDIT <name>:<type>` | X | open the file in VS Code on the host (`code`; new buffer if absent) |
 | `MODE <file>` | A | run a script of commands from `<file>:MODE` then `:SYMB` (SINTRAN `@MODE`) |
@@ -226,9 +233,9 @@ The vendor toolchain (`(SYSTEM)NC-A06.DOM`, `LINKER-B01.DOM`, C libs `USLIB3`,
 `COMPILE-HELLO:MODE`
 ```
 @CC compile HELLO:C -> HELLO:NRF
-CREATE-FILE HELLO:CAT
-CREATE-FILE HELLO:LIST
-CREATE-FILE HELLO:NRF
+CREATE-FILE HELLO:CAT,0
+CREATE-FILE HELLO:LIST,0
+CREATE-FILE HELLO:NRF,0
 NC-A06
 CHECK HELLO,HELLO,HELLO
 GENERATE-CODE HELLO,HELLO

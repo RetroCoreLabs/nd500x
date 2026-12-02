@@ -69,6 +69,7 @@
 #include <ndmon/mon_session.h>   /* mon_session_logout */
 #include <ndmon/mon_terminal_state.h>
 #include <ndmon/mon_terminal_types.h>
+#include <ndmon/mon_command_line.h>
 #include <ndmon/mon_command.h>
 #include <ndmon/mon_parity.h>
 #include <ndmon/mon_xat.h>
@@ -584,81 +585,45 @@ static void run_staged(const char* name, const char* args) {
 
 typedef void (*cmd_fn)(int argc, char** argv);
 
-static void cmd_help(int argc, char** argv);
 static void cmd_login(int argc, char** argv);
-static void cmd_logout(int argc, char** argv);
 static void cmd_exit(int argc, char** argv);
-static void cmd_who_is_on(int argc, char** argv);
-static void cmd_enter(int argc, char** argv);
-static void cmd_change_password(int argc, char** argv);
-static void cmd_clear_password(int argc, char** argv);
-static void cmd_list_files(int argc, char** argv);
-static void cmd_set_term(int argc, char** argv);
-static void cmd_get_term(int argc, char** argv);
 static void cmd_recover_domain(int argc, char** argv);
-static void cmd_create_file(int argc, char** argv);
 static void cmd_type(int argc, char** argv);
 static void cmd_edit(int argc, char** argv);
 static void cmd_mode(int argc, char** argv);
-static void cmd_delete_file(int argc, char** argv);
-static void cmd_rename_file(int argc, char** argv);
-static void cmd_copy_file(int argc, char** argv);
-static void cmd_list_users(int argc, char** argv);
-static void cmd_create_user(int argc, char** argv);
 static void cmd_shell_dump(int argc, char** argv);
+static void cmd_shell_terminal_types(int argc, char** argv);
 static void cmd_shell_parity(int argc, char** argv);
 
+/* nd500x's own commands. The SINTRAN III commands are ndmonlib's (mon_command_line.h); a name that
+ * fits one of those is that command, so no name here may. */
 static const struct {
     const char* name;
     cmd_fn fn;
     int needs_login;
     const char* help;
 } COMMANDS[] = {
-    { "HELP",             cmd_help,           0, "HELP [<command>] - list commands" },
     { "LOGIN",            cmd_login,          0, "LOGIN <user> - log in (nd500x convenience)" },
-    { "LOGOUT",           cmd_logout,         1, "LOGOUT - end the session" },
-    { "WHO-IS-ON",        cmd_who_is_on,      1, "WHO-IS-ON - the users logged in" },
-    { "ENTER",            cmd_enter,          1, "ENTER - nothing while a user is logged in, as SINTRAN III" },
-    { "CHANGE-PASSWORD",  cmd_change_password,1, "CHANGE-PASSWORD [<old>,<new>] - the own password" },
-    { "CLEAR-PASSWORD",   cmd_clear_password, 1, "CLEAR-PASSWORD <user> - user SYSTEM only" },
     { "EXIT",             cmd_exit,           0, "EXIT - leave the emulator" },
-    { "LIST-FILES",       cmd_list_files,     1, "LIST-FILES <file name>,TERMINAL - list files" },
-    { "SET-TERMINAL-TYPE",cmd_set_term,       0, "SET-TERMINAL-TYPE [<term>],<type> - set type; with no type, lists types from the VTM" },
-    { "GET-TERMINAL-TYPE",cmd_get_term,       0, "GET-TERMINAL-TYPE - show current terminal type" },
     { "RECOVER-DOMAIN",   cmd_recover_domain, 1, "RECOVER-DOMAIN <name> - load and run a domain (:DOM, or :PSEG/:DSEG listed in DESCRIPTION-FILE:DESC)" },
-    { "CREATE-FILE",      cmd_create_file,    1, "CREATE-FILE <name> - create an empty file (default type :DATA)" },
     { "TYPE",             cmd_type,           1, "TYPE <name>:<type> - copy a file's contents to the terminal" },
     { "EDIT",             cmd_edit,           1, "EDIT <name>:<type> - open the file in VS Code on the host" },
-    { "MODE",             cmd_mode,           1, "MODE <file> - run a script of commands from <file>:MODE (SINTRAN @MODE)" },
-    { "DELETE-FILE",      cmd_delete_file,    1, "DELETE-FILE <name>:<type> - delete a file" },
-    { "RENAME-FILE",      cmd_rename_file,    1, "RENAME-FILE <old>,<new> - rename a file" },
-    { "COPY-FILE",        cmd_copy_file,      1, "COPY-FILE <destination>,<source> - copy a file" },
-    { "LIST-USERS",       cmd_list_users,     0, "LIST-USERS - list users (directories under the SINTRAN root)" },
-    { "CREATE-USER",      cmd_create_user,    0, "CREATE-USER <name> - create a user directory" },
     { "SHELL-DUMPS",      cmd_shell_dump,     0, "SHELL-DUMPS - the dumps of the user's ended programs (nd500x's own command, not SINTRAN)" },
     { "SHELL-DUMP",       cmd_shell_dump,     1, "SHELL-DUMP <name> - the report of a dump (nd500x's own command, not SINTRAN)" },
+    { "SHELL-TERMINAL-TYPES", cmd_shell_terminal_types, 0, "SHELL-TERMINAL-TYPES - the terminal types of the VTM file (nd500x's own command, not SINTRAN)" },
     { "SHELL-PARITY",     cmd_shell_parity,   0, "SHELL-PARITY ADD|STRIP|CHECK <name:type>... | COPY-IN <pc-file> <(user)name:type> | COPY-OUT <(user)name:type> <pc-file> - even parity in bit 7 (nd500x's own command, not SINTRAN)" },
 };
 #define NCOMMANDS ((int)(sizeof(COMMANDS)/sizeof(COMMANDS[0])))
 
-static void cmd_help(int argc, char** argv) {
-    if (argc >= 2) {
-        /* HELP <command>: list matching entries (abbreviation allowed). */
-        char up[64]; snprintf(up, sizeof(up), "%s", argv[1]); str_upper(up);
-        int found = 0;
-        for (int i = 0; i < NCOMMANDS; i++) {
-            if (cmd_matches(up, COMMANDS[i].name)) { printf("  %s\n", COMMANDS[i].help); found = 1; }
-        }
-        if (!found) printf("NO SUCH COMMAND OR DOMAIN\n");
-        return;
-    }
-    printf("SINTRAN-flavoured shell (nd500x). Commands:\n");
+/* The shell's own commands, printed after SINTRAN III's HELP. */
+static void own_help(void) {
+    printf("nd500x's own commands:\n");
     for (int i = 0; i < NCOMMANDS; i++) printf("  %s\n", COMMANDS[i].help);
+    printf("  MODE <file> - run a script of commands from <file>:MODE or :SYMB\n");
     printf("Type a domain name to run it (RECOVER-DOMAIN). Commands may be abbreviated.\n");
+    fflush(stdout);
 }
 
-/* The text after the command name on the line being run (dispatch sets it). */
-static const char* g_cmd_tail = "";
 static ConsoleIO g_cmd_console;
 
 static void cmd_login(int argc, char** argv) {
@@ -667,22 +632,6 @@ static void cmd_login(int argc, char** argv) {
     mon_vtm_invalidate();                           /* VTM lookup depends on user dir */
     g_logged_in = 1;
     printf("User %s logged in.\n", mon_config_get_current_user());
-}
-
-static void cmd_logout(int argc, char** argv) {
-    (void)argc; (void)argv;
-    g_logged_in = 0;
-    /* The log-out as SINTRAN III does it to the terminal's scratch file: cleared when this
-     * log-in wrote it (ndmonlib mon_session_logout, measured on lane 2). */
-    {
-        char why[64];
-        ConsoleIO* prev = mon_file_table_get_console();
-        mon_file_table_set_console(&g_cmd_console);
-        (void)mon_command_logout(g_cmd_tail, why, sizeof why);
-        mon_file_table_set_console(prev);
-        fflush(stdout);
-    }
-    mon_vtm_invalidate();
 }
 
 static void cmd_exit(int argc, char** argv) {
@@ -723,10 +672,6 @@ static int shell_rl_hangup(void) {
 }
 #endif
 
-/* Runs one ndmonlib command (mon_command.h) with the text after its name. When SINTRAN III
- * asks for a parameter (MON_COMMAND_ASK) the shell prints the prompt, reads the answer and
- * calls again with "<parameters so far>,<answer>"; empty_answer is what an empty answer to the
- * second question stands for (LIST-FILES: TERMINAL, as on lane 2), or NULL. */
 static char* shell_readline(const char* prompt);
 
 /* The answer to a command's question: in a MODE file the file's next line, else typed. The
@@ -742,70 +687,6 @@ static char* shell_answer(const char* prompt) {
     const int n = mode_getline(line, sizeof line);
     printf("%s%s\n", prompt, n < 0 ? "" : line);
     return n < 0 ? NULL : strdup(line);
-}
-
-static void run_mon_command(const char* name, int (*fn)(const char*, char*, size_t),
-                            const char* empty_answer) {
-    char params[512], why[300];
-    int asked = 0;
-    snprintf(params, sizeof params, "%s", g_cmd_tail ? g_cmd_tail : "");
-    for (;;) {
-        ConsoleIO* prev = mon_file_table_get_console();
-        mon_file_table_set_console(&g_cmd_console);
-        int r = fn(params, why, sizeof why);
-        mon_file_table_set_console(prev);
-        fflush(stdout);
-        if (r != MON_COMMAND_ASK) {
-            if (r != MON_COMMAND_DONE) printf("%s: not carried out (%s)\n", name, why);
-            return;
-        }
-        if (++asked > 2) { printf("%s: asked more than twice\n", name); return; }
-        char* ans = shell_answer(why);
-        if (!ans) return;
-        char* a = ans;
-        while (*a == ' ') a++;
-        size_t n = strlen(params);
-        const char* p0 = params;
-        while (*p0 == ' ') p0++;
-        if (*p0 == '\0') {
-            /* the first question: the answer is the first parameter */
-            snprintf(params, sizeof params, "%s,", a);
-        } else {
-            while (n && (params[n - 1] == ' ' || params[n - 1] == ',')) params[--n] = '\0';
-            snprintf(params + n, sizeof params - n, ",%s",
-                     (*a == '\0' && empty_answer) ? empty_answer : a);
-        }
-        free(ans);
-    }
-}
-
-static void cmd_who_is_on(int argc, char** argv) {
-    (void)argc; (void)argv;
-    run_mon_command("WHO-IS-ON", mon_command_who_is_on, NULL);
-}
-
-static void cmd_enter(int argc, char** argv) {
-    (void)argc; (void)argv;
-    run_mon_command("ENTER", mon_command_enter, NULL);
-}
-
-static void cmd_clear_password(int argc, char** argv) {
-    (void)argc; (void)argv;
-    char why[300], params[256];
-    snprintf(params, sizeof params, "%s", g_cmd_tail);
-    for (int asked = 0; asked < 2; asked++) {
-        ConsoleIO* prev = mon_file_table_get_console();
-        mon_file_table_set_console(&g_cmd_console);
-        const int r = mon_command_clear_password(params, why, sizeof why);
-        mon_file_table_set_console(prev);
-        fflush(stdout);
-        if (r == MON_COMMAND_DONE) return;
-        if (r != MON_COMMAND_ASK || asked) { printf("CLEAR-PASSWORD: not carried out (%s)\n", why); return; }
-        char* ans = shell_answer(why);
-        if (!ans) return;
-        snprintf(params, sizeof params, "%s", ans);
-        free(ans);
-    }
 }
 
 /* The answer to a password question: not echoed. NULL: the line is gone. */
@@ -835,35 +716,6 @@ static char* shell_secret(const char* prompt) {
     char* s = strdup(line);
     mon_password_wipe(line, sizeof line);
     return s;
-}
-
-static void cmd_change_password(int argc, char** argv) {
-    (void)argc; (void)argv;
-    MonPasswordJob job;
-    char why[300] = "";
-    char* answer[2] = { NULL, NULL };
-    int asked = 0, r;
-    for (;;) {
-        r = mon_command_change_password(g_cmd_tail, answer[0], answer[1], &job, why, sizeof why);
-        if (r != MON_COMMAND_ASK || asked >= 2) break;
-        asked++;
-        const int k = strncmp(why, "OLD", 3) == 0 ? 0 : 1;
-        answer[k] = shell_secret(why);
-        if (!answer[k]) break;
-    }
-    if (r == MON_COMMAND_CHECK) {
-        ConsoleIO* prev = mon_file_table_get_console();
-        mon_command_password_work(&job);
-        mon_file_table_set_console(&g_cmd_console);
-        r = mon_command_password_done(&job, why, sizeof why);
-        mon_file_table_set_console(prev);
-        fflush(stdout);
-    }
-    if (r == MON_COMMAND_NOT_SUPPORTED) printf("CHANGE-PASSWORD: not carried out (%s)\n", why);
-    for (int k = 0; k < 2; k++) {
-        if (answer[k]) mon_password_wipe(answer[k], strlen(answer[k]));
-        free(answer[k]);
-    }
 }
 
 /* The log-in of the telnet line after a LOGOUT (ndmonlib mon_login.h). 0: the line is gone. */
@@ -910,24 +762,6 @@ static int telnet_log_in(void) {
     return 1;
 }
 
-/* LIST-FILES <file name>,<output file>, as SINTRAN III does it (ndmonlib
- * mon_command_list_files, measured on lane 2). */
-static void cmd_list_files(int argc, char** argv) {
-    (void)argc; (void)argv;
-    run_mon_command("LIST-FILES", mon_command_list_files, "TERMINAL");
-}
-
-static void cmd_set_term(int argc, char** argv) {
-    /* SET-TERMINAL-TYPE <terminal number>,<terminal type>; stored where MON 17B writes and
-     * MON 16B reads (ndmonlib mon_shell_set_terminal_type). */
-    mon_shell_set_terminal_type(stdout, argc, argv, SHELL_TERM_DEVICE);
-}
-
-static void cmd_get_term(int argc, char** argv) {
-    (void)argc; (void)argv;
-    mon_shell_get_terminal_type(stdout, SHELL_TERM_DEVICE);
-}
-
 static void cmd_recover_domain(int argc, char** argv) {
     if (argc < 2) { printf("DOMAIN NAME MISSING\n"); return; }
     char args[512] = "";
@@ -959,25 +793,6 @@ static void sh_user_path(const char* name, const char* deftype, char* out, size_
     char base[192];
     sh_basename(name, deftype, base, sizeof base);
     snprintf(out, n, "%s/%s/%s", root, user, base);
-}
-
-static void cmd_create_file(int argc, char** argv) {
-    if (argc < 2) { printf("FILE NAME MISSING\n"); return; }
-    char path[1024];
-    sh_user_path(argv[1], "DATA", path, sizeof path);
-    if (access(path, F_OK) == 0) { printf("FILE ALREADY EXISTS\n"); return; }
-    FILE* f = fopen(path, "wb");
-    if (!f) { printf("CANNOT CREATE FILE\n"); return; }
-    fclose(f);
-    printf("Created %s\n", path);
-}
-
-static void cmd_delete_file(int argc, char** argv) {
-    if (argc < 2) { printf("FILE NAME MISSING\n"); return; }
-    char path[1024];
-    sh_user_path(argv[1], NULL, path, sizeof path);
-    if (unlink(path) != 0) { printf("NO SUCH FILE NAME\n"); return; }
-    printf("Deleted %s\n", argv[1]);
 }
 
 /* Resolve a SINTRAN file name to a host path, current user's directory first
@@ -1086,62 +901,19 @@ static void cmd_edit(int argc, char** argv) {
 #endif
 }
 
-static void cmd_rename_file(int argc, char** argv) {
-    if (argc < 3) { printf("USAGE: RENAME-FILE <old>,<new>\n"); return; }
-    char op[1024], np[1024];
-    sh_user_path(argv[1], NULL, op, sizeof op);
-    sh_user_path(argv[2], NULL, np, sizeof np);
-    if (rename(op, np) != 0) { printf("NO SUCH FILE NAME\n"); return; }
-    printf("Renamed %s -> %s\n", argv[1], argv[2]);
-}
-
-static void cmd_copy_file(int argc, char** argv) {
-    /* COPY-FILE <destination>,<source>, as SINTRAN III does it (ndmonlib
-     * mon_command_copy_file, measured on lane 2) */
-    (void)argc; (void)argv;
-    run_mon_command("COPY-FILE", mon_command_copy_file, NULL);
-}
-
-static void cmd_list_users(int argc, char** argv) {
-    (void)argc; (void)argv;
-    const char* root = mon_config_get_sintran_root();
-    if (!root || !*root) root = ".";
-    DIR* d = opendir(root);
-    if (!d) { printf("NO SUCH DIRECTORY\n"); return; }
-    printf("Users (directories under %s):\n", root);
-    struct dirent* e;
-    int n = 0;
-    while ((e = readdir(d)) != NULL) {
-        if (e->d_name[0] == '.') continue;
-        char p[1024];
-        snprintf(p, sizeof p, "%s/%s", root, e->d_name);
-        struct stat st;
-        if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) printf("    %s\n", e->d_name);
-        n++;
-    }
-    closedir(d);
-    if (n == 0) printf("    (none)\n");
-}
-
-static void cmd_create_user(int argc, char** argv) {
-    if (argc < 2) { printf("USER NAME MISSING\n"); return; }
-    const char* root = mon_config_get_sintran_root();
-    if (!root || !*root) root = ".";
-    char up[128];
-    snprintf(up, sizeof up, "%s", argv[1]);
-    str_upper(up);
-    char p[1024];
-    snprintf(p, sizeof p, "%s/%s", root, up);
-    if (sh_mkdir(p, 0755) != 0) { printf("USER ALREADY EXISTS OR CANNOT CREATE\n"); return; }
-    printf("Created user %s\n", up);
-}
-
 /* ------------------------------------------------------------------- REPL */
 
 /* SHELL-DUMPS and SHELL-DUMP <name>: the shell's own commands, not SINTRAN's (ndmonlib
  * docs/dump-files.md). */
 static void cmd_shell_dump(int argc, char** argv) {
     (void)mon_dump_command(stdout, argc, argv);
+}
+
+/* SHELL-TERMINAL-TYPES: the list SET-TERMINAL-TYPE without a type printed before it was SINTRAN III's
+ * (which asks for the numbers and takes no names). */
+static void cmd_shell_terminal_types(int argc, char** argv) {
+    (void)argc; (void)argv;
+    mon_vtm_print_list(stdout);
 }
 
 /* SHELL-PARITY: the shell's own command, not SINTRAN's. Adds or strips SINTRAN's even parity in
@@ -1151,6 +923,49 @@ static void cmd_shell_dump(int argc, char** argv) {
  * here, as the other file commands of this shell do. ndmonlib docs/parity.md. */
 static void cmd_shell_parity(int argc, char** argv) {
     mon_parity_command(stdout, "SHELL-PARITY", argc - 1, argv + 1, 1);
+}
+
+/* One command line through ndmonlib: its questions are asked here. The last step's result. */
+static int run_command_line(const char* line, MonCommandStep* step) {
+    const char* own[NCOMMANDS];
+    char* answer = NULL;
+    for (int i = 0; i < NCOMMANDS; i++) own[i] = COMMANDS[i].name;
+    ConsoleIO* prev = mon_file_table_get_console();
+    mon_file_table_set_console(&g_cmd_console);
+    int r = mon_command_begin(line, own, (size_t)NCOMMANDS, step);
+    while (r == MON_COMMAND_ASK || r == MON_COMMAND_CHECK) {
+        if (r == MON_COMMAND_CHECK) {
+            mon_command_password_work(step->job);
+            r = mon_command_answer(NULL, step);
+            continue;
+        }
+        mon_file_table_set_console(prev);
+        fflush(stdout);
+        answer = step->secret ? shell_secret(step->prompt) : shell_answer(step->prompt);
+        mon_file_table_set_console(&g_cmd_console);
+        if (!answer) {                   /* the MODE file has ended, or the line is gone */
+            mon_command_cancel();
+            r = MON_COMMAND_DONE;
+            step->command = NULL;
+            break;
+        }
+        r = mon_command_answer(answer, step);
+        mon_password_wipe(answer, strlen(answer));
+        free(answer);
+    }
+    mon_file_table_set_console(prev);
+    fflush(stdout);
+    return r;
+}
+
+/* The commands of SINTRAN III the shell also takes with nobody logged in. */
+static int needs_no_login(const char* command) {
+    static const char* const free_ones[] = {"HELP", "SET-TERMINAL-TYPE", "GET-TERMINAL-TYPE", "LIST-USERS",
+                                            "CREATE-USER"};
+    for (size_t i = 0; i < sizeof free_ones / sizeof free_ones[0]; i++) {
+        if (strcmp(command, free_ones[i]) == 0) return 1;
+    }
+    return 0;
 }
 
 static void dispatch(char* line) {
@@ -1164,29 +979,52 @@ static void dispatch(char* line) {
     snprintf(verb, sizeof(verb), "%s", tok[0]);
     str_upper(verb);
 
-    /* Match against the command table under the abbreviation rule. */
-    int match = -1, matches = 0;
-    for (int i = 0; i < NCOMMANDS; i++) {
-        /* a name typed whole is that command, also when a longer one begins with it
-         * (SHELL-DUMP and SHELL-DUMPS) */
-        if (strcmp(verb, COMMANDS[i].name) == 0) { match = i; matches = 1; break; }
-        if (cmd_matches(verb, COMMANDS[i].name)) { match = i; matches++; }
+    const char* command = NULL;
+    if (!g_logged_in && mon_command_find(0, verb, strlen(verb), &command) == 0 && !needs_no_login(command)) {
+        printf("NOT LOGGED IN - use LOGIN <user>\n");
+        return;
     }
-    if (matches > 1) { printf("AMBIGUOUS COMMAND\n"); return; }
-    if (matches == 1) {
-        if (COMMANDS[match].needs_login && !g_logged_in) {
+    for (char* q = line; *q; q++) {      /* a tab separates as a space does */
+        if (*q == '\t') *q = ' ';
+    }
+    MonCommandStep step;
+    const int r = run_command_line(line, &step);
+    switch (r) {
+    case MON_COMMAND_DONE:
+        if (step.command && strcmp(step.command, "LOGOUT") == 0) {
+            /* The log-out as SINTRAN III does it to the terminal's scratch file: cleared when this
+             * log-in wrote it (ndmonlib mon_session_logout, measured on lane 2). */
+            g_logged_in = 0;
+            mon_vtm_invalidate();
+        } else if (step.command && strcmp(step.command, "HELP") == 0) {
+            own_help();
+        }
+        return;
+    case MON_COMMAND_NOT_SUPPORTED:
+        printf("%s: not carried out (%s)\n", step.command ? step.command : verb, step.why);
+        return;
+    case MON_COMMAND_AMBIGUOUS:          /* several of the shell's own */
+        printf("AMBIGUOUS COMMAND\n");
+        return;
+    case MON_COMMAND_HOST:
+        if (COMMANDS[step.own_index].needs_login && !g_logged_in) {
             printf("NOT LOGGED IN - use LOGIN <user>\n");
             return;
         }
-        {
-            const char* t = line;
-            while (*t == ' ' || *t == '\t') t++;
-            while (*t && *t != ' ' && *t != '\t' && *t != ',') t++; /* the command name */
-            g_cmd_tail = t;
-        }
-        COMMANDS[match].fn(argc, tok);
-        g_cmd_tail = "";
+        COMMANDS[step.own_index].fn(argc, tok);
         return;
+    case MON_COMMAND_NO_ROW:
+        if (strcmp(step.command, "MODE") == 0) {
+            cmd_mode(argc, tok);
+        } else if (strcmp(step.command, "RECOVER") == 0) {
+            printf("RECOVER starts an ND-100 program and is not carried out here; a domain is started by its "
+                   "name alone, or with RECOVER-DOMAIN\n");
+        } else {
+            printf("%s: not carried out (no command of this shell)\n", step.command);
+        }
+        return;
+    default:
+        break;
     }
     /* No command matched: treat the verb as a domain name (RECOVER default).
      * Pass the original line's tail (after the program name) as the program's

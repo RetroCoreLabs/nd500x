@@ -26,7 +26,7 @@ class Line:
                 time.sleep(0.1)
         self.s.settimeout(0.1)
 
-    def do(self, text, until, limit=20):
+    def do(self, text, until, limit=120):    # a password check takes 10 to 20 s in a ThreadSanitizer build
         """Types text and gives what comes, up to `until` at its end."""
         self.s.sendall(text)
         got = b""

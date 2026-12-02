@@ -840,6 +840,10 @@ if(TARGET nd500x AND UNIX)
              COMMAND ${CMAKE_COMMAND} -DND500X=$<TARGET_FILE:nd500x>
                      -DWORK=${CMAKE_BINARY_DIR}/shell_mode_answer
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_mode_answer.cmake)
+    add_test(NAME shell_commands
+             COMMAND ${CMAKE_COMMAND} -DND500X=$<TARGET_FILE:nd500x>
+                     -DWORK=${CMAKE_BINARY_DIR}/shell_commands
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_commands.cmake)
     add_test(NAME shell_dump
              COMMAND ${CMAKE_COMMAND} -DND500X=$<TARGET_FILE:nd500x>
                      -DWORK=${CMAKE_BINARY_DIR}/shell_dump

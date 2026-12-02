@@ -15,7 +15,7 @@ foreach(eol "\n" "${CR}\n")
  {"name": "SYSTEM", "directory_index": 0, "user_index": 0},
  {"name": "GUEST", "directory_index": 0, "user_index": 9}]}]])
     # the file name on the line, the output file on the next (empty: the terminal); then a command
-    file(WRITE "${WORK}/GUEST/M1.MODE" "LIST-FILES ABC${eol}${eol}LIST-USERS${eol}")
+    file(WRITE "${WORK}/GUEST/M1.MODE" "LIST-FILES ABC${eol}${eol}LIST-USERS ,TERMINAL${eol}")
     file(WRITE "${WORK}/in.txt" "MODE M1\nEXIT\n")
     execute_process(COMMAND "${ND500X}" --monitor --config "${WORK}/nd500x.ini"
                     WORKING_DIRECTORY "${WORK}" INPUT_FILE "${WORK}/in.txt"
@@ -23,7 +23,7 @@ foreach(eol "\n" "${CR}\n")
     if(NOT out MATCHES "ABCDEF:DATA")
         message(FATAL_ERROR "the empty line of the MODE file did not answer OUTPUT FILE:\n${out}\n${err}")
     endif()
-    if(NOT out MATCHES "@LIST-USERS")
+    if(NOT out MATCHES "@LIST-USERS ,TERMINAL")
         message(FATAL_ERROR "the command after the answer did not run:\n${out}\n${err}")
     endif()
     # the file ends before the answer: the command is not carried out, EXIT is the keyboard's

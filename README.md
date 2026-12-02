@@ -417,18 +417,20 @@ type `HELP` for the list):
 | `WHO-IS-ON`, `ENTER` | The users logged in; `ENTER` at `@` does nothing |
 | `CHANGE-PASSWORD`, `CLEAR-PASSWORD` | The passwords of `USERS.JSON` (ndmonlib `docs/users-json.md`) |
 | `RECOVER-DOMAIN <name>` / `<name>` | Load and run a DOM by name |
-| `LIST-FILES` | List files in the current user's and SYSTEM's directories |
-| `SET-TERMINAL-TYPE [<term>],<type>` | Set the terminal type; with no type, lists the types defined in the system's `.VTM` file |
+| `LIST-FILES [<name>],[<output file>]` | SINTRAN III's file list; asks for what is not given |
+| `CREATE-FILE <name>,<pages>`, `DELETE-FILE`, `RENAME-FILE`, `COPY-FILE`, `LIST-USERS`, `CREATE-USER`, `CC` | As SINTRAN III, texts and questions (`docs/SINTRAN-SHELL-SPEC.md`) |
+| `SET-TERMINAL-TYPE [<term>],<type>` | Set the terminal type (a number) |
+| `SHELL-TERMINAL-TYPES` | nd500x's own command: the types defined in the system's `.VTM` file |
 | `GET-TERMINAL-TYPE` | Show the current terminal type |
 | `SHELL-DUMPS` / `SHELL-DUMP <name>` | nd500x's own commands: list the dumps of the user's ended programs, print the report of one (ndmonlib `docs/dump-files.md`) |
 | `SHELL-PARITY ADD\|STRIP\|CHECK <name:type>...` | nd500x's own command, not SINTRAN's: add or strip SINTRAN's even parity in bit 7 of text files, or check a file (ndmonlib `docs/parity.md`) |
 | `SHELL-PARITY COPY-IN <pc-file> <(user)name:type>` / `COPY-OUT <(user)name:type> <pc-file>` | Copy a PC file into a SINTRAN user folder with parity added, or back out with it stripped. The PC program `ndparity` (built in ndmonlib) does the same |
-| `HELP [<command>]` | List commands |
+| `HELP [<command>],[<output file>]` | SINTRAN III's command list, then nd500x's own commands |
 | `EXIT` | Leave the emulator |
 
 The terminal type is stored in the emulator's per-terminal state (the same value
 `SET-TERMINAL-TYPE`/`GET-TERMINAL-TYPE` monitor calls use), so a running program
-that queries it sees what you set. Type names are read from the system's `.VTM`
+that queries it sees what you set. `SHELL-TERMINAL-TYPES` reads the names from the system's `.VTM`
 file, never hardcoded.
 
 **Telnet (connect a TDV/VT terminal over TCP):**

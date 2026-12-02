@@ -86,7 +86,7 @@ def main():
         open(os.path.join(root, "nd500x.ini"), "w").write("sintran-root = %s\nuser = GUEST\n" % root)
         open(os.path.join(root, "USERS.JSON"), "w").write('{"users": [{"name": "SYSTEM", "directory_index": 0, "user_index": 0}, {"name": "GUEST", "directory_index": 0, "user_index": 9}]}')
         make_loop(os.path.join(root, "GUEST"))
-        for what, lines, wait_for in (("at the prompt", b"LIST-USERS\n", b"SCRATCH\r\n"),
+        for what, lines, wait_for in (("at the prompt", b"LIST-USERS ,TERMINAL\n", b"PACK-ONE:GUEST"),
                                       ("a program computes", b"LOOP\n", b"-- LOOP placed")):
             for line, fn in (("terminal", run), ("telnet line", run_telnet)):
                 rc, out = fn(sys.argv[1], root, lines, wait_for)
@@ -96,7 +96,7 @@ def main():
                     bad = 1
                     print(out[-600:].decode("latin-1"))
         # Input that is no terminal and ends (a pipe, a file): the shell ends after the last line.
-        for what, lines in (("a command", b"LIST-USERS\n"), ("nothing", b"")):
+        for what, lines in (("a command", b"LIST-USERS ,TERMINAL\n"), ("nothing", b"")):
             try:
                 rc = subprocess.run([sys.argv[1], "--monitor", "--config", os.path.join(root, "nd500x.ini")], cwd=root,
                                     input=lines, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode
