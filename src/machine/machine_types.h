@@ -74,6 +74,9 @@ typedef struct Nd500Machine {
      * reason as phys_alloc; built lazily on first use and released by
      * nd500_page_bits_reset(). */
     void* page_bits;
+    /* Demand-grown segments (nd500_segment_alloc.c): opaque, built at first use, released by
+     * nd500_segment_alloc_reset(). */
+    void* growable;
 } Nd500Machine;
 
 /* Get human-readable stop reason string */

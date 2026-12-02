@@ -74,7 +74,17 @@ typedef struct {
     int      owns_pages;
 } GrowableSegment;
 
-static GrowableSegment g_growable[GROWABLE_MAX_SEGMENTS];
+/* The machine's growable segments, made at first use (Nd500Machine.growable): two machines both have a
+ * domain 1, and neither may see the other's segments. NULL: no memory. */
+static GrowableSegment* growable_table(Nd500Machine* m) {
+    if (!m->growable) m->growable = calloc(GROWABLE_MAX_SEGMENTS, sizeof(GrowableSegment));
+    return (GrowableSegment*)m->growable;
+}
+
+void nd500_segment_alloc_reset(Nd500Machine* m) {
+    free(m->growable);
+    m->growable = NULL;
+}
 
 /* Take one free physical page, zeroed, charged to the innermost allocation
  * arena (see nd500_phys_alloc.h). Returns 0 if memory is exhausted - PFN 0 is
@@ -162,12 +172,21 @@ static void growable_free_pages(Nd500Machine* m, GrowableSegment* g) {
     g->l1_table_base = 0;
 }
 
-static GrowableSegment* growable_find(uint8_t domain, uint32_t segment) {
-    for (int i = 0; i < GROWABLE_MAX_SEGMENTS; i++) {
-        if (g_growable[i].in_use && g_growable[i].domain == domain
-            && g_growable[i].segment == segment) {
-            return &g_growable[i];
+static GrowableSegment* growable_find(Nd500Machine* m, uint8_t domain, uint32_t segment) {
+    GrowableSegment* t = (GrowableSegment*)m->growable;
+    for (int i = 0; t && i < GROWABLE_MAX_SEGMENTS; i++) {
+        if (t[i].in_use && t[i].domain == domain && t[i].segment == segment) {
+            return &t[i];
         }
+    }
+    return NULL;
+}
+
+/* A slot not in use, or NULL. */
+static GrowableSegment* growable_free_slot(Nd500Machine* m) {
+    GrowableSegment* t = growable_table(m);
+    for (int i = 0; t && i < GROWABLE_MAX_SEGMENTS; i++) {
+        if (!t[i].in_use) return &t[i];
     }
     return NULL;
 }
@@ -188,7 +207,7 @@ int nd500_segment_grow_on_fault(void* cpu_ptr, uint32_t virtual_addr, uint8_t do
     uint32_t l1_index = (virtual_addr >> L1_INDEX_SHIFT) & L1_INDEX_MASK;
     uint32_t l2_index = (virtual_addr >> L2_INDEX_SHIFT) & L2_INDEX_MASK;
 
-    GrowableSegment* g = growable_find(domain, segment);
+    GrowableSegment* g = growable_find(m, domain, segment);
     if (!g) return 0;
 
     return growable_map_page(m, g, l1_index, l2_index) != 0;
@@ -210,10 +229,7 @@ int nd500_segment_adopt_growable_data(void* cpu_ptr, void* machine_ptr,
     Nd500Machine* m = (Nd500Machine*)machine_ptr;
 
     /* Claim a growable slot. */
-    GrowableSegment* g = NULL;
-    for (int i = 0; i < GROWABLE_MAX_SEGMENTS; i++) {
-        if (!g_growable[i].in_use) { g = &g_growable[i]; break; }
-    }
+    GrowableSegment* g = growable_free_slot(m);
     if (!g) return -1;
 
     uint32_t l1_pfn = alloc_page(m);
@@ -311,7 +327,7 @@ uint32_t nd500_segment_map_bounded_data(void* cpu_ptr, void* machine_ptr,
     }
 
     nd500_mmu_set_pst_entry(cpu, psn, PS_ADI, l1_pfn);
-    /* Deliberately NO g_growable entry: growable_find() must fail for this
+    /* Deliberately NO growable entry: growable_find() must fail for this
      * segment so grow_on_fault declines and the MMU traps past the bound. */
     return l1_pfn;
 }
@@ -325,18 +341,16 @@ uint32_t nd500_segment_map_bounded_data(void* cpu_ptr, void* machine_ptr,
  * without this the alias segment has no growable slot and a fault past the loaded
  * pages cannot be resolved. Returns 0 on success, -1 if source not found / full.
  */
-int nd500_segment_register_growable_alias(uint8_t domain, uint32_t alias_segment,
+int nd500_segment_register_growable_alias(Nd500Machine* m, uint8_t domain, uint32_t alias_segment,
                                           uint32_t source_segment)
 {
-    GrowableSegment* src = growable_find(domain, source_segment);
+    GrowableSegment* src = growable_find(m, domain, source_segment);
     if (!src) return -1;
 
     /* If an alias slot already exists (idempotent), just refresh it. */
-    GrowableSegment* g = growable_find(domain, alias_segment);
+    GrowableSegment* g = growable_find(m, domain, alias_segment);
     if (!g) {
-        for (int i = 0; i < GROWABLE_MAX_SEGMENTS; i++) {
-            if (!g_growable[i].in_use) { g = &g_growable[i]; break; }
-        }
+        g = growable_free_slot(m);
         if (!g) return -1;
     }
     g->in_use        = 1;
@@ -385,7 +399,7 @@ int nd500_segment_writeback(void* cpu_ptr, uint8_t domain, uint32_t segment,
     if (!cpu || !cpu->machine || !host_path) return 0;
     Nd500Machine* m = cpu->machine;
 
-    GrowableSegment* g = growable_find(domain, segment);
+    GrowableSegment* g = growable_find(m, domain, segment);
     if (!g || !g->writable) return 0;   /* not ours, or read-only: nothing to flush */
 
     FILE* fp = NULL;
@@ -457,14 +471,14 @@ void nd500_segment_release(void* cpu_ptr, uint8_t domain, uint32_t segment)
     if (cpu && (domain == 0xFF || domain >= MAXDOM)) {
         domain = (uint8_t)cpu->CED;
     }
-    GrowableSegment* g = growable_find(domain, segment);
+    GrowableSegment* g = (cpu && cpu->machine) ? growable_find(cpu->machine, domain, segment) : NULL;
     if (g) {
         /* Return the segment's physical pages. Only for segments this module
          * built from scratch (MON GSWSP/FSCNT): a segment that ADOPTED the DOM
          * loader's initialized DATA pages does not own them, and an alias shares
          * another slot's tables - freeing either would pull memory out from
          * under a live domain. Those are reclaimed when their arena is popped. */
-        if (g->owns_pages && cpu && cpu->machine) {
+        if (g->owns_pages) {
             growable_free_pages(cpu->machine, g);
         }
         g->in_use = 0;
@@ -583,10 +597,7 @@ static int alloc_backed_segment(void* cpu_ptr, void* machine_ptr, uint8_t domain
     if (num_pages == 0) num_pages = 1;
 
     /* Claim a growable-segment slot before committing any memory. */
-    GrowableSegment* g = NULL;
-    for (int i = 0; i < GROWABLE_MAX_SEGMENTS; i++) {
-        if (!g_growable[i].in_use) { g = &g_growable[i]; break; }
-    }
+    GrowableSegment* g = growable_free_slot(m);
     if (!g) {
         return ERR_ILLEGAL_SEGMENT;  /* too many connected segments */
     }
@@ -761,7 +772,7 @@ int nd500_mon_connect_file_as_segment(void* cpu_ptr, void* machine_ptr, uint8_t 
      * The segment's pages are not physically contiguous (demand-grown, PS_ADI),
      * so this goes through the mapping rather than a flat physical base. Every
      * page allocated by the core allocator is already zeroed. */
-    GrowableSegment* g = growable_find(domain == 0xFF ? (uint8_t)((Nd500Cpu*)cpu_ptr)->CED : domain,
+    GrowableSegment* g = growable_find(m, domain == 0xFF ? (uint8_t)((Nd500Cpu*)cpu_ptr)->CED : domain,
                                        *out_assigned_segment);
     if (!g) { fclose(fp); return ERR_ILLEGAL_SEGMENT; }
 
@@ -799,6 +810,7 @@ int nd500_mon_connect_file_as_segment(void* cpu_ptr, void* machine_ptr, uint8_t 
  * ------------------------------------------------------------------------- */
 typedef struct {
     GrowableSegment growable[GROWABLE_MAX_SEGMENTS];
+    int             had_table;   /* the machine had a growable table, copied above */
     Nd500Machine*   machine;
     uint32_t        arena;
 } SegAllocStateBlob;
@@ -806,8 +818,9 @@ typedef struct {
 void* nd500_segment_alloc_state_save(void* machine_ptr) {
     SegAllocStateBlob* b = (SegAllocStateBlob*)malloc(sizeof(SegAllocStateBlob));
     if (!b) return NULL;
-    memcpy(b->growable, g_growable, sizeof(g_growable));
     b->machine = (Nd500Machine*)machine_ptr;
+    b->had_table = b->machine && b->machine->growable;
+    if (b->had_table) memcpy(b->growable, b->machine->growable, sizeof(b->growable));
     b->arena   = b->machine ? nd500_phys_arena_push(b->machine) : 0;
     return b;
 }
@@ -818,6 +831,9 @@ void nd500_segment_alloc_state_restore(void* blob) {
     if (b->machine && b->arena) {
         nd500_phys_arena_pop(b->machine, b->arena);
     }
-    memcpy(g_growable, b->growable, sizeof(g_growable));
+    if (b->machine && b->machine->growable) {
+        if (b->had_table) memcpy(b->machine->growable, b->growable, sizeof(b->growable));
+        else              memset(b->machine->growable, 0, sizeof(b->growable));
+    }
     free(blob);
 }

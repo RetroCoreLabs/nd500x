@@ -494,6 +494,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     if (end_glue) {
         memset(&end_glue->wait, 0, sizeof end_glue->wait);
         end_glue->wait.makes_waits = 1;
+        end_glue->wait.stop = req->stop_flag;
     }
 
     (void)run_mon(req, run_mon_begin, &mon_args);

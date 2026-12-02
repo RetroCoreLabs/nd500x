@@ -11,6 +11,8 @@
 #define ND500_MMU_H
 #include <stdint.h>
 
+struct Nd500Machine;
+
 /*
  * ND-500 Memory Management Unit (MMU) - Three-Level Address Translation
  *
@@ -348,7 +350,7 @@ uint32_t nd500_segment_map_bounded_data(void* cpu_ptr, void* machine_ptr,
 /* Register a growable ALIAS so demand-growth for alias_segment reuses the same
  * two-level tables as source_segment (the DOM loader's FORTRAN/compiler
  * segment-0 -> segment-1 DATA alias). Defined in nd500_segment_alloc.c. */
-int nd500_segment_register_growable_alias(uint8_t domain, uint32_t alias_segment,
+int nd500_segment_register_growable_alias(struct Nd500Machine *m, uint8_t domain, uint32_t alias_segment,
                                           uint32_t source_segment);
 
 /* Trap-free read-only translate for diagnostics; 0xFFFFFFFF if unmapped. Never perturbs state. */
@@ -501,6 +503,9 @@ int nd500_segment_writeback(void *cpu_ptr, uint8_t domain, uint32_t segment,
  * @param segment  Logical segment.
  */
 void nd500_segment_release(void *cpu_ptr, uint8_t domain, uint32_t segment);
+
+/* Frees the machine's table of demand-grown segments (its pages belong to the machine's memory). */
+void nd500_segment_alloc_reset(struct Nd500Machine *m);
 
 void* nd500_segment_alloc_state_save(void* machine_ptr);
 void  nd500_segment_alloc_state_restore(void* blob);

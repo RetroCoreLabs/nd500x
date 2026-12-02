@@ -29,6 +29,7 @@ The same change is made in nd100x (its `docs/RUN-PROGRAM-LIBRARY.md`).
    asked of the seam (file table init and reset, the debugger's trace console, CALL argument
    logging, MON names for the disassembly) are a table of functions given once per process:
    `nd500_mon_set_services(const Nd500MonServices*)`. NULL entries do what the stub did.
+   (The file table init and reset are no longer asked for: the host sets the SINTRAN tables up once.)
    The link-time choice between `nd500_mon_sintran.c` and `nd500_mon_sintran_stub.c` is gone;
    the stub's behaviour is the CPU's own "no handler" path.
 
@@ -56,7 +57,7 @@ The same change is made in nd100x (its `docs/RUN-PROGRAM-LIBRARY.md`).
 
 The CPU's `nd500_mon_sintran_call` and the seam header keep their names, so `nd500_indirect.c`,
 `Call.c`, `io.c` and `debug_api.c` are untouched apart from what the header says.
-Several programs at once in one process is not part of this (sintranx phase 1 step 8).
+Several programs at once in one process: see "Several programs in one process" below.
 
 ## The machine and CPU as one call (added 2026-12-01, evening)
 
@@ -190,3 +191,13 @@ before names (number; index mode in the top two bits, then the physical page). S
 `D` of the running domain, `p` and `d` of the alternative domain when it is another one, `T` the index pages
 of the segments `MAP` names (by physical page number, one or two levels); pages of 2,048 bytes. The index
 pages of the alternative domain are not taken, as `MAP` holds the running domain only. `LAST` holds at most 256 addresses.
+
+## Several programs in one process
+
+One machine and CPU per program, each run on its own thread, every ndmonlib call on the host's one kernel
+thread. The SINTRAN file tables belong to the process: machine start and end and `nd500_mon_install`
+leave them alone, the host calls `nd500_mon_files_init` once. A staged domain is an object of the
+caller (`ndlib_staged_new`, `Nd500RunRequest.staged`; `nd500_run_program` makes its own when it is NULL).
+Demand-grown segments (422B, 412B) belong to the machine. When the console of a session is gone, the host stops
+the run (`stop_flag`, then its wait counter) and calls ndmonlib's `mon_session_end`; a late call is refused by name.
+104B waits on the program's thread and looks at `stop_flag` every 20 ms.

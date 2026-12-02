@@ -206,6 +206,7 @@ void nd500_machine_free(Nd500Machine* m) {
          * that does its own allocation over the same range. */
         if (nd500_settings()->physdbg) nd500_phys_alloc_report(m);
     }
+    nd500_segment_alloc_reset(m);
     nd500_page_bits_reset(m);    /* drop the PGU/WIP bitmaps */
     /* Only memory this machine allocated. A shared pool belongs to whoever
      * created it and outlives every CPU that ran out of it. */

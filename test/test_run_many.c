@@ -19,11 +19,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "nd500_mon_glue.h"
 #include "nd500_run.h"
 #include "../src/cpu/cpu_protos.h"
+#include "../src/cpu/nd500_mmu.h"
 #include "../src/cpu/nd500_settings.h"
 #include "../src/ndlib/ndlib.h"
 #include <ndmon/mon.h>
@@ -62,6 +64,16 @@ static const uint8_t code_loop[] = {0xC0, 0x00};
 static const uint8_t code_hold[] = {0xC3, 0xF8, 0x00, 0x00, 0x7D, 0x01, 0xC4,
                                     0x08, 0x00, 0x00, 0x04, CALL_0B};
 
+/* GROW: w1 := 0, w2 := segment 3; a turn: w1 stored at w2, w2 + 2048, w1 + 1; 40 turns; MON 0B. */
+static const uint8_t code_grow[] = {
+    0x84, 0x0D, 0xCF, 0x18, 0x00, 0x00, 0x00, 0x20, 0xF5, 0x00, 0x55, 0xCE, 0x08, 0x00, 0x54, 0x01,
+    0x34, 0xCD, 0x28, 0xCA, 0xF4, CALL_0B};
+
+/* WAITS: MON 104B with count 100 and unit 2 (100 seconds; WAIT_AT in its data), MON 0B. */
+#define WAIT_AT 0x180u
+static const uint8_t code_waits[] = {0xC3, 0xF8, 0x00, 0x00, 0x44, 0x02, 0xC4, 0x08, 0x00, 0x01,
+                                     0x80, 0xC4, 0x08, 0x00, 0x01, 0x84, CALL_0B};
+
 typedef struct Prog
 {
     const char *name;
@@ -76,6 +88,8 @@ static const Prog progs[] = {
     {"LEAVE", code_leave, sizeof code_leave, NULL, 0},
     {"LOOP", code_loop, sizeof code_loop, NULL, 0},
     {"HOLD", code_hold, sizeof code_hold, NULL, 0},
+    {"GROW", code_grow, sizeof code_grow, NULL, 0},
+    {"WAITS", code_waits, sizeof code_waits, NULL, 0},
 };
 #define NPROGS (sizeof progs / sizeof progs[0])
 #define HANDLER_AT 0x100u
@@ -117,6 +131,8 @@ static void make_domains(const char *dir, char *descp, size_t n)
     {
         uint8_t code[0x200] = {0}, data[0x1000] = {0};
         memcpy(code, progs[i].code, progs[i].size);
+        put32(data, WAIT_AT, 100u);
+        put32(data, WAIT_AT + 4u, 2u);
         if (progs[i].handler)
         {
             memcpy(&code[HANDLER_AT], progs[i].handler, progs[i].handler_size);
@@ -589,11 +605,104 @@ static void case_stage_dom(void)
     }
 }
 
+/* Two machines, both with a program in domain 1 whose data segment grows on a fault; GROW touches a new
+ * page of it in every turn. One ends (its page tables are given back), the other goes on. */
+static void case_grow(void)
+{
+    Slot *s[2];
+    char what[200];
+    for (int i = 0; i < 2; i++)
+    {
+        s[i] = slot_new();
+        check(slot_place(s[i], "GROW"), "the program is placed");
+        (void)snprintf(what, sizeof what, "in domain %d", s[i]->placed.domain);
+        check(s[i]->placed.domain == 1, what);
+        uint32_t seg = 0;
+        check(nd500_mon_allocate_segment(&s[i]->cpu, &s[i]->machine, 1, 3, 2048, &seg) == 0 && seg == 3,
+              "422B's routine makes segment 3 of one page");
+    }
+    slot_thread(s[0]);
+    pthread_join(s[0]->thread, NULL);
+    (void)snprintf(what, sizeof what, "the first ends (end %d, %.100s)", (int)s[0]->end,
+                   s[0]->res.text);
+    check(s[0]->end == ND500_RUN_ENDED, what);
+    slot_free(s[0]);
+    slot_thread(s[1]);
+    pthread_join(s[1]->thread, NULL);
+    (void)snprintf(what, sizeof what, "the second grows its own segment (end %d, %.100s)",
+                   (int)s[1]->end, s[1]->res.text);
+    check(s[1]->end == ND500_RUN_ENDED, what);
+    slot_free(s[1]);
+}
+
+static int nothing_job(void *arg)
+{
+    (void)arg;
+    return 7;
+}
+static double now_s(void)
+{
+    struct timespec t;
+    (void)clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+/* One program in 104B for 100 seconds: the MON thread serves another at once, and the stop flag ends
+ * the wait. */
+static void case_wait_104(void)
+{
+    Slot *s = slot_new();
+    check(slot_place(s, "WAITS"), "the program is placed");
+    slot_thread(s);
+    usleep(300000); /* it is in its 104B */
+    const double t = now_s();
+    check(on_mon(NULL, nothing_job, NULL) == 7 && now_s() - t < 1.0, "the MON thread is free");
+    check(!slot_wait_done(s, 0), "the program waits");
+    __atomic_store_n(&s->stop, 1, __ATOMIC_RELEASE);
+    pthread_join(s->thread, NULL);
+    check(s->end == ND500_RUN_ABORTED && now_s() - t < 2.0, "the stop flag ends its wait");
+    slot_free(s);
+}
+
+static int end_session_job(void *arg)
+{
+    mon_session_end(&((Slot *)arg)->session);
+    return 0;
+}
+
+/* The console of a session goes while its program is at a monitor call that takes long: the call it
+ * makes after that is refused by name. */
+static void case_session_end(void)
+{
+    Slot *s = slot_new();
+    check(slot_place(s, "HOLD"), "the program is placed");
+    slot_thread(s);
+    pthread_mutex_lock(&g_hold.lock);
+    while (!g_hold.held)
+    {
+        pthread_cond_wait(&g_hold.cond, &g_hold.lock);
+    }
+    pthread_mutex_unlock(&g_hold.lock);
+    (void)on_mon(NULL, end_session_job, s);
+    pthread_mutex_lock(&g_hold.lock);
+    g_hold.let_go = 1;
+    pthread_cond_broadcast(&g_hold.cond);
+    pthread_mutex_unlock(&g_hold.lock);
+    pthread_join(s->thread, NULL);
+    check(s->end == ND500_RUN_MON_STOP && strstr(s->res.text, "ended") != NULL,
+          "its call is refused by name");
+    (void)on_mon(NULL, end_session_job, s);
+    slot_free(s);
+}
+
 static const struct
 {
     const char *name;
     void (*run)(void);
 } cases[] = {
+    {"grow", case_grow},
+    {"wait_104", case_wait_104},
+    {"session_end", case_session_end},
     {"stage", case_stage},
     {"stage_dom", case_stage_dom},
     {"first", case_first},
