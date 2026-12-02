@@ -44,6 +44,29 @@ static inline Nd500TrapState *trap_state(void)
     return (t_trap_state != NULL) ? t_trap_state : &g_trap_state;
 }
 
+Nd500TrapState *nd500_trap_bind(Nd500TrapState *state)
+{
+    Nd500TrapState *before = t_trap_state;
+    t_trap_state = state;
+    return before;
+}
+
+/* A CPU in a run is touched by a thread that has not bound its store: its trap would go to another
+ * program, silently. Checked in debug builds. */
+static inline void trap_check_bound(const Nd500Cpu *cpu)
+{
+#ifndef NDEBUG
+    if (cpu != NULL && cpu->trap_bound && t_trap_state != &cpu->trap)
+    {
+        fprintf(stderr, "ND-500: this thread has not bound the trap store of the CPU it uses "
+                        "(nd500_trap_bind)\n");
+        abort();
+    }
+#else
+    (void)cpu;
+#endif
+}
+
 void nd500_trap_bind_thread_state(Nd500TrapState *state)
 {
     t_trap_state = state;   /* NULL goes back to the process-wide default */
@@ -186,6 +209,7 @@ void nd500_cpu_init(Nd500Cpu* cpu, Nd500Machine* machine) {
     if (!cpu) return;
     memset(cpu, 0, sizeof(*cpu));
     cpu->machine = machine;
+    cpu->same_trap.pc = cpu->same_trap.data = 0xFFFFFFFFu;
     if (machine) machine->cpu = cpu;
 
     /* Build the instruction metadata table NOW, on the thread that creates the
@@ -367,6 +391,7 @@ static void nd500_stop_on_pending_trap(Nd500Cpu* cpu)
 
 bool nd500_cpu_step(Nd500Cpu* cpu) {
     if (!cpu || !cpu->machine) return false;
+    trap_check_bound(cpu);
 
     /* Cross-CPU TLB shootdown, tested ONCE PER INSTRUCTION - never per memory
      * access. Another CPU wrote to a page some walk read a page table from and
@@ -394,7 +419,7 @@ bool nd500_cpu_step(Nd500Cpu* cpu) {
      * that PC, log PC/CED/B for the following instructions - shows exactly
      * where the kernel handler goes and where it resumes. */
     {
-        extern unsigned long g_ptdbg_target, g_ptdbg_count;
+        extern _Atomic unsigned long g_ptdbg_target, g_ptdbg_count;
         if (g_ptdbg_count) {
             g_ptdbg_count--;
             fprintf(stderr, "[PTDBG] PC=0x%08X CED=%u CAD=%u B=0x%08X inTrap=%d\n",
@@ -1320,21 +1345,15 @@ static uint64_t fault_loop_now(const Nd500Cpu* cpu) {
     return cpu->instruction_count + (cpu->in_execute ? 1u : 0u);
 }
 
-/* The record of raise_trap's runaway-trap-loop guard (identical traps in a row). */
-static _Thread_local struct {
-    uint32_t pc, data, rep;
-    uint64_t bit;
-} s_same_trap = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0, 0 };
-
-static void same_trap_reset(void) {
-    s_same_trap.pc = s_same_trap.data = 0xFFFFFFFFu;
-    s_same_trap.rep = 0;
-    s_same_trap.bit = 0;
+static void same_trap_reset(Nd500Cpu* cpu) {
+    cpu->same_trap.pc = cpu->same_trap.data = 0xFFFFFFFFu;
+    cpu->same_trap.rep = 0;
+    cpu->same_trap.bit = 0;
 }
 
 void nd500_fault_loop_start(Nd500Cpu* cpu, uint32_t limit) {
     if (!cpu) return;
-    same_trap_reset();   /* a program does not start with the identical traps of the one before */
+    same_trap_reset(cpu);   /* a program does not start with the identical traps of the one before */
     memset(&cpu->fault_loop, 0, sizeof cpu->fault_loop);
     cpu->fault_loop.limit = limit;
     cpu->fault_loop.last_fault = cpu->instruction_count;
@@ -1404,7 +1423,7 @@ void nd500_apply_domain_pia(Nd500Cpu* cpu, uint32_t domain) {
     else          cpu->ST1 &= ~(1u << ND500_ST_BIT_PIA);
 }
 
-unsigned long g_ptdbg_target = 0, g_ptdbg_count = 0;
+_Atomic unsigned long g_ptdbg_target = 0, g_ptdbg_count = 0;
 /*
  * Mother-domain trap dispatch, factored out of raise_trap so BOTH the
  * non-ignorable path and the ignorable path can use it.
@@ -1674,6 +1693,7 @@ int nd500_ignorable_trap_enabled(Nd500Cpu* cpu, uint64_t trapBit) {
 
 void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataAddr) {
     if (!cpu) return;
+    trap_check_bound(cpu);
 
     /* Latch P1 = the TRAPPING P (see cpu_protos.h for the register's provenance).
      * Done for EVERY trap, and before anything below can return early, so a
@@ -1683,7 +1703,7 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
      * two must not be conflated. */
     if (cpu->cur_instr_pc != 0) cpu->P1 = cpu->cur_instr_pc;
 
-    { static int init = 0;
+    { static _Atomic int init = 0;
       if (!init) { init = 1; g_ptdbg_target = nd500_settings()->ptdbg_target; }
       if (g_ptdbg_target && dataAddr == (uint32_t)g_ptdbg_target && !g_ptdbg_count)
           g_ptdbg_count = 60; }
@@ -1845,12 +1865,12 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
      * DT and DE are covered too: a handler that returns without clearing PSD
      * would otherwise re-time-out immediately, for ever. */
     if (trapBit & TRAP_NONIGNORABLE_MASK) {
-        /* Per host thread: with several CPUs on their own threads a shared
+        /* Per CPU: with several CPUs on their own threads a shared
          * counter would add up the traps of DIFFERENT CPUs running the same
          * code and halt one of them as a runaway. Found by ThreadSanitizer
          * with four CPUs ending on the same bp, 11-OCT-2026. */
-        if (trapPC == s_same_trap.pc && dataAddr == s_same_trap.data && trapBit == s_same_trap.bit) {
-            if (++s_same_trap.rep > 500) {
+        if (trapPC == cpu->same_trap.pc && dataAddr == cpu->same_trap.data && trapBit == cpu->same_trap.bit) {
+            if (++cpu->same_trap.rep > 500) {
                 fprintf(stderr, "[TRAP] Runaway trap loop: %s at PC=0x%08X data=0x%08X "
                         "repeated - HALTING (likely an unmapped data/stack segment)\n",
                         nd500_stop_reason_str(trap_to_stop_reason(trapBit)), trapPC, dataAddr);
@@ -1861,12 +1881,12 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
                     cpu->machine->stop_addr = trapPC;
                     cpu->machine->stop_data = dataAddr;
                 }
-                same_trap_reset();
+                same_trap_reset(cpu);
                 return;
             }
         } else {
-            s_same_trap.rep = 0;
-            s_same_trap.pc = trapPC; s_same_trap.data = dataAddr; s_same_trap.bit = trapBit;
+            cpu->same_trap.rep = 0;
+            cpu->same_trap.pc = trapPC; cpu->same_trap.data = dataAddr; cpu->same_trap.bit = trapBit;
         }
     }
 

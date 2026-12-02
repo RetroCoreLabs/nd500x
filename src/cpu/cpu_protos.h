@@ -114,6 +114,16 @@ typedef struct Nd500FaultLoop {
     } last[ND500_FAULT_LOOP_KEPT]; /* ring, the newest at (total - 1) % ND500_FAULT_LOOP_KEPT */
 } Nd500FaultLoop;
 
+/* Trap system state */
+typedef struct {
+    int trap_occurred;           /* Flag indicating if a trap occurred */
+    uint64_t trap_condition;     /* The trap condition that occurred */
+    uint32_t trap_pc;            /* PC where trap occurred */
+    uint32_t trap_data_addr;     /* Related data address */
+    char trap_name[64];          /* Trap type name for test validation */
+    char trap_description[256];  /* Human-readable trap description */
+} Nd500TrapState;
+
 typedef struct Nd500Cpu {
     /* Core registers */
     uint32_t PC;
@@ -411,6 +421,17 @@ typedef struct Nd500Cpu {
     /* Instruction counter for TIME MON call (MON 11B) */
     uint64_t instruction_count;  /* Total instructions executed since startup */
 
+    /* This CPU's trap store. A thread uses it after nd500_trap_bind(&cpu->trap); the run library binds it
+     * around a run and the monitor call glue around itself. An unbound thread uses the process-wide
+     * default (standalone nd500x, the debugger's own stepping). */
+    Nd500TrapState trap;
+    int trap_bound;              /* a run has bound it: every thread that touches this CPU must */
+    /* The record of raise_trap's runaway-trap-loop guard (identical traps in a row). */
+    struct {
+        uint32_t pc, data, rep;
+        uint64_t bit;
+    } same_trap;
+
     Nd500FaultLoop fault_loop;   /* a program that faults without end; off unless limit is set */
 
     /* SOLO / TUTTI (manual ND-05.009.4 ch.16.1-16.2, section 6.5.4).
@@ -652,16 +673,6 @@ typedef struct Nd500Cpu {
  * class: arg2 == arg1 and RETT retries the trapping instruction. */
 #define TRAP_AFTER_MASK 0x80C1EFFA00ULL
 
-/* Trap system state */
-typedef struct {
-    int trap_occurred;           /* Flag indicating if a trap occurred */
-    uint64_t trap_condition;     /* The trap condition that occurred */
-    uint32_t trap_pc;            /* PC where trap occurred */
-    uint32_t trap_data_addr;     /* Related data address */
-    char trap_name[64];          /* Trap type name for test validation */
-    char trap_description[256];  /* Human-readable trap description */
-} Nd500TrapState;
-
 extern Nd500TrapState g_trap_state;
 
 typedef struct Nd500Regs {
@@ -771,7 +782,9 @@ int nd500_trap_occurred(void);
 const Nd500TrapState* nd500_trap_get_state(void);
 /* Give the CALLING THREAD its own trap store, or NULL for the process-wide
  * default g_trap_state. For an embedder that runs several CPUs: bind the CPU's
- * store before stepping it. See cpu.c. */
+ * store (cpu->trap) before stepping it. See cpu.c. nd500_trap_bind returns the store that was
+ * bound before (NULL: the default), to be put back. */
+Nd500TrapState *nd500_trap_bind(Nd500TrapState *state);
 void nd500_trap_bind_thread_state(Nd500TrapState *state);
 
 /* The memory lock of a test-and-set (cpu.c). An embedder that shares this CPU's

@@ -75,6 +75,10 @@ static const uint8_t code_grow[] = {
 static const uint8_t code_waits[] = {0xC3, 0xF8, 0x00, 0x00, 0x44, 0x02, 0xC4, 0x08, 0x00, 0x01,
                                      0x80, 0xC4, 0x08, 0x00, 0x01, 0x84, CALL_0B};
 
+/* BADARG: MON 104B, its first argument in segment 6, which the program has not; MON 0B. */
+static const uint8_t code_badarg[] = {0xC3, 0xF8, 0x00, 0x00, 0x44, 0x02, 0xC4, 0x30, 0x00, 0x01,
+                                      0x80, 0xC4, 0x08, 0x00, 0x01, 0x84, CALL_0B};
+
 typedef struct Prog
 {
     const char *name;
@@ -91,6 +95,7 @@ static const Prog progs[] = {
     {"HOLD", code_hold, sizeof code_hold, NULL, 0},
     {"GROW", code_grow, sizeof code_grow, NULL, 0},
     {"WAITS", code_waits, sizeof code_waits, NULL, 0},
+    {"BADARG", code_badarg, sizeof code_badarg, NULL, 0},
 };
 #define NPROGS (sizeof progs / sizeof progs[0])
 #define HANDLER_AT 0x100u
@@ -241,6 +246,7 @@ typedef struct Slot
     volatile int stop;
     pthread_t thread;
     int done;
+    int hold_after; /* its monitor call waits after the glue, before the CPU goes on */
 } Slot;
 
 static char g_descp[700], g_dir[600];
@@ -303,7 +309,19 @@ static int slot_handler(void *context, Nd500Cpu *cpu, const Nd500MonCall *call, 
         }
         pthread_mutex_unlock(&g_hold.lock);
     }
-    return on_mon(NULL, glue_call_job, &g);
+    const int r = on_mon(NULL, glue_call_job, &g);
+    if (s->hold_after)
+    {
+        pthread_mutex_lock(&g_hold.lock);
+        g_hold.held = 1;
+        pthread_cond_broadcast(&g_hold.cond);
+        while (!g_hold.let_go)
+        {
+            pthread_cond_wait(&g_hold.cond, &g_hold.lock);
+        }
+        pthread_mutex_unlock(&g_hold.lock);
+    }
+    return r;
 }
 
 static int slot_start_job(void *arg)
@@ -675,6 +693,44 @@ static void case_caches(void)
     slot_free(s[1]);
 }
 
+/* A bad argument address makes the trap in the monitor call, on the MON thread. Before the program's
+ * thread has seen it, another CPU is stepped: the trap is the first one's only. */
+static void case_traps(void)
+{
+    Slot *a = slot_new();
+    Slot *b = slot_new();
+    char what[300];
+    check(slot_place(a, "BADARG") && slot_place(b, "COUNT"), "two programs are placed");
+    a->hold_after = 1;
+    slot_thread(a);
+    pthread_mutex_lock(&g_hold.lock);
+    while (!g_hold.held)
+    {
+        pthread_cond_wait(&g_hold.cond, &g_hold.lock);
+    }
+    pthread_mutex_unlock(&g_hold.lock);
+    int ok = 0;
+    b->machine.run_flag = 1;
+    for (int i = 0; i < 1000; i++)
+    {
+        ok += nd500_cpu_step(&b->cpu) ? 1 : 0;
+    }
+    (void)snprintf(what, sizeof what, "the other CPU made %d of 1000 instructions", ok);
+    check(ok == 1000 && b->machine.stop_reason == STOP_NONE, what);
+    b->machine.run_flag = 0;
+    pthread_mutex_lock(&g_hold.lock);
+    g_hold.let_go = 1;
+    pthread_cond_broadcast(&g_hold.cond);
+    pthread_mutex_unlock(&g_hold.lock);
+    pthread_join(a->thread, NULL);
+    (void)snprintf(what, sizeof what, "the first ends by its own fault (end %d, stop %d, %.150s)",
+                   (int)a->end, a->res.stop_reason, a->res.text);
+    check(a->end == ND500_RUN_FAULT && a->machine.stop_data == 0x30000180u, what);
+    nd500_run_release(&b->req, &b->placed);
+    slot_free(b);
+    slot_free(a);
+}
+
 static int nothing_job(void *arg)
 {
     (void)arg;
@@ -742,6 +798,7 @@ static const struct
 } cases[] = {
     {"grow", case_grow},
     {"caches", case_caches},
+    {"traps", case_traps},
     {"wait_104", case_wait_104},
     {"session_end", case_session_end},
     {"stage", case_stage},

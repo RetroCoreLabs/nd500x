@@ -161,9 +161,11 @@ int nd500_run_place(const Nd500RunRequest* req, Nd500Placed* placed) {
      * capabilities; a DAP read landing in the middle of that sees neither the
      * old program nor the new one. Hold the CPU lock across the load too. */
     nd500_cpu_lock();
+    Nd500TrapState* trap_before = nd500_trap_bind(&req->cpu->trap);
     int rc = ndlib_staged_load_to_machine(req->staged ? req->staged : ndlib_staged_default(),
                                           req->machine, req->cpu, -1, req->load_log, NULL,
                                           &placed->start, &placed->domain);
+    (void)nd500_trap_bind(trap_before);
     if (rc != 0) {
         nd500_mmu_state_restore(req->cpu, placed->mmu_backup);
         nd500_segment_alloc_state_restore(placed->seg_backup);
@@ -510,6 +512,10 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     uint64_t steps = 0;
     Nd500RunEnd end = ND500_RUN_FAULT;
     int decided = 0;
+    /* The traps of this run are this CPU's own, whatever else runs in the process. */
+    Nd500TrapState* trap_before = nd500_trap_bind(&cpu->trap);
+    const int trap_bound_before = cpu->trap_bound;
+    cpu->trap_bound = 1;
     /* This loop is what advances the CPU. Hold the CPU lock while stepping so a
      * DAP register/memory read on the server thread cannot observe a
      * half-updated Nd500Cpu, hand it over every 4K instructions so such a read
@@ -631,6 +637,8 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     if (end_makes_dump(req, end)) run_dump(req, &mon_args, res);
 
     cpu->fault_loop = fault_loop_before;
+    cpu->trap_bound = trap_bound_before;
+    (void)nd500_trap_bind(trap_before);
     nd500_cpu_set_mon_handler(cpu, handler_before, context_before);
     return end;
 }

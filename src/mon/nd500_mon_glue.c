@@ -257,7 +257,7 @@ static void glue_say(Nd500MonGlue* glue, const char* fmt, ...) {
     va_end(ap);
 }
 
-int nd500_mon_glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
+static int glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
                         uint32_t* out_resolved)
 {
     if (!cpu || !call) return INDIRECT_ERROR;
@@ -420,6 +420,17 @@ int nd500_mon_glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
     /* MON call completed - return to caller */
     *out_resolved = ctx.return_address;
     return INDIRECT_HANDLED;
+}
+
+int nd500_mon_glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
+                        uint32_t* out_resolved)
+{
+    if (!cpu || !cpu->trap_bound) return glue_call(context, cpu, call, out_resolved);
+    /* A trap the call makes (a bad argument address) is this CPU's, on whatever thread it runs. */
+    Nd500TrapState* before = nd500_trap_bind(&cpu->trap);
+    const int r = glue_call(context, cpu, call, out_resolved);
+    (void)nd500_trap_bind(before);
+    return r;
 }
 
 /* =========================================================================
