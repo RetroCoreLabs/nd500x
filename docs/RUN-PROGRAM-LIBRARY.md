@@ -158,3 +158,12 @@ word is not set for ND-500 (ndmonlib `mon_session.h`); the domain follows from
 handler and `mon_enter` on a second thread. Every ndmonlib function the nd500x libraries call
 is wrapped with the linker's `--wrap`, and no call may come from the CPU thread; the ctest
 `run_mon_thread_list` checks with `nm` that the wrap list still names every such function.
+## A program that faults without end
+
+The run call switches on the CPU's fault loop measure (`Nd500FaultLoop`, `src/cpu/cpu_protos.h`):
+1,000 fatal traps in a row without progress end the program as `ND500_RUN_FAULTS`, and
+`Nd500RunResult.text` names the last 8. `Nd500RunRequest.fault_limit` gives another number, or -1
+for never; the shell has `--fault-limit <n>` and the INI key `fault-limit` (0 for never). It is off
+for a CPU with a trap sink, for NDIX and for `--dom --run`. With a debugger attached the run stops
+as at a breakpoint. The older guard of 501 identical traps is still there and ends a program that
+repeats one fault first; its record now starts empty for each program.

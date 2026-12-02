@@ -38,7 +38,9 @@ typedef enum Nd500RunEnd {
     ND500_RUN_ABORTED,        /* ESCAPE from the console, or the caller's stop flag */
     ND500_RUN_STEP_LIMIT,     /* max_steps instructions ran */
     ND500_RUN_INPUT_ENDED,    /* it waits for input and none can come any more */
-    ND500_RUN_PLACE_FAILED    /* the staged domain could not be placed */
+    ND500_RUN_PLACE_FAILED,   /* the staged domain could not be placed */
+    ND500_RUN_FAULTS          /* it faulted without end: fatal trap after fatal trap with no
+                               * progress (Nd500RunRequest.fault_limit); text has the last 8 */
 } Nd500RunEnd;
 
 typedef struct Nd500RunRequest {
@@ -75,9 +77,19 @@ typedef struct Nd500RunRequest {
     /* The name the program is noted under in ndmonlib (MonProgram.name, mon_program_load).
      * NULL: domain->name, or none. */
     const char* program_name;
+    /* Fatal traps in a row without progress after which the program is ended
+     * (ND500_RUN_FAULTS). 0: ND500_RUN_FAULT_LIMIT; -1: never. Not counted when the CPU has a
+     * trap sink. With a debugger attached the run stops there as at a breakpoint
+     * (debugger_stop) and a continue starts the count again at the trapping instruction. */
+    int fault_limit;
     /* The loader's own diagnostics (ndlib_dom_load_to_machine), NULL: none. */
     void (*load_log)(void* ctx, const char* fmt, ...);
 } Nd500RunRequest;
+
+/* Fatal traps in a row without progress that end a program (Nd500FaultLoop, cpu_protos.h). No
+ * well-behaved program measured came near: the longest run was 2 (nd-lang docs/measurements/
+ * fault-loops-2026-12-02.md). */
+#define ND500_RUN_FAULT_LIMIT 1000
 
 /* What place gives and release takes back. */
 typedef struct Nd500Placed {

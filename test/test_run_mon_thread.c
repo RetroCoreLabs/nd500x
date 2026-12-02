@@ -113,6 +113,8 @@ void __real_mon_logv(MonLogLevel l, const char* fmt, va_list ap);
 void __wrap_mon_logv(MonLogLevel l, const char* fmt, va_list ap) { seen("mon_logv"); __real_mon_logv(l, fmt, ap); }
 int  __real_mon_ensure_scratch_file(void);
 int  __wrap_mon_ensure_scratch_file(void) { seen("mon_ensure_scratch_file"); return __real_mon_ensure_scratch_file(); }
+uint32_t __real_mon_program_input_taken(const MonSession* s);
+uint32_t __wrap_mon_program_input_taken(const MonSession* s) { seen("mon_program_input_taken"); return __real_mon_program_input_taken(s); }
 void __real_mon_program_load(MonCpuKind k, const char* n, uint32_t s);
 void __wrap_mon_program_load(MonCpuKind k, const char* n, uint32_t s) { seen("mon_program_load"); __real_mon_program_load(k, n, s); }
 MonSession* __real_mon_session_serve(MonSession* s);

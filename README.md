@@ -317,6 +317,7 @@ For negative tests, additional fields mark expected failures:
 | `--pc <addr>` | Override starting PC address |
 | `--run` | Run program non-interactively (exit on MON 0B or error) |
 | `--max-steps <n>` | Maximum instructions to execute (default: unlimited) |
+| `--fault-limit <n>` | Shell: end a program after n fatal traps in a row without progress (default 1000, 0: never; INI key `fault-limit`) |
 | `--trace-file <path>` | Write instruction trace to file |
 | `-ansi` | Force-enable ANSI color output (even when piped) |
 | `-noansi` | Force-disable ANSI color output |

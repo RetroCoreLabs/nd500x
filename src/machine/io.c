@@ -130,6 +130,7 @@ const char* nd500_stop_reason_str(StopReason reason) {
         case STOP_MON_HALT:                 return "MON halt";
         case STOP_MON_UNIMPLEMENTED:        return "unimplemented MON";
         case STOP_WAIT_INPUT:               return "waiting for input";
+        case STOP_FAULTS_WITHOUT_END:       return "faults without end";
         default:                            return "unknown";
     }
 }

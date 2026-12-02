@@ -39,6 +39,7 @@ typedef enum {
     STOP_MON_UNIMPLEMENTED,
     STOP_WAIT_INPUT,   /* Blocking terminal/INBT read found no input (SINTRAN process-suspend) */
     STOP_STEP,         /* A debugger step (source line) ended: Nd500Machine.step_hook said stop */
+    STOP_FAULTS_WITHOUT_END, /* The program took fault after fault with no progress (Nd500FaultLoop) */
 } StopReason;
 
 typedef struct Nd500Machine {

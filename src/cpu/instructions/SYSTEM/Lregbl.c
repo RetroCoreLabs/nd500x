@@ -138,6 +138,7 @@ void nd500_instr_Lregbl(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_settings()->traplog)
             fprintf(stderr, "[TRAP] lregbl at PC=0x%08X clears in_trap_handler\n",
                     cpu->PC);
+        nd500_fault_loop_flag(cpu, false);
         cpu->in_trap_handler = false;
         nd500_dit_write_ith(cpu, handler_ced, false);  /* the handler's domain, not the resumed one */
         /* This IS the trap return, so it is also where the CALL/ENT* sequence

@@ -1099,7 +1099,9 @@ invalid00_done: ;
         const Nd500TrapState* trap = nd500_trap_get_state();
         if (trap && (trap->trap_condition & TRAP_INTERRUPT_MASK)) {
             cpu->machine->run_flag = 0;
-            cpu->machine->stop_reason = trap_to_stop_reason(trap->trap_condition);
+            if (cpu->machine->stop_reason != STOP_FAULTS_WITHOUT_END) {
+                cpu->machine->stop_reason = trap_to_stop_reason(trap->trap_condition);
+            }
             cpu->machine->stop_addr = trap->trap_pc;
             cpu->machine->stop_data = trap->trap_data_addr;
             /* NOT ON AN EMBEDDING GUEST'S CONSOLE, and not when asked to be quiet.
@@ -1298,8 +1300,83 @@ bool nd500_is_in_trap_handler(Nd500Cpu* cpu) {
     return cpu->in_trap_handler;
 }
 
+/* ---- A program that faults without end (Nd500FaultLoop, cpu_protos.h) ---------------------
+ * instruction_count goes up after an instruction has executed (aborted or not), so while one
+ * executes (in_execute) the count does not hold it yet. */
+
+/* Where the count stands when the instruction now executing, if any, is behind us. */
+static uint64_t fault_loop_now(const Nd500Cpu* cpu) {
+    return cpu->instruction_count + (cpu->in_execute ? 1u : 0u);
+}
+
+/* The record of raise_trap's runaway-trap-loop guard (identical traps in a row). */
+static _Thread_local struct {
+    uint32_t pc, data, rep;
+    uint64_t bit;
+} s_same_trap = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0, 0 };
+
+static void same_trap_reset(void) {
+    s_same_trap.pc = s_same_trap.data = 0xFFFFFFFFu;
+    s_same_trap.rep = 0;
+    s_same_trap.bit = 0;
+}
+
+void nd500_fault_loop_start(Nd500Cpu* cpu, uint32_t limit) {
+    if (!cpu) return;
+    same_trap_reset();   /* a program does not start with the identical traps of the one before */
+    memset(&cpu->fault_loop, 0, sizeof cpu->fault_loop);
+    cpu->fault_loop.limit = limit;
+    cpu->fault_loop.last_fault = cpu->instruction_count;
+    cpu->fault_loop.outside_from = cpu->instruction_count;
+}
+
+void nd500_fault_loop_progress(Nd500Cpu* cpu) {
+    if (cpu) cpu->fault_loop.count = 0;
+}
+
+void nd500_fault_loop_flag(Nd500Cpu* cpu, bool inside) {
+    if (cpu->fault_loop.limit == 0 || cpu->in_trap_handler == inside) return;
+    if (inside) {
+        /* Entering a handler: what completed outside one since the mark is progress. The
+         * instruction that trapped completed only when the trap did not abort it. */
+        const uint64_t end = cpu->instr_aborted ? cpu->instruction_count : fault_loop_now(cpu);
+        if (end > cpu->fault_loop.outside_from) cpu->fault_loop.count = 0;
+    }
+    /* Leaving one: the instruction that leaves it is not progress, the next one can be. */
+    cpu->fault_loop.outside_from = fault_loop_now(cpu);
+}
+
+/* A fatal trap. Returns 1 when the program is to be ended: limit traps without progress. */
+static int fault_loop_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataAddr) {
+    Nd500FaultLoop* f = &cpu->fault_loop;
+    if (f->limit == 0 || cpu->trap_sink != NULL) return 0;
+    if (!cpu->in_trap_handler) {
+        if (cpu->instruction_count > f->outside_from) f->count = 0;
+        f->outside_from = fault_loop_now(cpu);   /* this instruction is aborted */
+    }
+    if (cpu->instruction_count - f->last_fault > ND500_FAULT_LOOP_GAP) f->count = 0;
+    f->last_fault = cpu->instruction_count;
+    const uint32_t at = (uint32_t)(f->total % ND500_FAULT_LOOP_KEPT);
+    f->last[at].trap = (uint8_t)nd500_trap_number(trapBit);
+    f->last[at].pc = trapPC;
+    f->last[at].data = dataAddr;
+    f->total++;
+    f->count++;
+    if (f->count < f->limit) return 0;
+    cpu->instr_aborted = 1;
+    nd500_trap_set_state(trapBit, trapPC, dataAddr, NULL);
+    if (cpu->machine) {
+        cpu->machine->run_flag = 0;
+        cpu->machine->stop_reason = STOP_FAULTS_WITHOUT_END;
+        cpu->machine->stop_addr = trapPC;
+        cpu->machine->stop_data = dataAddr;
+    }
+    return 1;
+}
+
 void nd500_set_in_trap_handler(Nd500Cpu* cpu, bool inside) {
     if (!cpu) return;
+    nd500_fault_loop_flag(cpu, inside);
     cpu->in_trap_handler = inside;
     nd500_dit_write_ith(cpu, cpu->CED, inside);
 }
@@ -1739,6 +1816,11 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
                 (unsigned long long)cpu->instruction_count);
     }
 
+    if ((trapBit & TRAP_NONIGNORABLE_MASK) &&
+        fault_loop_trap(cpu, trapBit, trapPC, dataAddr)) {
+        return;
+    }
+
     /* Runaway-trap-loop guard. A program whose data/stack segment is not mapped
      * (e.g. a DOM whose runtime expects DSEG at segment 30 / 0xF0000000 that the
      * loader never mapped) re-faults on the IDENTICAL (trapPC, dataAddr) forever:
@@ -1756,11 +1838,8 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
          * counter would add up the traps of DIFFERENT CPUs running the same
          * code and halt one of them as a runaway. Found by ThreadSanitizer
          * with four CPUs ending on the same bp, 11-OCT-2026. */
-        static _Thread_local uint32_t last_pc = 0xFFFFFFFFu, last_data = 0xFFFFFFFFu;
-        static _Thread_local uint64_t last_bit = 0;
-        static _Thread_local uint32_t rep = 0;
-        if (trapPC == last_pc && dataAddr == last_data && trapBit == last_bit) {
-            if (++rep > 500) {
+        if (trapPC == s_same_trap.pc && dataAddr == s_same_trap.data && trapBit == s_same_trap.bit) {
+            if (++s_same_trap.rep > 500) {
                 fprintf(stderr, "[TRAP] Runaway trap loop: %s at PC=0x%08X data=0x%08X "
                         "repeated - HALTING (likely an unmapped data/stack segment)\n",
                         nd500_stop_reason_str(trap_to_stop_reason(trapBit)), trapPC, dataAddr);
@@ -1771,11 +1850,12 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
                     cpu->machine->stop_addr = trapPC;
                     cpu->machine->stop_data = dataAddr;
                 }
-                rep = 0; last_pc = 0xFFFFFFFFu;
+                same_trap_reset();
                 return;
             }
         } else {
-            rep = 0; last_pc = trapPC; last_data = dataAddr; last_bit = trapBit;
+            s_same_trap.rep = 0;
+            s_same_trap.pc = trapPC; s_same_trap.data = dataAddr; s_same_trap.bit = trapBit;
         }
     }
 

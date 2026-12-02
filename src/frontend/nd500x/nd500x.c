@@ -60,7 +60,7 @@ static void print_usage(const char* prog) {
     printf("                           order console, tty01, tty02, tty81 (default: all 4).\n");
     printf("                           With --ndix: the guest ttys. Otherwise: the SINTRAN shell.\n");
     printf("  --config <path>          Load settings from an ini file (else ./nd500x.ini)\n");
-    printf("                           keys: sintran-root, user, terminal-type, telnet-port, monitor\n");
+    printf("                           keys: sintran-root, user, terminal-type, telnet-port, monitor, fault-limit\n");
     printf("  -i <path>                Load a.out file (legacy)\n");
     printf("  --aout <path>            Load a.out file\n");
     printf("  --pseg <path>            Load PSEG binary (auto-detects kernel/user mode)\n");
@@ -82,6 +82,8 @@ static void print_usage(const char* prog) {
     printf("  --dap [port]             Start DAP server (default port 4500) and wait for client\n");
     printf("  --dap-wait               With --dap: run nothing until a client sent configurationDone\n");
     printf("  --max-steps <n>          Maximum instructions to execute (default: unlimited)\n");
+    printf("  --fault-limit <n>        Shell: end a program after n fatal traps without progress\n");
+    printf("                           (default: 1000, 0: never)\n");
     printf("  --trace-file <path>      Write instruction trace to file\n");
     printf("  --sintran-root <path>    Set SINTRAN file system root directory\n");
     printf("  --user <name>            Set current SINTRAN user (default: GUEST)\n");
@@ -255,7 +257,8 @@ static int load_config(const char* path, int* telnet_port, int* monitor_mode, in
         /* 512 matches MAX_ROOT_PATH in mon_config.c, so anything that would be
          * truncated there is caught here with a warning instead. */
         char rootbuf[512];
-        if (strcasecmp(key, "sintran-root") == 0)      mon_config_set_sintran_root(expand_tilde(val, rootbuf, sizeof rootbuf));
+        if (strcasecmp(key, "fault-limit") == 0)       nd500x_shell_set_fault_limit((int)strtol(val, NULL, 0));
+        else if (strcasecmp(key, "sintran-root") == 0)      mon_config_set_sintran_root(expand_tilde(val, rootbuf, sizeof rootbuf));
         else if (strcasecmp(key, "user") == 0)       { mon_config_set_current_user(val); if (user_set) *user_set = 1; }
         else if (strcasecmp(key, "terminal-type") == 0) mon_set_terminal_type(1, atoi(val));
         else if (strcasecmp(key, "telnet-port") == 0) { *telnet_port = atoi(val); *monitor_mode = 1; }
@@ -408,6 +411,8 @@ int main(int argc, char** argv) {
             run_mode = 1;
         } else if (strcmp(argv[i], "--max-steps") == 0 && i + 1 < argc) {
             max_steps = strtoull(argv[++i], NULL, 0);
+        } else if (strcmp(argv[i], "--fault-limit") == 0 && i + 1 < argc) {
+            nd500x_shell_set_fault_limit((int)strtol(argv[++i], NULL, 0));
         } else if (strcmp(argv[i], "--trace-file") == 0 && i + 1 < argc) {
             trace_file_path = argv[++i];
         } else if (strcmp(argv[i], "--sintran-root") == 0 && i + 1 < argc) {

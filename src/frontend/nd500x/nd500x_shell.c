@@ -142,6 +142,12 @@ static int           g_have_cooked = 0;
 /* Generous safety cap so a runaway DOM cannot hang the shell forever. */
 #define SHELL_MAX_STEPS 2000000000ULL
 
+static int g_fault_limit;   /* Nd500RunRequest.fault_limit: 0 the default, -1 off */
+
+void nd500x_shell_set_fault_limit(int n) {
+    g_fault_limit = n > 0 ? n : -1;
+}
+
 /* ---- MODE (script) execution -------------------------------------------
  * A MODE file is a script of shell command lines, optionally INTERLEAVED with
  * input consumed by programs the script starts (e.g. NC-A06 then its own
@@ -496,6 +502,7 @@ static void run_staged(const char* name, const char* args) {
     req.session = NULL;                /* the console session */
     req.console = NULL;                /* chosen below, as before */
     req.max_steps = SHELL_MAX_STEPS;
+    req.fault_limit = g_fault_limit;
     req.debugger_stop = shell_debugger_stop;
     req.load_log = loaddbg ? loaddbg_cb : NULL;
 

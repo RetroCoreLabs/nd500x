@@ -87,6 +87,33 @@ struct Nd500Cpu;
 typedef int (*Nd500MonHandler)(void* context, struct Nd500Cpu* cpu, const Nd500MonCall* call,
                                uint32_t* out_resolved);
 
+/* A program that faults without end (nd-lang docs/plan-crash-dump.md section 2,
+ * docs/measurements/fault-loops-2026-12-02.md). Fatal (non-ignorable) traps are counted until
+ * the program makes progress, which is any one of:
+ *   - an instruction completes (is not aborted by a trap) with no trap handler active BEFORE it:
+ *     the RETT that ends a handler does not count, nor an instruction refused with a trap;
+ *   - more than ND500_FAULT_LOOP_GAP instructions ran since the fatal trap before;
+ *   - a monitor call gave it terminal input or bytes of a file (nd500_fault_loop_progress).
+ * At `limit` traps the CPU stops with STOP_FAULTS_WITHOUT_END. Nothing is counted with limit 0
+ * (the default; the run library, src/mon/nd500_run.c, sets it) or with a trap sink (SINTRAN
+ * beside the CPU decides then). There is no work in the normal path: the completed
+ * instructions are the difference of instruction_count between the points where the
+ * inside-a-handler flag changes (nd500_set_in_trap_handler, LREGBL) and the traps. */
+#define ND500_FAULT_LOOP_GAP  10000u
+#define ND500_FAULT_LOOP_KEPT 8u
+typedef struct Nd500FaultLoop {
+    uint32_t limit;        /* 0: off */
+    uint32_t count;        /* fatal traps in a row without progress */
+    uint64_t total;        /* fatal traps since the program started */
+    uint64_t last_fault;   /* instruction_count at the fatal trap before */
+    uint64_t outside_from; /* instruction_count after which a completed instruction was outside */
+    struct {
+        uint8_t  trap;     /* the trap number (bit) */
+        uint32_t pc;       /* the program address */
+        uint32_t data;     /* the data address */
+    } last[ND500_FAULT_LOOP_KEPT]; /* ring, the newest at (total - 1) % ND500_FAULT_LOOP_KEPT */
+} Nd500FaultLoop;
+
 typedef struct Nd500Cpu {
     /* Core registers */
     uint32_t PC;
@@ -383,6 +410,8 @@ typedef struct Nd500Cpu {
 
     /* Instruction counter for TIME MON call (MON 11B) */
     uint64_t instruction_count;  /* Total instructions executed since startup */
+
+    Nd500FaultLoop fault_loop;   /* a program that faults without end; off unless limit is set */
 
     /* SOLO / TUTTI (manual ND-05.009.4 ch.16.1-16.2, section 6.5.4).
      *
@@ -688,6 +717,12 @@ void nd500_trap_seq_pop_top(Nd500Cpu* cpu);
  * writes both. */
 bool nd500_is_in_trap_handler(Nd500Cpu* cpu);
 void nd500_set_in_trap_handler(Nd500Cpu* cpu, bool inside);
+/* Fault loop (Nd500FaultLoop): start counting for a program, limit 0 = off. */
+void nd500_fault_loop_start(Nd500Cpu* cpu, uint32_t limit);
+/* The program made progress: the fatal traps so far no longer count. */
+void nd500_fault_loop_progress(Nd500Cpu* cpu);
+/* The inside-a-handler flag is about to change to `inside`. */
+void nd500_fault_loop_flag(Nd500Cpu* cpu, bool inside);
 /* The domain's inside-trap-handler flag, out of the real DIT (offset 187). Kept
  * there because no context save or load carries the C field, so a handler that
  * parks mid-fault would otherwise come back with it clear and have its RETT

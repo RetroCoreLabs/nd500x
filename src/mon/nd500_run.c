@@ -327,6 +327,7 @@ static int run_wait_input(const Nd500RunRequest* req, RunMonArgs* a, uint32_t de
         if (stop_asked(req)) return -1;
         if (device != 0) return a->got ? 1 : 0;
         const int r = run_mon(req, run_mon_feed, a);
+        if (r == FEED_LINE) nd500_fault_loop_progress(req->cpu);   /* terminal input */
         if (r != FEED_MORE) return r;
     }
 }
@@ -352,11 +353,49 @@ static int run_mon_release(void* arg) {
 }
 
 static int is_debugger_stop(int reason) {
-    return reason == STOP_BREAKPOINT ||
+    return reason == STOP_FAULTS_WITHOUT_END ||   /* only a debugger goes on after it */
+           reason == STOP_BREAKPOINT ||
            reason == STOP_STEP ||
            reason == STOP_WATCHPOINT_READ ||
            reason == STOP_WATCHPOINT_WRITE ||
            reason == STOP_WATCHPOINT_REGISTER;
+}
+
+/* The name of a fatal trap by its number (cpu_protos.h TRAP_*), as the ND-500 manual has it. */
+static const char* fatal_trap_name(unsigned number) {
+    switch (number) {
+        case 30: return "disable process switch timeout";
+        case 31: return "disable process switch error";
+        case 32: return "index scaling error";
+        case 33: return "illegal instruction code";
+        case 34: return "illegal operand specifier";
+        case 35: return "instruction sequence error";
+        case 36: return "protect violation";
+        case 37: return "trap handler missing";
+        case 38: return "page fault";
+        case 39: return "power failure";
+        case 40: return "processor fault";
+        case 41: return "hardware fault";
+        default: return "trap";
+    }
+}
+
+/* The stop notice of a program that faulted without end: how many, and the last ones, oldest
+ * first; addresses as segment and octal address, as SINTRAN III prints them. */
+static void faults_text(const Nd500FaultLoop* f, char* out, size_t size) {
+    size_t n = (size_t)snprintf(out, size, "[STOP] faults without end: %u traps in a row and no progress; "
+                                "the last %u:\n", (unsigned)f->count,
+                                (unsigned)(f->total < ND500_FAULT_LOOP_KEPT ? f->total : ND500_FAULT_LOOP_KEPT));
+    const uint64_t first = f->total > ND500_FAULT_LOOP_KEPT ? f->total - ND500_FAULT_LOOP_KEPT : 0;
+    for (uint64_t i = first; i < f->total && n < size; i++) {
+        const unsigned at = (unsigned)(i % ND500_FAULT_LOOP_KEPT);
+        const uint32_t p = f->last[at].pc, d = f->last[at].data;
+        n += (size_t)snprintf(out + n, size - n,
+                              "  %oB %s: at program address %u %oB, data address %u %oB\n",
+                              (unsigned)f->last[at].trap, fatal_trap_name(f->last[at].trap),
+                              (unsigned)(p >> 27), (unsigned)(p & 0x07FFFFFFu), (unsigned)(d >> 27),
+                              (unsigned)(d & 0x07FFFFFFu));
+    }
 }
 
 Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
@@ -386,6 +425,12 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
 
     m->run_flag = 1;
     m->stop_reason = STOP_NONE;
+    /* Every program starts its own count; a program run from inside another's monitor call
+     * leaves the other's as it was. */
+    const Nd500FaultLoop fault_loop_before = cpu->fault_loop;
+    nd500_fault_loop_start(cpu, req->fault_limit < 0    ? 0u
+                                : req->fault_limit == 0 ? (uint32_t)ND500_RUN_FAULT_LIMIT
+                                                        : (uint32_t)req->fault_limit);
     uint64_t steps = 0;
     Nd500RunEnd end = ND500_RUN_FAULT;
     int decided = 0;
@@ -450,11 +495,20 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
         }
         if (m->stop_reason == STOP_MON_HALT) break;
         if (is_debugger_stop(m->stop_reason)) {
+            const StopReason was = m->stop_reason;
             if (req->debugger_stop) {
                 int held = nd500_cpu_lock_suspend();
                 int go_on = req->debugger_stop(req->host);
                 nd500_cpu_lock_resume(held);
-                if (go_on) continue;
+                if (go_on) {
+                    if (was == STOP_FAULTS_WITHOUT_END) {
+                        /* Make the trapping instruction again, its trap to the program. */
+                        nd500_trap_clear();
+                        cpu->PC = m->stop_addr;
+                        nd500_fault_loop_progress(cpu);
+                    }
+                    continue;
+                }
             }
             if (m->stop_reason == STOP_USER_REQUESTED) { end = ND500_RUN_ABORTED; decided = 1; }
             break;
@@ -470,6 +524,8 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
             end = (end_glue && end_glue->program_ended) ? ND500_RUN_ENDED : ND500_RUN_MON_STOP;
         else if (m->stop_reason == STOP_MON_UNIMPLEMENTED)
             end = ND500_RUN_MON_STOP;
+        else if (m->stop_reason == STOP_FAULTS_WITHOUT_END)
+            end = ND500_RUN_FAULTS;
         else
             end = ND500_RUN_FAULT;
     }
@@ -494,6 +550,9 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
                  (unsigned)(d >> 27), (unsigned)(d & 0x07FFFFFFu));
     }
 
+    if (end == ND500_RUN_FAULTS) faults_text(&cpu->fault_loop, res->text, sizeof res->text);
+
+    cpu->fault_loop = fault_loop_before;
     nd500_cpu_set_mon_handler(cpu, handler_before, context_before);
     return end;
 }

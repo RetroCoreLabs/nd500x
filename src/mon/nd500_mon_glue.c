@@ -336,7 +336,11 @@ int nd500_mon_glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
 
     /* Dispatch MON call */
     mon_wait_enter(glue ? &glue->wait : NULL, &ctx);
+    const uint32_t input_before = mon_program_input_taken(ctx.session);
     MonResult result = mon_dispatch(&ctx);
+    if (mon_program_input_taken(ctx.session) != input_before) {
+        nd500_fault_loop_progress(cpu);   /* the call gave the program input or file bytes */
+    }
     (void)result; /* Result is informational - check flags instead */
 
     /* ND-500 specific: Place error code in W1 if error occurred

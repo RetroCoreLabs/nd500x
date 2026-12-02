@@ -364,7 +364,7 @@ set(RUN_MON_THREAD_WRAPS
     mon_console_wait_begin mon_session mon_tin_count mon_tin_pop_raw mon_dispatch mon_file_table_get mon_file_table_get_console
     mon_file_table_init mon_file_table_reset mon_file_table_set_console mon_get_long_name
     mon_get_name mon_get_octal mon_is_escape_break mon_logv mon_ensure_scratch_file
-    mon_program_load mon_request_halt mon_session_serve mon_set_command_buffer)
+    mon_program_input_taken mon_program_load mon_request_halt mon_session_serve mon_set_command_buffer)
 add_executable(test_run_mon_thread test_run_mon_thread.c)
 find_package(Threads REQUIRED)
 target_link_libraries(test_run_mon_thread PRIVATE nd500_run Threads::Threads)
@@ -383,6 +383,11 @@ add_test(NAME run_mon_thread_list
 add_executable(test_run_stops test_run_stops.c)
 target_link_libraries(test_run_stops PRIVATE nd500_run)
 add_test(NAME run_stops COMMAND test_run_stops)
+
+# A program that faults without end is ended; those that trap and go on are not.
+add_executable(test_fault_loop test_fault_loop.c)
+target_link_libraries(test_fault_loop PRIVATE nd500_run)
+add_test(NAME fault_loop COMMAND test_fault_loop)
 endif()
 
 add_executable(test_page_bits
