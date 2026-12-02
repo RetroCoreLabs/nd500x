@@ -364,7 +364,7 @@ set(RUN_MON_THREAD_WRAPS
     mon_console_wait_begin mon_session mon_tin_count mon_tin_pop_raw mon_dispatch mon_file_table_get mon_file_table_get_console
     mon_file_table_init mon_file_table_reset mon_file_table_set_console mon_get_long_name
     mon_get_name mon_get_octal mon_is_escape_break mon_logv mon_ensure_scratch_file
-    mon_program_load mon_session_serve mon_set_command_buffer)
+    mon_program_load mon_request_halt mon_session_serve mon_set_command_buffer)
 add_executable(test_run_mon_thread test_run_mon_thread.c)
 find_package(Threads REQUIRED)
 target_link_libraries(test_run_mon_thread PRIVATE nd500_run Threads::Threads)
@@ -812,6 +812,21 @@ if(TARGET nd500x AND EXISTS ${_cpustat_dir}/LINKER-B01.DOM AND EXISTS ${_cpustat
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_typeahead_linker.cmake)
     set_tests_properties(shell_typeahead_linker PROPERTIES TIMEOUT 90)
 endif()
+# A command's questions in a MODE file, and the place a command prints at over telnet.
+if(TARGET nd500x AND UNIX)
+    add_test(NAME shell_mode_answer
+             COMMAND ${CMAKE_COMMAND} -DND500X=$<TARGET_FILE:nd500x>
+                     -DWORK=${CMAKE_BINARY_DIR}/shell_mode_answer
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_mode_answer.cmake)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME shell_telnet_output
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shell_telnet_output.py
+                         $<TARGET_FILE:nd500x> ${CMAKE_BINARY_DIR}/shell_telnet_output)
+        set_tests_properties(shell_telnet_output PROPERTIES TIMEOUT 90)
+    endif()
+endif()
+
 # nd500_run linked from a parent project, the debugger off, with no link group (sintranx's
 # use): configures and builds test/link_subproject in a build folder of its own, then runs it.
 # A full build of nd500x and ndmonlib, so it takes a while.

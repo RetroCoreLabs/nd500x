@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+# LIST-FILES and COPY-FILE print at the telnet client that typed them, not on the screen nd500x
+# was started from. Usage: shell_telnet_output.py <nd500x> <work dir>
+import os, shutil, socket, subprocess, sys, time
+
+nd500x, work = sys.argv[1], sys.argv[2]
+shutil.rmtree(work, ignore_errors=True)
+for d in ("SYSTEM", "GUEST", "SCRATCH"):
+    os.makedirs(os.path.join(work, d))
+with open(os.path.join(work, "nd500x.ini"), "w") as f:
+    f.write("sintran-root = %s\nuser = GUEST\n" % work)
+with open(os.path.join(work, "USERS.JSON"), "w") as f:
+    f.write('{"users": [{"name": "SYSTEM", "directory_index": 0, "user_index": 0},'
+            ' {"name": "GUEST", "directory_index": 0, "user_index": 9}]}')
+with open(os.path.join(work, "GUEST", "ABCDEF.DATA"), "w") as f:
+    f.write("HELLO")
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+port = s.getsockname()[1]
+s.close()
+out = open(os.path.join(work, "stdout"), "wb")
+p = subprocess.Popen([nd500x, "--monitor", "--config", os.path.join(work, "nd500x.ini"),
+                      "--telnet", str(port)], cwd=work, stdin=subprocess.DEVNULL,
+                     stdout=out, stderr=subprocess.STDOUT)
+got = b""
+fails = []
+try:
+    c = None
+    end = time.time() + 20
+    while c is None and time.time() < end:
+        try:
+            c = socket.create_connection(("127.0.0.1", port), 2)
+        except OSError:
+            time.sleep(0.05)
+    if c is None:
+        sys.exit("no connection")
+    c.settimeout(0.2)
+
+    def until(text, seconds=10):
+        global got
+        end = time.time() + seconds
+        while text not in got and time.time() < end:
+            try:
+                d = c.recv(4096)
+                if not d:
+                    break
+                got += d
+            except socket.timeout:
+                pass
+        ok = text in got
+        got = got.split(text, 1)[1] if ok else got
+        return ok
+
+    def want(text, what):
+        if not until(text, 5):
+            fails.append(what)
+
+    want(b"\r\n@", "the first prompt")
+    c.sendall(b"LIST-FILES ABC,TERMINAL\r")
+    want(b"ABCDEF:DATA", "the line of LIST-FILES at the client")
+    c.sendall(b"COPY-FILE ABCDEF:DATA,NOFILE:DATA\r")
+    want(b"NO SUCH FILE NAME", "the message of COPY-FILE at the client")
+    c.sendall(b"EXIT\r")
+    time.sleep(0.5)
+    c.close()
+finally:
+    try:
+        p.wait(10)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+out.close()
+with open(os.path.join(work, "stdout"), "rb") as f:
+    local = f.read()
+if b"ABCDEF:DATA" in local:
+    fails.append("LIST-FILES printed on the local screen")
+if fails:
+    print("FAIL:", "; ".join(fails))
+    print("local:", local.decode("latin-1"))
+    print("client, not matched:", got.decode("latin-1"))
+    sys.exit(1)
+print("shell_telnet_output: passed")
+shutil.rmtree(work, ignore_errors=True)

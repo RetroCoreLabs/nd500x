@@ -331,6 +331,16 @@ static int run_wait_input(const Nd500RunRequest* req, RunMonArgs* a, uint32_t de
     }
 }
 
+/* A call's own wait (ndmonlib mon_wait.h), on the CPU's thread. The stop flag is looked at before
+ * it too: a host that set it moves the wait's counter as well, so one set later is not lost.
+ * 1 make the call again, -1 the run is aborted. */
+static int run_call_wait(const Nd500RunRequest* req, MonWaitState* w) {
+    if (stop_asked(req)) return -1;
+    const MonWaitResult r = mon_wait_make(w);
+    if (stop_asked(req) || (r != MON_WAIT_WOKEN && r != MON_WAIT_TIMEOUT)) return -1;
+    return 1;
+}
+
 /* After the run: no domain is active in the session any more. */
 static int run_mon_release(void* arg) {
     const Nd500RunRequest* req = ((RunMonArgs*)arg)->req;
@@ -366,7 +376,11 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     if (req->mon_handler) nd500_cpu_set_mon_handler(cpu, req->mon_handler, req->mon_context);
     else                  nd500_cpu_set_mon_handler(cpu, nd500_mon_glue_call, &glue);
     /* The glue the end of the run is read from: the host's with a host handler. */
-    const Nd500MonGlue* end_glue = req->mon_handler ? req->mon_glue : &glue;
+    Nd500MonGlue* end_glue = req->mon_handler ? req->mon_glue : &glue;
+    if (end_glue) {
+        memset(&end_glue->wait, 0, sizeof end_glue->wait);
+        end_glue->wait.makes_waits = 1;
+    }
 
     (void)run_mon(req, run_mon_begin, &mon_args);
 
@@ -416,7 +430,9 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
          * only on the failure branch would let the program fall out and exit. */
         if (m->stop_reason == STOP_WAIT_INPUT) {
             int held = nd500_cpu_lock_suspend();
-            int resume = run_wait_input(req, &mon_args, m->stop_data);
+            int resume = (end_glue && end_glue->wait.pending)
+                             ? run_call_wait(req, &end_glue->wait)
+                             : run_wait_input(req, &mon_args, m->stop_data);
             nd500_cpu_lock_resume(held);
             if (resume > 0) {
                 m->stop_reason = STOP_NONE;
@@ -446,6 +462,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
         if (!ok) break;
     }
     nd500_cpu_unlock();
+    if (end_glue) end_glue->wait.makes_waits = 0;
     nd500_cpu_set_external_driver(0);
 
     if (!decided) {

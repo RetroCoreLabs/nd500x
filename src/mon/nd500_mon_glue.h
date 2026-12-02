@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include "cpu_protos.h"
 #include "nd500_mon_sintran.h"
+#include <ndmon/mon_wait.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,6 +30,7 @@ typedef struct Nd500MonGlue {
     int  collect_stop;           /* 1: the stop notices go into stop_text, not to stdout */
     char stop_text[8192];        /* the stop notices of the call that stopped the program */
     int  program_ended;          /* the last halt was the program's own end (MON 0B, or 317B starting another) */
+    MonWaitState wait;           /* a call's own wait (ndmonlib mon_wait.h); nd500_run_execute makes it */
 } Nd500MonGlue;
 
 /* The monitor-call handler (Nd500MonHandler). context is an Nd500MonGlue*, or NULL for the

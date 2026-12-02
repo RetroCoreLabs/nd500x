@@ -335,6 +335,7 @@ int nd500_mon_glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
     }
 
     /* Dispatch MON call */
+    mon_wait_enter(glue ? &glue->wait : NULL, &ctx);
     MonResult result = mon_dispatch(&ctx);
     (void)result; /* Result is informational - check flags instead */
 
@@ -343,6 +344,14 @@ int nd500_mon_glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
      * the error code is always placed in W1 for ND-500 */
     if (ctx.error_flag && ctx.error_code != 0) {
         cpu->I[0] = (uint32_t)ctx.error_code;  /* W1 = I[0] on ND-500 */
+    }
+
+    /* The call waits for something of its own, not for typed input (ndmonlib mon_wait.h): noted
+     * in the glue, for nd500_run_execute to make on the program's thread. The CALLG is retried
+     * as below. With no glue, or not under nd500_run_execute, nobody would make the wait. */
+    if (mon_wait_note(glue ? &glue->wait : NULL, &ctx) < 0) {
+        ctx.wait_requested = 0;
+        mon_request_halt(&ctx, "the call waits for something of its own, and no run library makes the wait");
     }
 
     /* Check for blocking-read suspend (INBT/terminal read with no input).

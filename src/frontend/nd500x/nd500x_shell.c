@@ -638,10 +638,15 @@ static void host_to_sintran_name(const char* host, char* out, size_t n) {
 static const char* g_cmd_tail = "";
 
 /* The console of a command ndmonlib carries out from the shell: its bytes go to the shell's
- * own output as they are (SINTRAN's CR LF line ends). */
+ * own output (the telnet client's, or stdout) as they are (SINTRAN's CR LF line ends). */
 static void sh_cmd_put(void* c, int ch) {
     (void)c;
-    fputc(ch, stdout);
+    if (g_use_telnet) {
+        ConsoleIO* t = nd500x_telnet_console();
+        t->write_char(t->context, ch);
+    } else {
+        fputc(ch, stdout);
+    }
 }
 static ConsoleIO g_cmd_console = { NULL, sh_cmd_put, NULL, NULL, NULL, NULL, NULL };
 
@@ -650,6 +655,22 @@ static ConsoleIO g_cmd_console = { NULL, sh_cmd_put, NULL, NULL, NULL, NULL, NUL
  * calls again with "<parameters so far>,<answer>"; empty_answer is what an empty answer to the
  * second question stands for (LIST-FILES: TERMINAL, as on lane 2), or NULL. */
 static char* shell_readline(const char* prompt);
+
+/* The answer to a command's question: in a MODE file the file's next line, else typed. The
+ * LF of a CR LF line end is not a line of its own here (the command reader skips blank lines,
+ * but an empty answer means something). NULL: the file has ended, or the terminal is gone. */
+static char* shell_answer(const char* prompt) {
+    char line[1024];
+    if (!g_mode_active) return shell_readline(prompt);
+    if (g_mode_pos > 0 && g_mode_pos < g_mode_len && g_mode_buf[g_mode_pos] == '\n' &&
+        g_mode_buf[g_mode_pos - 1] == '\r') {
+        g_mode_pos++;
+    }
+    const int n = mode_getline(line, sizeof line);
+    printf("%s%s\n", prompt, n < 0 ? "" : line);
+    return n < 0 ? NULL : strdup(line);
+}
+
 static void run_mon_command(const char* name, int (*fn)(const char*, char*, size_t),
                             const char* empty_answer) {
     char params[512], why[300];
@@ -666,7 +687,7 @@ static void run_mon_command(const char* name, int (*fn)(const char*, char*, size
             return;
         }
         if (++asked > 2) { printf("%s: asked more than twice\n", name); return; }
-        char* ans = shell_readline(why);
+        char* ans = shell_answer(why);
         if (!ans) return;
         char* a = ans;
         while (*a == ' ') a++;

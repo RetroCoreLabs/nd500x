@@ -126,6 +126,23 @@ console's wait return (an abort that only sets a flag does not wake it). There i
 in the request. The arguments of a monitor call are logged (DEBUG) by `nd500_mon_glue_call`, not
 by the CALL instruction, so that they are logged on the MON thread.
 
+**A call's own wait (ndmonlib `mon_wait.h`, 2026-12-02).** A call may wait for something other
+than typed input (a window's event, a message). Its handler calls `mon_request_wait` with a
+`MonCallWait` and returns; the glue notes it (`Nd500MonGlue.wait`) and puts P back to the call, and `nd500_run_execute` calls
+`wait` on the program's thread, with nothing held, then makes the call again. The second
+entry sees `wait_retry` 1, `wait_result` (woken or the time limit passed) and `wait_left_ms`; it
+may ask to wait again with that. The mark is for that call at that address only. The console's wait
+is not touched, and typed bytes do not end a call's own wait.
+
+What the host must do so that no wake is lost: keep a counter that every event and every stop
+changes, under a lock; read it in the same look, under that lock, that finds no event, and give
+it as `ticket`; `wait` returns at once when the counter is not the ticket. To stop a run, set
+`stop_flag` FIRST and change the counter after it (the other way round the program may see the
+change, find no flag and no event, and wait again for a change that has already been made).
+Give `mon_glue` with `mon_handler`; without it, or outside the run library, a call that asks for
+its own wait stops the program by name. A `wait` that answers `MON_WAIT_ABORTED` ends the run
+ABORTED too.
+
 **How a run ended, with a host handler.** `mon_glue` names the `Nd500MonGlue` the host's
 handler uses. The end of the run reads `program_ended` and `stop_text` from it, as it reads its
 own glue without a handler. With a handler and no `mon_glue` the library cannot tell whether a
