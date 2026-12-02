@@ -364,7 +364,7 @@ set(RUN_MON_THREAD_WRAPS
     mon_dump_begin mon_dump_write_piece mon_dump_end
     mon_console_wait_begin mon_session mon_tin_count mon_tin_pop_raw mon_dispatch mon_file_table_get mon_file_table_get_console
     mon_file_table_init mon_file_table_reset mon_file_table_set_console mon_get_long_name
-    mon_get_name mon_get_octal mon_is_escape_break mon_logv mon_ensure_scratch_file
+    mon_get_name mon_get_octal mon_host_open mon_is_escape_break mon_logv mon_ensure_scratch_file
     mon_program_input_taken mon_program_load mon_request_halt mon_session_serve mon_set_command_buffer)
 add_executable(test_run_mon_thread test_run_mon_thread.c)
 find_package(Threads REQUIRED)
@@ -394,7 +394,7 @@ add_test(NAME run_dump COMMAND test_run_dump)
 # Several programs at the same time, each on a machine and a thread of its own.
 add_executable(test_run_many test_run_many.c)
 target_link_libraries(test_run_many PRIVATE nd500_run Threads::Threads)
-foreach(_c first files stage stage_dom grow caches traps same_second held wait_104 session_end two)
+foreach(_c first files stage stage_dom grow caches traps same_second held wait_104 session_end two starts)
     add_test(NAME run_many_${_c} COMMAND test_run_many ${_c})
 endforeach()
 

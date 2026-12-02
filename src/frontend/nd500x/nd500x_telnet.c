@@ -45,11 +45,15 @@ typedef enum {
 
 #define INBUF_SIZE 4096
 
+/* Written by nd500x_telnet_start before the thread is made and by nd500x_telnet_stop after it has
+ * ended, so it is read with no lock. */
 static nd_socket_t g_listen_fd = ND_INVALID_SOCKET;
+/* Under g_in_mtx: the thread sets and clears them, the shell's thread reads them. */
 static nd_socket_t g_client_fd = ND_INVALID_SOCKET;
-static volatile int g_connected = 0;
-static volatile int g_shutdown = 0;
+static int g_connected = 0;
+static int g_shutdown = 0;
 static pthread_t g_accept_thread;
+static int g_thread_made = 0;
 
 /* Input ring buffer: bytes decoded from the client (IAC stripped). */
 static unsigned char g_in[INBUF_SIZE];
@@ -149,7 +153,9 @@ static void txlog(const unsigned char* buf, int len) {
 /* Raw send to the client. Returns bytes actually sent (== len unless the peer
  * closed mid-write - which WOULD be real loss, now visible in the return). */
 static int sock_send(const unsigned char* buf, int len) {
+    pthread_mutex_lock(&g_in_mtx);
     nd_socket_t fd = g_client_fd;
+    pthread_mutex_unlock(&g_in_mtx);
     if (fd < 0) return 0;
     txlog(buf, len);
     int off = 0;
@@ -164,14 +170,21 @@ static int sock_send(const unsigned char* buf, int len) {
     return off;
 }
 
+static int is_shut_down(void) {
+    pthread_mutex_lock(&g_in_mtx);
+    const int s = g_shutdown;
+    pthread_mutex_unlock(&g_in_mtx);
+    return s;
+}
+
 /* Reader thread: accept a client, negotiate, then decode bytes into the ring. */
 static void* accept_thread_fn(void* arg) {
     (void)arg;
-    while (!g_shutdown) {
+    while (!is_shut_down()) {
         struct sockaddr_in cli; nd_socklen_t clen = sizeof cli;
         nd_socket_t fd = (nd_socket_t)accept(ND_SOCK_NATIVE(g_listen_fd),
                                              (struct sockaddr*)&cli, &clen);
-        if (fd < 0) { if (g_shutdown) break; continue; }
+        if (fd < 0) { if (is_shut_down()) break; continue; }
 
         int one = 1;
         setsockopt(ND_SOCK_NATIVE(fd), IPPROTO_TCP, TCP_NODELAY,
@@ -184,7 +197,12 @@ static void* accept_thread_fn(void* arg) {
             IAC, WILL, OPT_SGA,
             IAC, DONT, 34 /* LINEMODE */
         };
-        g_client_fd = fd;
+        pthread_mutex_lock(&g_in_mtx);
+        /* a client that came while the shell ends: nd500x_telnet_stop has not seen it */
+        const int late = g_shutdown;
+        if (!late) g_client_fd = fd;
+        pthread_mutex_unlock(&g_in_mtx);
+        if (late) { nd_socket_close(fd); break; }
         sock_send(nego, sizeof nego);
 
         fprintf(stderr, "[telnet] client connected from %s:%d\n",
@@ -434,6 +452,7 @@ int nd500x_telnet_start(int port) {
         perror("[telnet] pthread_create");
         nd_socket_close(g_listen_fd); g_listen_fd = ND_INVALID_SOCKET; return -1;
     }
+    g_thread_made = 1;
     fprintf(stderr, "[telnet] listening on port %d - connect with: telnet localhost %d\n",
             port, port);
     return 0;
@@ -449,23 +468,35 @@ int nd500x_telnet_wait_client(void) {
     return c;
 }
 
-int nd500x_telnet_connected(void) { return g_connected; }
+int nd500x_telnet_connected(void) {
+    pthread_mutex_lock(&g_in_mtx);
+    const int c = g_connected;
+    pthread_mutex_unlock(&g_in_mtx);
+    return c;
+}
 
 void nd500x_telnet_stop(void) {
-    g_shutdown = 1;
+    /* shutdown wakes the thread out of recv and accept; it closes its client itself, and has
+     * ended before the listening socket is closed: no descriptor is closed under it. */
     pthread_mutex_lock(&g_in_mtx);
+    g_shutdown = 1;
+    if (g_client_fd >= 0) shutdown(ND_SOCK_NATIVE(g_client_fd), ND_SHUT_RDWR);
     pthread_cond_broadcast(&g_in_cond);
     pthread_mutex_unlock(&g_in_mtx);
-    if (g_client_fd >= 0) {
-        shutdown(ND_SOCK_NATIVE(g_client_fd), ND_SHUT_RDWR);
-        nd_socket_close(g_client_fd);
-        g_client_fd = ND_INVALID_SOCKET;
+#ifdef _WIN32
+    /* Winsock's accept ends when its socket is closed, not at shutdown. */
+    if (g_listen_fd >= 0) nd_socket_close(g_listen_fd);
+#else
+    if (g_listen_fd >= 0) shutdown(ND_SOCK_NATIVE(g_listen_fd), ND_SHUT_RDWR);
+#endif
+    if (g_thread_made) {
+        (void)pthread_join(g_accept_thread, NULL);
+        g_thread_made = 0;
     }
-    if (g_listen_fd >= 0) {
-        shutdown(ND_SOCK_NATIVE(g_listen_fd), ND_SHUT_RDWR);
-        nd_socket_close(g_listen_fd);
-        g_listen_fd = ND_INVALID_SOCKET;
-    }
+#ifndef _WIN32
+    if (g_listen_fd >= 0) nd_socket_close(g_listen_fd);
+#endif
+    g_listen_fd = ND_INVALID_SOCKET;
     /* Matches the nd_net_init() in _start(); refcounted, so the telnetserver
      * side keeping its own reference is fine. */
     nd_net_shutdown();

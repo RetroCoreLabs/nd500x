@@ -12,6 +12,8 @@
  *            element of a copy is not followed (as DIALOG-SYS's copy of SIBAS-LIBRARY-F);
  *   COMMONX  an entry with flag 20B (the ...-COMMON segments): refused by name;
  *   BADMAP   LIB's entry with use bitmaps 06H: segments no entry names, refused.
+ * Last, a FIFO with the name of a :DOM, a DESC file and a :PSEG file is refused, and the open does
+ * not wait for a writer (the alarm ends a test that does).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -118,6 +120,21 @@ int main(void) {
               strstr(err, "no entry names"),
           "BADMAP (bitmaps name segments no entry has) is refused");
     ndlib_close_dom();
+
+#ifndef _WIN32
+    char fifo[700];
+    alarm(10);
+    snprintf(fifo, sizeof fifo, "%s/PIPE.DOM", dir);
+    check(mkfifo(fifo, 0600) == 0, "a FIFO named PIPE.DOM");
+    check(ndlib_load_dom_header(fifo) == -1, "a FIFO as a :DOM is refused");
+    err[0] = '\0';
+    check(ndlib_load_old_domain(fifo, "MAIN", err, sizeof err) == -1, "a FIFO as a DESC file is refused");
+    snprintf(fifo, sizeof fifo, "%s/MAIN.PSEG", dir);
+    check(remove(fifo) == 0 && mkfifo(fifo, 0600) == 0, "a FIFO named MAIN.PSEG");
+    err[0] = '\0';
+    check(ndlib_load_old_domain(descp, "MAIN", err, sizeof err) == -1, "a FIFO as a :PSEG is refused");
+    alarm(0);
+#endif
 
     char cmd[700];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);

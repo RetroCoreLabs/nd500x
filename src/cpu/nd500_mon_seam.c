@@ -24,11 +24,16 @@
 
 static const Nd500MonServices* g_services = NULL;
 
-void nd500_mon_set_services(const Nd500MonServices* services) { g_services = services; }
-const Nd500MonServices* nd500_mon_get_services(void) { return g_services; }
+/* Read by every running program, written by the first machine start (nd500_mon_install). */
+void nd500_mon_set_services(const Nd500MonServices* services) {
+    __atomic_store_n(&g_services, services, __ATOMIC_RELEASE);
+}
+const Nd500MonServices* nd500_mon_get_services(void) {
+    return __atomic_load_n(&g_services, __ATOMIC_ACQUIRE);
+}
 
 int nd500_mon_sintran_available(void) {
-    return g_services != NULL;
+    return nd500_mon_get_services() != NULL;
 }
 
 int nd500_mon_sintran_call(Nd500Cpu* cpu,
@@ -68,28 +73,39 @@ int nd500_mon_sintran_call(Nd500Cpu* cpu,
     return INDIRECT_BREAK;
 }
 
-void nd500_mon_files_init(void)  { if (g_services && g_services->files_init) g_services->files_init(); }
-void nd500_mon_files_reset(void) { if (g_services && g_services->files_reset) g_services->files_reset(); }
+void nd500_mon_files_init(void)  {
+    const Nd500MonServices* services = nd500_mon_get_services();
+    if (services && services->files_init) services->files_init();
+}
+void nd500_mon_files_reset(void) {
+    const Nd500MonServices* services = nd500_mon_get_services();
+    if (services && services->files_reset) services->files_reset();
+}
 
 void nd500_mon_set_trace_console(void (*write_char)(void* ctx, int ch)) {
-    if (g_services && g_services->set_trace_console) g_services->set_trace_console(write_char);
+    const Nd500MonServices* services = nd500_mon_get_services();
+    if (services && services->set_trace_console) services->set_trace_console(write_char);
 }
 
 void nd500_mon_log_debug(const char* fmt, ...) {
-    if (!g_services || !g_services->log_debugv) return;
+    const Nd500MonServices* services = nd500_mon_get_services();
+    if (!services || !services->log_debugv) return;
     va_list ap;
     va_start(ap, fmt);
-    g_services->log_debugv(fmt, ap);
+    services->log_debugv(fmt, ap);
     va_end(ap);
 }
 
 /* Every caller handles NULL (the disassembly prints "[unregistered]"). */
 const char* nd500_mon_octal(uint32_t mon_number) {
-    return (g_services && g_services->octal) ? g_services->octal(mon_number) : NULL;
+    const Nd500MonServices* services = nd500_mon_get_services();
+    return (services && services->octal) ? services->octal(mon_number) : NULL;
 }
 const char* nd500_mon_name(uint32_t mon_number) {
-    return (g_services && g_services->name) ? g_services->name(mon_number) : NULL;
+    const Nd500MonServices* services = nd500_mon_get_services();
+    return (services && services->name) ? services->name(mon_number) : NULL;
 }
 const char* nd500_mon_long_name(uint32_t mon_number) {
-    return (g_services && g_services->long_name) ? g_services->long_name(mon_number) : NULL;
+    const Nd500MonServices* services = nd500_mon_get_services();
+    return (services && services->long_name) ? services->long_name(mon_number) : NULL;
 }

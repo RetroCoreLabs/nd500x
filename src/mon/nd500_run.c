@@ -696,11 +696,11 @@ Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd50
 
 void nd500_run_machine_start(Nd500Machine* machine, Nd500Cpu* cpu, Nd500MonGlue* glue,
                              uint32_t mem_size) {
-    nd500_mon_set_services(nd500_mon_glue_services());
     /* Physical memory; virtual addresses are mapped to it by the MMU. */
     nd500_machine_init(machine, mem_size ? mem_size : ND500_RUN_MACHINE_MEMORY);
     nd500_cpu_init(cpu, machine);
-    /* The CPU's monitor calls go to ndmonlib for the glue's session (src/mon). */
+    /* The CPU's monitor calls go to ndmonlib for the glue's session (src/mon);
+     * the install gives the process-wide services when they are not given yet. */
     nd500_mon_install(cpu, glue);
     nd500_cpu_reset(cpu);
 }

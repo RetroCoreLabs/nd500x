@@ -863,6 +863,28 @@ static void case_session_end(void)
     slot_free(s);
 }
 
+/* Two machine starts at once, with no thread of the host in between: each gives the process-wide
+ * services, which the other reads (ThreadSanitizer reported it before the write was dropped). */
+static void *start_main(void *arg)
+{
+    Slot *s = (Slot *)arg;
+    nd500_run_machine_start(&s->machine, &s->cpu, &s->glue, 4u << 20u);
+    nd500_run_machine_stop(&s->machine, &s->cpu);
+    return NULL;
+}
+static void case_starts(void)
+{
+    static Slot a, b;
+    pthread_t ta, tb;
+    if (pthread_create(&ta, NULL, start_main, &a) != 0 || pthread_create(&tb, NULL, start_main, &b) != 0)
+    {
+        exit(1);
+    }
+    (void)pthread_join(ta, NULL);
+    (void)pthread_join(tb, NULL);
+    check(nd500_mon_get_services() == nd500_mon_glue_services(), "two machine starts at once: the services are set");
+}
+
 static const struct
 {
     const char *name;
@@ -880,6 +902,7 @@ static const struct
     {"first", case_first},
     {"files", case_files},
     {"two", case_two},
+    {"starts", case_starts},
 };
 
 static int start_job(void *arg)

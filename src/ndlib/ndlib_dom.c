@@ -17,6 +17,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#ifdef ND500X_WITH_NDMON
+#include <ndmon/mon_path.h>
+#endif
 
 /*============================================================================
  * Loaded file structure - holds header and all segment data
@@ -51,6 +54,16 @@ void ndlib_staged_free(Nd500StagedDom* d) {
     if (!d) return;
     ndlib_staged_close(d);
     free(d);
+}
+
+/* A FIFO, a socket or a device is not opened, and the open never waits (ndmonlib mon_host_open). In
+ * the build without ndmonlib there is no SINTRAN root and no shell: a plain open. */
+static FILE* dom_open(const char* path) {
+#ifdef ND500X_WITH_NDMON
+    return mon_host_open(path, "rb");
+#else
+    return fopen(path, "rb");
+#endif
 }
 
 /*============================================================================
@@ -325,7 +338,7 @@ int ndlib_staged_load_header(Nd500StagedDom* d, const char* path) {
     ndlib_staged_close(d);
 
     /* Open DOM file */
-    FILE* f = fopen(path, "rb");
+    FILE* f = dom_open(path);
     if (!f) {
         return -1;  /* File not found */
     }
@@ -577,7 +590,7 @@ static void olddom_err(char* err, size_t n, const char* fmt, ...) {
 
 static int olddom_read_file(const char* path, uint8_t** out, uint32_t* out_size) {
     *out = NULL; *out_size = 0;
-    FILE* f = fopen(path, "rb");
+    FILE* f = dom_open(path);
     if (!f) return -1;
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
     long sz = ftell(f);
@@ -655,14 +668,14 @@ static int olddom_segment_file(const char* desc_path, const char* sname,
     olddom_dirname(desc_dir, root, sizeof root);
     if (user[0]) {
         snprintf(out, n, "%s/%s/%s.%s", root, user, name, type);
-        FILE* f = fopen(out, "rb");
+        FILE* f = dom_open(out);
         if (f) { fclose(f); return 1; }
     }
     snprintf(out, n, "%s/%s.%s", desc_dir, name, type);
-    FILE* f = fopen(out, "rb");
+    FILE* f = dom_open(out);
     if (f) { fclose(f); return 1; }
     snprintf(out, n, "%s/SYSTEM/%s.%s", root, name, type);
-    f = fopen(out, "rb");
+    f = dom_open(out);
     if (f) { fclose(f); return 1; }
     return 0;
 }

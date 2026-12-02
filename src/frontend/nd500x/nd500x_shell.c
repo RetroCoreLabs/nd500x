@@ -141,12 +141,12 @@ static volatile int* g_hangup = NULL;
 
 /* Any thread; a signal handler. The shell has started (nd500x_shell_run set g_hangup). */
 void nd500x_shell_hangup(void) {
-    if (g_hangup) *g_hangup = 1;
+    if (g_hangup) __atomic_store_n(g_hangup, 1, __ATOMIC_RELAXED);
 }
 
 /* The shell reads its next line. */
 static int shell_goes_on(void) {
-    return g_running && !(g_hangup && *g_hangup);
+    return g_running && !(g_hangup && __atomic_load_n(g_hangup, __ATOMIC_RELAXED));
 }
 
 #ifndef _WIN32

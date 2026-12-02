@@ -40,6 +40,7 @@
 #include <ndmon/mon.h>
 #include <ndmon/mon_config.h>
 #include <ndmon/mon_log.h>
+#include <ndmon/mon_path.h>
 #include <ndmon/mon_terminal_state.h>
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_session.h>
@@ -113,6 +114,8 @@ const char* __real_mon_get_name(uint32_t n);
 const char* __wrap_mon_get_name(uint32_t n) { seen("mon_get_name"); return __real_mon_get_name(n); }
 const char* __real_mon_get_octal(uint32_t n);
 const char* __wrap_mon_get_octal(uint32_t n) { seen("mon_get_octal"); return __real_mon_get_octal(n); }
+FILE* __real_mon_host_open(const char* path, const char* mode);
+FILE* __wrap_mon_host_open(const char* path, const char* mode) { seen("mon_host_open"); return __real_mon_host_open(path, mode); }
 bool __real_mon_is_escape_break(uint32_t dev, uint8_t c);
 bool __wrap_mon_is_escape_break(uint32_t dev, uint8_t c) { seen("mon_is_escape_break"); return __real_mon_is_escape_break(dev, c); }
 void __real_mon_logv(MonLogLevel l, const char* fmt, va_list ap);
