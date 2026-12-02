@@ -28,6 +28,14 @@
 
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <io.h>
+#ifndef F_OK
+#define F_OK 0
+#endif
+#else
+#include <unistd.h>
+#endif
 #include <ctype.h>
 
 static void upper(char* s) {
@@ -69,9 +77,53 @@ static void domain_info_from_path(const char* path, MonDomainInfo* info) {
     nd500_run_domain_info(owner, fname, 0, info);
 }
 
+/* A domain that links a free segment (a :SEG file of its own) is not run without it. SINTRAN III
+ * VSX/500 L on nd100x (lane 2, 2026-12-02) refused BM-FILERE-B02, whose BM-FILERE-XX-B02:SEG is
+ * not on the pack, with "BM-FILERE-XX-B02:SEG" (the quotes included) and FREE SEGMENT NOT FOUND;
+ * nd500x ran it without the segment. The file is looked for in the folder of the user in the
+ * name, or the domain's own folder and then SYSTEM's (inference: the order SINTRAN uses was not
+ * measured). nd500x does not place a free segment, so a domain whose segment is there is refused
+ * by name. 0 nothing linked, -2 with why[] set. */
+static int check_linked_segments(const char* path, char* why, size_t whyn) {
+    for (int s = 0; s < 32; s++) {
+        char name[128];
+        const int r = ndlib_dom_linked_segment(s, name, sizeof name);
+        if (r == 0) continue;
+        if (r < 0) {
+            snprintf(why, whyn, "%s: segment %d links a free segment whose name cannot be read", path, s);
+            return -2;
+        }
+        char dir[1024], user[64] = "", file[128];
+        snprintf(dir, sizeof dir, "%s", path);
+        char* slash = strrchr(dir, '/');
+        if (slash) *slash = '\0';
+        else       snprintf(dir, sizeof dir, ".");
+        const char* base = name;
+        const char* close = (name[0] == '(') ? strchr(name, ')') : NULL;
+        if (close) {
+            snprintf(user, sizeof user, "%.*s", (int)(close - name - 1), name + 1);
+            base = close + 1;
+        }
+        snprintf(file, sizeof file, "%s", base);
+        char* colon = strchr(file, ':');
+        if (colon) *colon = '.';
+        char own[1300], other[1300];
+        snprintf(own, sizeof own, "%s/%s", dir, file);
+        snprintf(other, sizeof other, "%s/../%s/%s", dir, user[0] ? user : "SYSTEM", file);
+        if ((!user[0] && access(own, F_OK) == 0) || access(other, F_OK) == 0) {
+            snprintf(why, whyn, "%s links the free segment %s, which nd500x does not place", path, name);
+            return -2;
+        }
+        snprintf(why, whyn, "\"%s\"\nFREE SEGMENT NOT FOUND", name);
+        return -2;
+    }
+    return 0;
+}
+
 int nd500_run_stage_dom(const char* path, MonDomainInfo* info, char* why, size_t whyn) {
     if (ndlib_load_dom_header(path) != 0) { snprintf(why, whyn, "DOM load failed: %s", path); return -2; }
     if (ndlib_load_dom_segments() != 0)   { snprintf(why, whyn, "DOM segment load failed: %s", path); return -2; }
+    if (check_linked_segments(path, why, whyn) != 0) return -2;
     domain_info_from_path(path, info);
     return 1;
 }
@@ -371,6 +423,16 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
                  "nd500_run: a monitor call halted the program, and the host handler's glue was "
                  "not given (Nd500RunRequest.mon_glue): whether it was the program's own end is "
                  "not known\n");
+    /* A stop that is not a monitor call's: say which and where (the machine's stop
+     * fields, which every stop in cpu.c fills); addresses as segment and octal address, the
+     * way SINTRAN III prints them ("At program address: 1 226350B"). */
+    if (end == ND500_RUN_FAULT && res->text[0] == '\0') {
+        const uint32_t p = m->stop_addr, d = m->stop_data;
+        snprintf(res->text, sizeof res->text,
+                 "[STOP] %s: at program address %u %oB, data address %u %oB, not handled by the program\n",
+                 nd500_stop_reason_str(m->stop_reason), (unsigned)(p >> 27), (unsigned)(p & 0x07FFFFFFu),
+                 (unsigned)(d >> 27), (unsigned)(d & 0x07FFFFFFu));
+    }
 
     nd500_cpu_set_mon_handler(cpu, handler_before, context_before);
     return end;

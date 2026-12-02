@@ -171,6 +171,10 @@ int ndlib_dom_get_segment_info(int index, uint32_t* prog_size, uint32_t* prog_ad
                                uint32_t* data_size, uint32_t* data_addr,
                                int* is_linked, int* is_used);
 
+/* The free segment file that segment `index` of the staged :DOM links to: 1 with name[] as the
+ * header holds it ("(USER)NAME:SEG" or "NAME:SEG"), 0 not linked, -1 its name cannot be read. */
+int ndlib_dom_linked_segment(int index, char* name, size_t size);
+
 /* Forward declaration for CPU type */
 typedef struct Nd500Cpu Nd500Cpu;
 

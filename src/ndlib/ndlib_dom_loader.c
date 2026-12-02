@@ -450,6 +450,10 @@ int ndlib_dom_load_to_machine(
      * the new program's first ENTT look valid, and would block cross-domain trap
      * dispatch until something cleared it. */
     cpu->trap_dispatch_pending = 0;
+    /* And for the trap that stopped the previous program: the end-of-step check in cpu.c stops
+     * the machine on it and leaves it noted, so the next program stopped at its first
+     * instruction with the old one's trap (CPU-STAT after CONVERT-DOM-A03). */
+    nd500_trap_clear();
 
     /* ========================================================================
      * Set up MMU page tables using PS_ASI (single-level paging)

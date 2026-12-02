@@ -378,6 +378,11 @@ add_test(NAME run_mon_thread_list
                  "-DLIBS=$<TARGET_FILE:nd500_run>,$<TARGET_FILE:nd500_mon>,$<TARGET_FILE:nd500_cpu>,$<TARGET_FILE:nd500_machine>,$<TARGET_FILE:nd500_ndlib>"
                  "-DWRAPS=${_run_mon_wraps_csv}"
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_mon_thread_list.cmake)
+
+# What nd500_run says when a program stops on a trap, and a domain with a free segment.
+add_executable(test_run_stops test_run_stops.c)
+target_link_libraries(test_run_stops PRIVATE nd500_run)
+add_test(NAME run_stops COMMAND test_run_stops)
 endif()
 
 add_executable(test_page_bits

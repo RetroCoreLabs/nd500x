@@ -88,7 +88,8 @@ typedef struct Nd500RunResult {
     Nd500RunEnd end;
     int         stop_reason;   /* the machine's StopReason at the end */
     uint64_t    steps;         /* instructions run */
-    char        text[8192];    /* the stop notice of a monitor call, as the shell printed it */
+    char        text[8192];    /* the stop notice of a monitor call, as the shell printed it, or of
+                                * a fault the program did not handle (ND500_RUN_FAULT) */
 } Nd500RunResult;
 
 /* Stage the :DOM at host path `path` (<root>/<USER>/<NAME>.DOM) and fill *info.

@@ -427,6 +427,37 @@ const uint8_t* ndlib_dom_get_data_section(int index, uint32_t* out_size, uint32_
 }
 
 /*============================================================================
+ * Linked free segments
+ *============================================================================*/
+
+/* The name of the free segment file that segment `index` of the staged :DOM links to, as the
+ * header holds it without the closing apostrophe ("BM-FILERE-XX-B02:SEG",
+ * "(SYSTEM)FORTRAN-LIB-K02:SEG"). A linked part has no contents in the file: its LB holds two
+ * 16-bit indexes, of the first and of the last byte (the apostrophe) of the name in the name
+ * pool, which follows the 32 segment descriptors (read off BM-FILERE-B02:DOM and TEST-REAL:DOM;
+ * no manual describes it). 1 with name[] set, 0 not linked, -1 linked and the name cannot be
+ * read. */
+int ndlib_dom_linked_segment(int index, char* name, size_t size) {
+    if (!g_dom_file.is_loaded || !g_dom_file.is_dom || index < 0 || index >= 32 || size == 0) return 0;
+    const uint8_t* raw = g_dom_file.header.raw;
+    const uint32_t pool = OFF_DOM_SEGTAB + 32u * SEG_DESC_SIZE;
+    name[0] = '\0';
+    for (int part = 0; part < 2; part++) {
+        const uint8_t* p = &raw[OFF_DOM_SEGTAB + index * SEG_DESC_SIZE + part * SEG_PART_SIZE];
+        if (!is_linked_segment(&p[SEG_OFF_ATT])) continue;
+        const uint32_t lb = nd500_read32(&p[SEG_OFF_LB]);
+        const uint32_t first = lb >> 16, last = lb & 0xFFFFu;
+        if (last < first || pool + last >= sizeof g_dom_file.header.raw || last - first >= size ||
+            raw[pool + last] != '\'')
+            return -1;
+        memcpy(name, &raw[pool + first], last - first);
+        name[last - first] = '\0';
+        return 1;
+    }
+    return 0;
+}
+
+/*============================================================================
  * Segment info for display
  *============================================================================*/
 
