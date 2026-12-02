@@ -79,6 +79,12 @@ int  __real_mon_config_get_auto_scratch_64(void);
 int  __wrap_mon_config_get_auto_scratch_64(void) { seen("mon_config_get_auto_scratch_64"); return __real_mon_config_get_auto_scratch_64(); }
 void __real_mon_config_set_domain(const MonDomainInfo* i);
 void __wrap_mon_config_set_domain(const MonDomainInfo* i) { seen("mon_config_set_domain"); __real_mon_config_set_domain(i); }
+int  __real_mon_dump_begin(MonDump* d, MonSession* s, MonDumpResult* r);
+int  __wrap_mon_dump_begin(MonDump* d, MonSession* s, MonDumpResult* r) { seen("mon_dump_begin"); return __real_mon_dump_begin(d, s, r); }
+int  __real_mon_dump_write_piece(MonDump* d, MonDumpResult* r);
+int  __wrap_mon_dump_write_piece(MonDump* d, MonDumpResult* r) { seen("mon_dump_write_piece"); return __real_mon_dump_write_piece(d, r); }
+void __real_mon_dump_end(MonDump* d, MonDumpResult* r);
+void __wrap_mon_dump_end(MonDump* d, MonDumpResult* r) { seen("mon_dump_end"); __real_mon_dump_end(d, r); }
 int __real_mon_console_poll_user_break(void);
 int __wrap_mon_console_poll_user_break(void) { seen("mon_console_poll_user_break"); return __real_mon_console_poll_user_break(); }
 void __real_mon_request_halt(MonContext* c, const char* why);

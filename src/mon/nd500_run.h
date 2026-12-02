@@ -25,6 +25,7 @@
 #include "nd500_mon_glue.h"
 #include <ndmon/mon_config.h>      /* MonDomainInfo */
 #include <ndmon/mon_file_table.h>  /* ConsoleIO */
+#include <ndmon/mon_dump.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -52,6 +53,8 @@ typedef struct Nd500RunRequest {
     ConsoleIO*    console;            /* its terminal (NULL: the console the session has now) */
     uint64_t      max_steps;          /* 0: no limit */
     volatile int* stop_flag;          /* set non-zero from any thread: the run ends (ABORTED).
+                                       * ND500_RUN_STOP_DUMP: and a dump is written (a program
+                                       * that hangs and is ended by somebody else).
                                        * A program that waits for input is woken by its console:
                                        * set the flag, then make the console's wait return. */
     /* A breakpoint or watchpoint stop (a debugger is attached): return 1 to go on, 0 to end
@@ -91,6 +94,8 @@ typedef struct Nd500RunRequest {
  * fault-loops-2026-12-02.md). */
 #define ND500_RUN_FAULT_LIMIT 1000
 
+#define ND500_RUN_STOP_DUMP 2   /* a value of *stop_flag */
+
 /* What place gives and release takes back. */
 typedef struct Nd500Placed {
     void*    seg_backup;
@@ -105,6 +110,9 @@ typedef struct Nd500RunResult {
     uint64_t    steps;         /* instructions run */
     char        text[8192];    /* the stop notice of a monitor call, as the shell printed it, or of
                                 * a fault the program did not handle (ND500_RUN_FAULT) */
+    /* The dump (ndmonlib docs/dump-files.md): name is set when one was written, why when one
+     * should have been and was not; both empty when the ending makes none. */
+    MonDumpResult dump;
 } Nd500RunResult;
 
 /* Stage the :DOM at host path `path` (<root>/<USER>/<NAME>.DOM) and fill *info.

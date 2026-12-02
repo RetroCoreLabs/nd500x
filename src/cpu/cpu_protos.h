@@ -915,6 +915,12 @@ typedef struct Nd500FetchedInstruction {
 } Nd500FetchedInstruction;
 
 int nd500_decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out);
+
+/* The addresses of the last instructions begun on the calling thread, oldest first: at most
+ * max, at most `steps` (those of this run) and at most ND500_LAST_ADDRESSES. How many. */
+#define ND500_LAST_ADDRESSES 256u
+uint32_t nd500_cpu_last_addresses(uint32_t* out, uint32_t max, uint64_t steps);
+
 /* The same decode for a LISTING (disassembler, debugger, DAP): every read goes
  * through the trap-free MMU peek, so it never raises a trap or aborts anything.
  * Returns non-zero when a byte of the instruction is not mapped. */

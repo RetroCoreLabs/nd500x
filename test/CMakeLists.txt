@@ -361,6 +361,7 @@ target_link_libraries(test_old_domain PRIVATE nd500_machine nd500_cpu nd500_debu
 if(NOT BUILD_WASM)
 set(RUN_MON_THREAD_WRAPS
     mon_config_get_auto_scratch_64 mon_config_set_domain mon_console_poll_user_break
+    mon_dump_begin mon_dump_write_piece mon_dump_end
     mon_console_wait_begin mon_session mon_tin_count mon_tin_pop_raw mon_dispatch mon_file_table_get mon_file_table_get_console
     mon_file_table_init mon_file_table_reset mon_file_table_set_console mon_get_long_name
     mon_get_name mon_get_octal mon_is_escape_break mon_logv mon_ensure_scratch_file
@@ -385,6 +386,11 @@ target_link_libraries(test_run_stops PRIVATE nd500_run)
 add_test(NAME run_stops COMMAND test_run_stops)
 
 # A program that faults without end is ended; those that trap and go on are not.
+# The dump of an ended program: which ends write one, and any state of the machine.
+add_executable(test_run_dump test_run_dump.c)
+target_link_libraries(test_run_dump PRIVATE nd500_run)
+add_test(NAME run_dump COMMAND test_run_dump)
+
 add_executable(test_fault_loop test_fault_loop.c)
 target_link_libraries(test_fault_loop PRIVATE nd500_run)
 add_test(NAME fault_loop COMMAND test_fault_loop)

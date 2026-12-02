@@ -13,6 +13,7 @@
  */
 
 #include "nd500_run.h"
+#include "nd500_dump.h"
 #include "nd500_mon_glue.h"
 #include "nd500_mmu.h"
 #include "nd500_domain.h"
@@ -243,6 +244,8 @@ typedef struct RunMonArgs {
     MonInputWait wait;    /* run_mon_wait_begin: what the program's thread waits for */
     CommandLine  line;    /* run_mon_feed: the device-0 line so far */
     int          got;     /* run_mon_feed: what the wait gave */
+    MonDump*       dump;        /* run_mon_dump_*: */
+    MonDumpResult* dump_result;
 } RunMonArgs;
 
 static int run_mon(const Nd500RunRequest* req, int (*fn)(void* arg), RunMonArgs* a) {
@@ -256,6 +259,10 @@ static int run_mon_begin(void* arg) {
     const Nd500RunRequest* req = ((RunMonArgs*)arg)->req;
     MonSession* served_before = mon_session_serve(req->session);
 
+    /* Hand the typed arguments to the program the SINTRAN way. First, since the program record
+     * keeps a copy of them. */
+    mon_set_command_buffer(req->args ? req->args : "");
+
     /* The program record of the session, as nd100x's loader fills it (nd100_run.c,
      * nd100x_ndmon_program_loaded). ND-500 has no start word there (mon_session.h); the
      * domain is set just after, by mon_config_set_domain, which mon_program_load keeps. */
@@ -263,8 +270,6 @@ static int run_mon_begin(void* arg) {
                      : (req->domain && req->domain->name[0]) ? req->domain->name : NULL;
     mon_program_load(MON_CPU_ND500, name, 0);
 
-    /* Hand the typed arguments to the program the SINTRAN way. */
-    mon_set_command_buffer(req->args ? req->args : "");
     mon_config_set_domain(req->domain);
     if (req->console) mon_file_table_set_console(req->console);
     /* A host that runs these steps on a thread of its own must not have that thread wait for a
@@ -396,6 +401,63 @@ static void faults_text(const Nd500FaultLoop* f, char* out, size_t size) {
                               (unsigned)(p >> 27), (unsigned)(p & 0x07FFFFFFu), (unsigned)(d >> 27),
                               (unsigned)(d & 0x07FFFFFFu));
     }
+}
+
+/* ---- The dump (nd500_dump.h) ------------------------------------------------------------ */
+
+static int run_mon_dump_begin(void* arg) {
+    RunMonArgs* a = (RunMonArgs*)arg;
+    return mon_dump_begin(a->dump, a->req->session, a->dump_result);
+}
+
+static int run_mon_dump_piece(void* arg) {
+    RunMonArgs* a = (RunMonArgs*)arg;
+    return mon_dump_write_piece(a->dump, a->dump_result);
+}
+
+static int run_mon_dump_end(void* arg) {
+    RunMonArgs* a = (RunMonArgs*)arg;
+    mon_dump_end(a->dump, a->dump_result);
+    return 0;
+}
+
+static int end_makes_dump(const Nd500RunRequest* req, Nd500RunEnd end) {
+    switch (end) {
+        case ND500_RUN_FAULT:
+            return !is_debugger_stop(req->machine->stop_reason);
+        case ND500_RUN_FAULTS:
+        case ND500_RUN_MON_STOP:
+        case ND500_RUN_STEP_LIMIT:
+            return 1;
+        case ND500_RUN_ABORTED:
+            return req->stop_flag &&
+                   __atomic_load_n(req->stop_flag, __ATOMIC_ACQUIRE) == ND500_RUN_STOP_DUMP;
+        default:
+            return 0;
+    }
+}
+
+/* The CPU's part and the bytes on this thread; the session's part and the writing, a piece at a
+ * time, where the host runs the ndmonlib calls. Nothing here changes how the run ended. */
+static void run_dump(const Nd500RunRequest* req, RunMonArgs* a, Nd500RunResult* res) {
+    a->dump_result = &res->dump;
+    a->dump = mon_dump_new(MON_DUMP_KIND_ND500);
+    if (!a->dump) {
+        snprintf(res->dump.why, sizeof res->dump.why, "no memory for it");
+        return;
+    }
+    nd500_cpu_lock();
+    nd500_dump_cpu(a->dump, req->cpu, res);
+    nd500_cpu_unlock();
+    int r = run_mon(req, run_mon_dump_begin, a);
+    if (r == 0) r = mon_dump_assemble(a->dump, &res->dump);
+    if (r == 0) {
+        do r = run_mon(req, run_mon_dump_piece, a);
+        while (r == 1);
+    }
+    (void)run_mon(req, run_mon_dump_end, a);
+    mon_dump_free(a->dump);
+    a->dump = NULL;
 }
 
 Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
@@ -551,6 +613,8 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     }
 
     if (end == ND500_RUN_FAULTS) faults_text(&cpu->fault_loop, res->text, sizeof res->text);
+
+    if (end_makes_dump(req, end)) run_dump(req, &mon_args, res);
 
     cpu->fault_loop = fault_loop_before;
     nd500_cpu_set_mon_handler(cpu, handler_before, context_before);

@@ -17,7 +17,9 @@ foreach(_lib IN LISTS _libs)
     string(REGEX MATCHALL "U [A-Za-z_0-9]+" _ulines "${_und}")
     foreach(_l IN LISTS _ulines)
         string(REGEX REPLACE "^U " "" _n "${_l}")
-        if(_n MATCHES "^cJSON_")
+        # the CPU's part of a dump and its bytes: these touch the dump only, no SINTRAN state
+        # (ndmonlib mon_dump.h), and are made on the thread that ran the CPU
+        if(_n MATCHES "^cJSON_|^mon_dump_(new|free|say|set|register|frame|last_address|binary|not_made|memory|page|assemble)$")
             continue()
         endif()
         list(FIND _mon ${_n} _in_mon)

@@ -418,6 +418,7 @@ type `HELP` for the list):
 | `LIST-FILES` | List files in the current user's and SYSTEM's directories |
 | `SET-TERMINAL-TYPE [<term>],<type>` | Set the terminal type; with no type, lists the types defined in the system's `.VTM` file |
 | `GET-TERMINAL-TYPE` | Show the current terminal type |
+| `SHELL-DUMPS` / `SHELL-DUMP <name>` | nd500x's own commands: list the dumps of the user's ended programs, print the report of one (ndmonlib `docs/dump-files.md`) |
 | `SHELL-PARITY ADD\|STRIP\|CHECK <name:type>...` | nd500x's own command, not SINTRAN's: add or strip SINTRAN's even parity in bit 7 of text files, or check a file (ndmonlib `docs/parity.md`) |
 | `SHELL-PARITY COPY-IN <pc-file> <(user)name:type>` / `COPY-OUT <(user)name:type> <pc-file>` | Copy a PC file into a SINTRAN user folder with parity added, or back out with it stripped. The PC program `ndparity` (built in ndmonlib) does the same |
 | `HELP [<command>]` | List commands |

@@ -133,7 +133,7 @@ void nd500_tset_result(uint32_t key, int taken)
  * path (trap, breakpoint, invalid opcode, decode failure) can print how
  * execution got there. Populated at the top of every nd500_cpu_step; dumped to
  * stderr when ND500X_STOPDBG is set. Cheap and off the hot path unless enabled. */
-#define ND500_PC_RING_LEN 256
+#define ND500_PC_RING_LEN ND500_LAST_ADDRESSES
 /* One ring per host thread: with several CPUs on their own threads a shared
  * ring would interleave their PCs and be written without synchronization. */
 static _Thread_local uint32_t g_pc_ring[ND500_PC_RING_LEN];
@@ -144,6 +144,14 @@ static _Thread_local uint8_t  g_pc_ring_ced[ND500_PC_RING_LEN];
 static _Thread_local uint8_t  g_pc_ring_cad[ND500_PC_RING_LEN];
 static _Thread_local uint8_t  g_pc_ring_inh[ND500_PC_RING_LEN];
 static _Thread_local uint32_t g_pc_ring_pos = 0;
+uint32_t nd500_cpu_last_addresses(uint32_t* out, uint32_t max, uint64_t steps) {
+    uint32_t n = max < ND500_PC_RING_LEN ? max : ND500_PC_RING_LEN;
+    if (steps < n) n = (uint32_t)steps;
+    for (uint32_t i = 0; i < n; i++)
+        out[i] = g_pc_ring[(g_pc_ring_pos + ND500_PC_RING_LEN - n + i) % ND500_PC_RING_LEN];
+    return n;
+}
+
 static void nd500_dump_stop_ring(const char* tag) {
     if (!nd500_settings()->stopdbg) return;
     fprintf(stderr, "[STOPDBG] %s - last %d instruction PCs (oldest -> newest):\n",

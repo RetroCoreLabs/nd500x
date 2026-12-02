@@ -167,3 +167,25 @@ for never; the shell has `--fault-limit <n>` and the INI key `fault-limit` (0 fo
 for a CPU with a trap sink, for NDIX and for `--dom --run`. With a debugger attached the run stops
 as at a breakpoint. The older guard of 501 identical traps is still there and ends a program that
 repeats one fault first; its record now starts empty for each program.
+
+## The dump of an ended program
+
+A program ended by a trap it does not handle (`ND500_RUN_FAULT`), by faults without end, by a monitor
+call stopped by name, at `max_steps`, or by a host that sets `*stop_flag` to `ND500_RUN_STOP_DUMP`
+leaves a dump: `NAME-001:DUMP` in the user's SINTRAN folder. The file, its form and what is kept are in
+ndmonlib `docs/dump-files.md`. No other ending makes one. `Nd500RunResult.dump` says how it went: `name`
+(a dump was written), or `why` (one should have been and was not, for example because the session's user
+is not in `USERS.JSON`), or both empty. Whatever happens to the dump, `end` and `text` are the same.
+
+It is made inside `nd500_run_execute`, after the loop and before the MMU tables are given back:
+`src/mon/nd500_dump.c` reads the CPU by peek on the thread that ran it, with the CPU lock held;
+the session's part and the writing are steps made through `mon_enter`: one to begin, one for each
+256 KB, one to end. The memory is copied into the file's bytes on the program's thread between them. So
+a host that keeps the SINTRAN state on one thread answers its other sessions between two pieces
+(ctest `run_dump`).
+
+`MAP`, version 1: 8 bytes an entry, high byte first: a letter, the domain, 2 bytes, 4 bytes. `P` and `D`:
+a program or data capability that is not 0 (segment, value). `S`: the physical segment table entry the one
+before names (number; index mode in the top two bits, then the physical page). Spaces in `MEM`: `P` and
+`D` of the running domain, `p` and `d` of the alternative domain when it is another one; pages of 2,048
+bytes. `LAST` holds at most 256 addresses.

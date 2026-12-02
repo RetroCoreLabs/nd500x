@@ -58,6 +58,7 @@
 #include <readline/history.h>
 #endif
 
+#include <ndmon/mon_dump.h>
 #include <ndmon/mon.h>
 #include <ndmon/mon_log.h>
 #include <ndmon/mon_file_table.h>
@@ -529,6 +530,9 @@ static void run_staged(const char* name, const char* args) {
     if (res.end == ND500_RUN_STEP_LIMIT) printf("\n-- step limit reached --\n");
     if (res.end == ND500_RUN_ABORTED)    printf("\n-- aborted (ESCAPE user break) --\n");
 
+    if (res.dump.name[0])     printf("\n-- dump %s --\n", res.dump.name);
+    else if (res.dump.why[0]) printf("\n-- no dump: %s --\n", res.dump.why);
+
     if (!g_use_telnet) restore_cooked();
     printf("\n-- program exited (%llu instructions) --\n", (unsigned long long)res.steps);
 #ifdef DAP_ENABLED
@@ -561,6 +565,7 @@ static void cmd_rename_file(int argc, char** argv);
 static void cmd_copy_file(int argc, char** argv);
 static void cmd_list_users(int argc, char** argv);
 static void cmd_create_user(int argc, char** argv);
+static void cmd_shell_dump(int argc, char** argv);
 static void cmd_shell_parity(int argc, char** argv);
 
 static const struct {
@@ -586,6 +591,8 @@ static const struct {
     { "COPY-FILE",        cmd_copy_file,      1, "COPY-FILE <destination>,<source> - copy a file" },
     { "LIST-USERS",       cmd_list_users,     0, "LIST-USERS - list users (directories under the SINTRAN root)" },
     { "CREATE-USER",      cmd_create_user,    0, "CREATE-USER <name> - create a user directory" },
+    { "SHELL-DUMPS",      cmd_shell_dump,     0, "SHELL-DUMPS - the dumps of the user's ended programs (nd500x's own command, not SINTRAN)" },
+    { "SHELL-DUMP",       cmd_shell_dump,     1, "SHELL-DUMP <name> - the report of a dump (nd500x's own command, not SINTRAN)" },
     { "SHELL-PARITY",     cmd_shell_parity,   0, "SHELL-PARITY ADD|STRIP|CHECK <name:type>... | COPY-IN <pc-file> <(user)name:type> | COPY-OUT <(user)name:type> <pc-file> - even parity in bit 7 (nd500x's own command, not SINTRAN)" },
 };
 #define NCOMMANDS ((int)(sizeof(COMMANDS)/sizeof(COMMANDS[0])))
@@ -940,6 +947,12 @@ static void cmd_create_user(int argc, char** argv) {
 }
 
 /* ------------------------------------------------------------------- REPL */
+
+/* SHELL-DUMPS and SHELL-DUMP <name>: the shell's own commands, not SINTRAN's (ndmonlib
+ * docs/dump-files.md). */
+static void cmd_shell_dump(int argc, char** argv) {
+    (void)mon_dump_command(stdout, argc, argv);
+}
 
 /* SHELL-PARITY: the shell's own command, not SINTRAN's. Adds or strips SINTRAN's even parity in
  * bit 7, checks a file, or copies a file between the PC and a SINTRAN user folder with the
