@@ -81,8 +81,11 @@ static void nd_uwatch(Nd500Cpu* cpu, uint32_t vaddr, uint32_t paddr, uint32_t va
  * shredded the high half of its u_pcb (0xE0000300 -> 0xD5640300). setprt() then
  * dereferenced the wild pointer and the kernel died.
  *
- * Splitting into per-byte accesses is restart-safe: if the second page faults,
- * the instruction is re-executed and stores the same bytes again.
+ * A read is split into per-byte accesses. A write first translates both pages
+ * (nd_write_pages_present), then stores per byte: ND-05.009.4 p.79 (6.5.4, the
+ * "During" timing of PGF) says that an instruction with one destination operand
+ * has not stored a result when the trap occurs, so a missing second page must
+ * leave the bytes of the first page as they were.
  */
 static int nd_crosses_page(const Nd500Cpu* cpu, uint32_t vaddr, uint32_t span) {
     return cpu && cpu->machine && cpu->machine->mmu_enabled &&
@@ -113,6 +116,24 @@ static int nd_crosses_page(const Nd500Cpu* cpu, uint32_t vaddr, uint32_t span) {
  */
 static int nd_split_faulted(const Nd500Cpu* cpu) {
     return nd500_trap_occurred() || (cpu && cpu->instr_aborted);
+}
+
+/* Translate, for a write, the first byte of an access that crosses a page and the
+ * first byte of its second page, storing nothing. Returns 0 when one of them
+ * faulted; the fault is then raised at that address, the first page first. */
+static int nd_write_pages_present(Nd500Cpu* cpu, uint32_t vaddr) {
+    (void)nd500_mmu_translate(cpu, vaddr, 1, 0);
+    if (nd_split_faulted(cpu)) return 0;
+    (void)nd500_mmu_translate(cpu, (vaddr | (uint32_t)(NBPG - 1)) + 1u, 1, 0);
+    return !nd_split_faulted(cpu);
+}
+
+/* nd_write_pages_present for the ALT domain variants. */
+static int nd_write_pages_present_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t domain) {
+    (void)nd500_mmu_translate_domain(cpu, vaddr, 1, 0, domain);
+    if (nd_split_faulted(cpu)) return 0;
+    (void)nd500_mmu_translate_domain(cpu, (vaddr | (uint32_t)(NBPG - 1)) + 1u, 1, 0, domain);
+    return !nd_split_faulted(cpu);
 }
 
 /* ============================================================================
@@ -236,6 +257,7 @@ void nd500_write_memory_16(Nd500Cpu* cpu, uint32_t vaddr, uint16_t value) {
     if (!cpu || !cpu->machine) return;
 
     if (nd_crosses_page(cpu, vaddr, 2)) {   /* see nd_crosses_page */
+        if (!nd_write_pages_present(cpu, vaddr)) return;
         nd500_write_memory_8(cpu, vaddr,     (uint8_t)((value >> 8) & 0xFF));
         if (nd_split_faulted(cpu)) return;   /* see nd_split_faulted */
         nd500_write_memory_8(cpu, vaddr + 1, (uint8_t)(value & 0xFF));
@@ -321,6 +343,7 @@ void nd500_write_memory_32(Nd500Cpu* cpu, uint32_t vaddr, uint32_t value) {
     if (!cpu || !cpu->machine) return;
 
     if (nd_crosses_page(cpu, vaddr, 4)) {   /* see nd_crosses_page */
+        if (!nd_write_pages_present(cpu, vaddr)) return;
         for (int i = 0; i < 4; i++) {
             nd500_write_memory_8(cpu, vaddr + i, (uint8_t)((value >> (24 - 8 * i)) & 0xFF));
             if (nd_split_faulted(cpu)) return;   /* see nd_split_faulted */
@@ -482,6 +505,7 @@ uint64_t nd500_read_memory_64(Nd500Cpu* cpu, uint32_t vaddr) {
 }
 
 void nd500_write_memory_64(Nd500Cpu* cpu, uint32_t vaddr, uint64_t value) {
+    if (nd_crosses_page(cpu, vaddr, 8) && !nd_write_pages_present(cpu, vaddr)) return;
     // Write eight bytes BIG-ENDIAN (ND-500 spec)
     nd500_write_memory_32(cpu, vaddr,     (uint32_t)((value >> 32) & 0xFFFFFFFF));
     if (nd_split_faulted(cpu)) return;
@@ -583,6 +607,7 @@ void nd500_write_memory_16_domain(Nd500Cpu* cpu, uint32_t vaddr, uint16_t value,
     if (!cpu || !cpu->machine) return;
 
     if (nd_crosses_page(cpu, vaddr, 2)) {   /* see nd_crosses_page */
+        if (!nd_write_pages_present_domain(cpu, vaddr, domain)) return;
         nd500_write_memory_8_domain(cpu, vaddr,     (uint8_t)((value >> 8) & 0xFF), domain);
         if (nd_split_faulted(cpu)) return;   /* see nd_split_faulted */
         nd500_write_memory_8_domain(cpu, vaddr + 1, (uint8_t)(value & 0xFF), domain);
@@ -653,6 +678,7 @@ void nd500_write_memory_32_domain(Nd500Cpu* cpu, uint32_t vaddr, uint32_t value,
     if (!cpu || !cpu->machine) return;
 
     if (nd_crosses_page(cpu, vaddr, 4)) {   /* see nd_crosses_page */
+        if (!nd_write_pages_present_domain(cpu, vaddr, domain)) return;
         for (int i = 0; i < 4; i++) {
             nd500_write_memory_8_domain(cpu, vaddr + i,
                                         (uint8_t)((value >> (24 - 8 * i)) & 0xFF), domain);
@@ -696,6 +722,7 @@ uint64_t nd500_read_memory_64_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t doma
 }
 
 void nd500_write_memory_64_domain(Nd500Cpu* cpu, uint32_t vaddr, uint64_t value, uint8_t domain) {
+    if (nd_crosses_page(cpu, vaddr, 8) && !nd_write_pages_present_domain(cpu, vaddr, domain)) return;
     nd500_write_memory_32_domain(cpu, vaddr,     (uint32_t)((value >> 32) & 0xFFFFFFFF), domain);
     if (nd_split_faulted(cpu)) return;   /* see nd500_read_memory_64 */
     nd500_write_memory_32_domain(cpu, vaddr + 4, (uint32_t)(value & 0xFFFFFFFF), domain);

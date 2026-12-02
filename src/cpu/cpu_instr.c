@@ -16,6 +16,7 @@
 #include "../machine/machine_protos.h"
 #include "nd500_instructions.h"
 #include "nd500_mmu.h"
+#include "instruction_helpers.h"
 #include "nd500_settings.h"   /* emulator knobs, as plain fields */
 
 /* =======================================================
@@ -118,11 +119,19 @@ static inline void mmu_write8(Nd500Cpu* cpu, uint32_t vaddr, uint8_t val) {
     nd500_bus_write8(cpu->machine, paddr, val);
 }
 
+/* True when a data access of `span` bytes crosses a 2 KB page. The next page can
+ * be in any frame, so such an access is made by the helpers of
+ * instruction_helpers.c, which translate each page (see nd_crosses_page there). */
+static inline int mmu_span_crosses(const Nd500Cpu* cpu, uint32_t vaddr, uint32_t span) {
+    return cpu->machine->mmu_enabled && (vaddr & (uint32_t)(NBPG - 1)) + span > (uint32_t)NBPG;
+}
+
 /**
  * Read 16-bit value with MMU translation
  */
 static inline uint16_t mmu_read16(Nd500Cpu* cpu, uint32_t vaddr, int is_write, int is_instruction) {
     if (!cpu || !cpu->machine) return 0;
+    if (!is_instruction && mmu_span_crosses(cpu, vaddr, 2)) return nd500_read_memory_16(cpu, vaddr);
 
     uint32_t paddr = vaddr;
     if (cpu->machine->mmu_enabled) {
@@ -153,6 +162,7 @@ static inline uint16_t mmu_read16(Nd500Cpu* cpu, uint32_t vaddr, int is_write, i
 static inline void mmu_write16(Nd500Cpu* cpu, uint32_t vaddr, uint16_t val) {
     if (!cpu || !cpu->machine) return;
     nc_wwatch(cpu, vaddr, 16, val);
+    if (mmu_span_crosses(cpu, vaddr, 2)) { nd500_write_memory_16(cpu, vaddr, val); return; }
 
     uint32_t paddr = vaddr;
     if (cpu->machine->mmu_enabled) {
@@ -169,6 +179,7 @@ static inline void mmu_write16(Nd500Cpu* cpu, uint32_t vaddr, uint16_t val) {
  */
 static inline uint32_t mmu_read32(Nd500Cpu* cpu, uint32_t vaddr, int is_write, int is_instruction) {
     if (!cpu || !cpu->machine) return 0;
+    if (!is_instruction && mmu_span_crosses(cpu, vaddr, 4)) return nd500_read_memory_32(cpu, vaddr);
 
     uint32_t paddr = vaddr;
     if (cpu->machine->mmu_enabled) {
@@ -196,6 +207,7 @@ static inline uint32_t mmu_read32(Nd500Cpu* cpu, uint32_t vaddr, int is_write, i
 static inline void mmu_write32(Nd500Cpu* cpu, uint32_t vaddr, uint32_t val) {
     if (!cpu || !cpu->machine) return;
     nc_wwatch(cpu, vaddr, 32, val);
+    if (mmu_span_crosses(cpu, vaddr, 4)) { nd500_write_memory_32(cpu, vaddr, val); return; }
 
     uint32_t paddr = vaddr;
     if (cpu->machine->mmu_enabled) {
@@ -989,6 +1001,17 @@ static uint32_t compute_effective_address(Nd500Cpu* cpu, Nd500OperandDecoded* op
                 /* A listing: the DATA table of the running domain, trap-free (see
                  * decode_fetch8). A pointer that is not mapped gives no address,
                  * which every listing already shows as "none" (0). */
+                if (mmu_span_crosses(cpu, address, 4)) {
+                    /* The pointer lies in two pages: each byte has its own frame. */
+                    uint32_t pointer = 0;
+                    for (uint32_t i = 0; i < 4; i++) {
+                        uint32_t pa = nd500_mmu_peek_space(cpu, address + i, (uint8_t)cpu->CED, 0);
+                        if (pa == 0xFFFFFFFFu) { pointer = 0; break; }
+                        pointer = (pointer << 8) | (uint32_t)nd500_bus_read8(cpu->machine, pa);
+                    }
+                    address = pointer;
+                    break;
+                }
                 uint32_t paddr = address;
                 if (cpu->machine->mmu_enabled) {
                     paddr = nd500_mmu_peek_space(cpu, address, (uint8_t)cpu->CED, 0);

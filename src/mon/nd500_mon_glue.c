@@ -65,9 +65,16 @@ static int mon_writeback_file_segment(void* cpu_ptr, uint8_t domain, uint32_t se
  * the ND-500 MMU when necessary.
  * ========================================================================= */
 
+/* An argument that crosses a 2 KB page: the next page can be in any frame, so the
+ * split accessors of instruction_helpers.c make the access. */
+static int mon_crosses_page(const Nd500Cpu* cpu, uint32_t addr, uint32_t span) {
+    return cpu->machine->mmu_enabled && (addr & (uint32_t)(NBPG - 1)) + span > (uint32_t)NBPG;
+}
+
 static uint32_t mon_read_word_cb(void* cpu_ptr, uint32_t addr) {
     Nd500Cpu* cpu = (Nd500Cpu*)cpu_ptr;
     if (!cpu || !cpu->machine) return 0;
+    if (mon_crosses_page(cpu, addr, 4)) return nd500_read_memory_32(cpu, addr);
 
     /* Use MMU if enabled, otherwise direct access */
     uint32_t phys_addr = addr;
@@ -87,6 +94,7 @@ static uint32_t mon_read_word_cb(void* cpu_ptr, uint32_t addr) {
 static void mon_write_word_cb(void* cpu_ptr, uint32_t addr, uint32_t val) {
     Nd500Cpu* cpu = (Nd500Cpu*)cpu_ptr;
     if (!cpu || !cpu->machine) return;
+    if (mon_crosses_page(cpu, addr, 4)) { nd500_write_memory_32(cpu, addr, val); return; }
 
     /* Use MMU if enabled, otherwise direct access */
     uint32_t phys_addr = addr;
@@ -165,6 +173,7 @@ static void mon_write_byte_cb(void* cpu_ptr, uint32_t addr, uint8_t val) {
 static uint16_t mon_read_halfword_cb(void* cpu_ptr, uint32_t addr) {
     Nd500Cpu* cpu = (Nd500Cpu*)cpu_ptr;
     if (!cpu || !cpu->machine) return 0;
+    if (mon_crosses_page(cpu, addr, 2)) return nd500_read_memory_16(cpu, addr);
 
     /* Use MMU if enabled */
     uint32_t phys_addr = addr;
@@ -182,6 +191,7 @@ static uint16_t mon_read_halfword_cb(void* cpu_ptr, uint32_t addr) {
 static void mon_write_halfword_cb(void* cpu_ptr, uint32_t addr, uint16_t val) {
     Nd500Cpu* cpu = (Nd500Cpu*)cpu_ptr;
     if (!cpu || !cpu->machine) return;
+    if (mon_crosses_page(cpu, addr, 2)) { nd500_write_memory_16(cpu, addr, val); return; }
 
     /* Use MMU if enabled */
     uint32_t phys_addr = addr;

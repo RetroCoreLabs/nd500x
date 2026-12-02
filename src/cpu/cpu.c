@@ -2184,7 +2184,18 @@ void invoke_trap_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP) {
 
     /* Read handler address from DATA space (use MMU translation) */
     uint32_t paddr_tha = nd500_mmu_translate(cpu, handlerPointer, 0, 0); /* read, data */
-    uint32_t handlerAddr = nd500_bus_read32(cpu->machine, paddr_tha);
+    uint32_t handlerAddr;
+    if (cpu->machine->mmu_enabled && (handlerPointer & (uint32_t)(NBPG - 1)) + 4u > (uint32_t)NBPG) {
+        /* A vector that is not on a word address can have an entry in two pages;
+         * the second page has its own frame. */
+        handlerAddr = 0;
+        for (uint32_t i = 0; i < 4; i++) {
+            uint32_t pa = nd500_mmu_translate(cpu, handlerPointer + i, 0, 0);
+            handlerAddr = (handlerAddr << 8) | (uint32_t)nd500_bus_read8(cpu->machine, pa);
+        }
+    } else {
+        handlerAddr = nd500_bus_read32(cpu->machine, paddr_tha);
+    }
 
     if (nd500_settings()->privdbg)
         fprintf(stderr, "[PRIVDBG] dispatch trap %d -> handler=0x%08X priv=%d ST1=0x%08X CED=%u CAD=%u THA=0x%08X inH=%d\n",

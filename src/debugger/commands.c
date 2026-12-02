@@ -3869,6 +3869,15 @@ static int cmd_domain(Nd500Machine* m, CmdContext* ctx, char* args) {
 static uint32_t read_virtual_word(Nd500Machine* m, uint32_t vaddr) {
     /* Read a 32-bit word via data MMU */
     uint32_t paddr;
+    if (nd500_mmu_is_data_enabled(m->cpu) && (vaddr & (uint32_t)(NBPG - 1)) + 4u > (uint32_t)NBPG) {
+        /* The word lies in two pages: each byte has its own frame. */
+        uint32_t value = 0;
+        for (uint32_t i = 0; i < 4; i++) {
+            paddr = nd500_mmu_translate(m->cpu, vaddr + i, 0, 0);
+            value = (value << 8) | (uint32_t)nd500_bus_read8(m, paddr);
+        }
+        return value;
+    }
     if (nd500_mmu_is_data_enabled(m->cpu)) {
         paddr = nd500_mmu_translate(m->cpu, vaddr, 0, 0);  /* data read */
     } else {

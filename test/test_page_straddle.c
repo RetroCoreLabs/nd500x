@@ -20,6 +20,11 @@
  * accessors (read/write x 16/32-bit x plain/_domain). The 64-bit accessors
  * delegate to two 32-bit calls and inherit the fix.
  *
+ * Later additions: the pointer of an IND(b.x) operand, read while the operand is
+ * decoded, which had its own accessor (nd-lang BUGS.md P19); and a write whose
+ * second page is missing, which must store nothing (ND-05.009.4 6.5.4: an
+ * instruction with one destination operand has not stored a result at a page fault).
+ *
  * Test mapping (PS_ASI, single-level page table), deliberately NON-ADJACENT
  * physical frames so a straddle that is not split is immediately visible:
  *
@@ -451,6 +456,78 @@ static void test_regression_ndix_uarea_shape(Nd500Machine* m, Nd500Cpu* cpu) {
     }
 }
 
+/* IND(b.x): the pointer is read at decode, at every offset where it lies in two
+ * pages. Only the data tables are on, so the code is fetched at its physical address. */
+static void test_indirect_pointer(Nd500Machine* m, Nd500Cpu* cpu) {
+    printf("\n=== IND(b.x) pointer in two pages ===\n");
+    for (uint32_t off = 0x7FD; off <= 0x7FF; off++) {
+        for (int peek = 0; peek < 2; peek++) {
+            reset_frames(m);
+            const uint32_t pointer = VA_PAGE2 + 0x123;
+            for (uint32_t i = 0; i < 4; i++) {
+                uint32_t o = off + i;
+                uint32_t pa = o < NBPG ? PHYS(PFN_PAGE0) + o : PHYS(PFN_PAGE1) + o - NBPG;
+                nd500_bus_write8(m, pa, (uint8_t)(pointer >> (24 - 8 * i)));
+            }
+            /* w test IND(b.34B): 44 C5 1C, as CAT has it (44 C5 18 is IND(b.30B)) */
+            static const uint8_t code[3] = { 0x44, 0xC5, 0x1C };
+            for (uint32_t i = 0; i < 3; i++) nd500_bus_write8(m, PHYS(PFN_PAGE2) + 0x400 + i, code[i]);
+            cpu->B = VA_PAGE0 + off - 0x1C;
+            Nd500FetchedInstruction fi;
+            memset(&fi, 0, sizeof fi);
+            if (peek) (void)nd500_decode_at_peek(m, PHYS(PFN_PAGE2) + 0x400, &fi);
+            else      (void)nd500_decode_at(m, PHYS(PFN_PAGE2) + 0x400, &fi);
+            char name[96], d[96];
+            snprintf(name, sizeof name, "IND pointer at offset 0x%03X (%s)", off, peek ? "listing" : "run");
+            snprintf(d, sizeof d, "address 0x%08X, expected 0x%08X", fi.operands[0].effective_address, pointer);
+            test_result(name, fi.operands[0].effective_address == pointer, d);
+        }
+    }
+}
+
+/* The second page is not in memory: the write traps at its first byte and stores
+ * nothing in the first page. */
+static void test_second_page_missing(Nd500Machine* m, Nd500Cpu* cpu) {
+    printf("\n=== Write whose second page is missing ===\n");
+    static const struct { const char* name; uint32_t span, off; int domain; } c[] = {
+        { "write16", 2, 0x7FF, 0 }, { "write16_domain", 2, 0x7FF, 1 },
+        { "write32", 4, 0x7FD, 0 }, { "write32", 4, 0x7FE, 0 }, { "write32", 4, 0x7FF, 0 },
+        { "write32_domain", 4, 0x7FD, 1 }, { "write32_domain", 4, 0x7FF, 1 },
+        { "write64", 8, 0x7F9, 0 }, { "write64", 8, 0x7FC, 0 }, { "write64", 8, 0x7FF, 0 },
+        { "write64_domain", 8, 0x7FC, 1 }, { "write64_domain", 8, 0x7FF, 1 },
+    };
+    PageTableEntry none;
+    memset(&none, 0, sizeof none);
+    for (size_t k = 0; k < sizeof c / sizeof c[0]; k++) {
+        reset_frames(m);
+        nd500_mmu_write_pte(cpu, PHYS(PT_PFN) + 4u, none);
+        cpu->instr_aborted = 0;
+        uint32_t va = VA_PAGE0 + c[k].off;
+        if (c[k].span == 2) {
+            if (c[k].domain) nd500_write_memory_16_domain(cpu, va, 0xA1B2u, ALT_DOMAIN);
+            else             nd500_write_memory_16(cpu, va, 0xA1B2u);
+        } else if (c[k].span == 4) {
+            if (c[k].domain) nd500_write_memory_32_domain(cpu, va, 0xA1B2C3D4u, ALT_DOMAIN);
+            else             nd500_write_memory_32(cpu, va, 0xA1B2C3D4u);
+        } else {
+            if (c[k].domain) nd500_write_memory_64_domain(cpu, va, 0xA1B2C3D4E5F60718ULL, ALT_DOMAIN);
+            else             nd500_write_memory_64(cpu, va, 0xA1B2C3D4E5F60718ULL);
+        }
+        bool faulted = nd500_trap_occurred() || cpu->instr_aborted;
+        bool clean = true;
+        for (uint32_t o = c[k].off; o < NBPG; o++) {
+            if (phys_read8(m, PHYS(PFN_PAGE0) + o) != 0) clean = false;
+        }
+        char name[96], d[96];
+        snprintf(name, sizeof name, "%s at offset 0x%03X: trap, nothing stored", c[k].name, c[k].off);
+        snprintf(d, sizeof d, "trap %d, first page %s", faulted, clean ? "unchanged" : "CHANGED");
+        test_result(name, faulted && clean, d);
+        cpu->instr_aborted = 0;
+        nd500_trap_clear();
+    }
+    map_page(cpu, 1, PFN_PAGE1);
+}
+
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
@@ -485,6 +562,8 @@ int main(int argc, char* argv[]) {
     test_straddle_domain_variants(&m, &cpu);
     test_straddle_64(&m, &cpu);
     test_regression_ndix_uarea_shape(&m, &cpu);
+    test_indirect_pointer(&m, &cpu);
+    test_second_page_missing(&m, &cpu);
 
     nd500_mmu_disable(&cpu);
     nd500_machine_free(&m);
