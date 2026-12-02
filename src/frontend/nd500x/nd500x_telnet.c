@@ -18,6 +18,7 @@
  */
 
 #include "nd500x_telnet.h"
+#include <ndmon/mon_terminal_state.h>
 #include "nd500x_shell.h"
 
 #include <stdio.h>
@@ -414,6 +415,7 @@ int nd500x_telnet_readline(char* out, int len) {
             if (n > 0) { n--; if (g_echo) nd500x_telnet_write("\b \b"); }
             continue;
         }
+        c = mon_terminal_in_byte(NULL, (uint8_t)c);   /* capital letters (52B): the shell's session is the console's */
         if (c >= 32 && n < len - 1) {
             out[n++] = (char)c;
             unsigned char ec = (unsigned char)c;  /* echo */

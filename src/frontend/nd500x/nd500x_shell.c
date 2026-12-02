@@ -751,7 +751,7 @@ static int telnet_log_in(void) {
             at = MON_LOGIN_MORE;
             continue;
         }
-        at = mon_login_byte(&l, (uint8_t)c);
+        at = mon_login_byte(&l, mon_terminal_in_byte(mon_session(), (uint8_t)c));
         if (at != MON_LOGIN_CHECK) continue;
         const int known = mon_password_read(l.user, &v, NULL, 0) == MON_PASSWORD_OK;
         const int rc = known ? mon_password_check(l.password, &v) : MON_PASSWORD_WRONG;
@@ -1238,6 +1238,13 @@ static char* shell_readline(const char* prompt) {
 #endif
 }
 
+/* Output of a program to another terminal than its own (ndmonlib mon_set_terminal_output): the shell has
+ * one terminal, the console; no other has a window, and the bytes are shown nowhere, as on lane 2 at a
+ * terminal nobody is connected to (nd-lang probe GTOT, 44B). */
+static void shell_terminal_output(void* host, uint16_t terminal_no, const uint8_t* bytes, size_t count) {
+    (void)host; (void)terminal_no; (void)bytes; (void)count;
+}
+
 int nd500x_shell_run(Nd500Machine* machine, Nd500Cpu* cpu, const char* script_path,
                      int telnet_port) {
     g_machine = machine;
@@ -1256,6 +1263,7 @@ int nd500x_shell_run(Nd500Machine* machine, Nd500Cpu* cpu, const char* script_pa
      * (CREATE-FILE, measured with nd-lang probes MC41 to MC44); any other command stops
      * the program by name (ndmonlib mon_command.h). */
     mon_set_call_command(shell_call_command);
+    mon_set_terminal_output(shell_terminal_output, NULL);
 
     /* ND500X_MONLOG=1 enables MON-call tracing to stderr (debugging the shell)
      * and keeps the emulator's informational output; otherwise the shell runs
