@@ -445,6 +445,7 @@ static int shell_execute_command(void* cpu_v, void* machine_v, const char* dom_p
  * SINTRAN passes this to the program via the command buffer (MON 12B SETCM);
  * NC and other tools read their arguments (e.g. the source file) from it. */
 static void run_staged(const char* name, const char* args);
+static void shell_give_back_ahead(void);
 
 static void run_domain(const char* name, const char* args) {
     char path[1024], why[512];
@@ -511,7 +512,7 @@ static void run_staged(const char* name, const char* args) {
      * (CHECK/GENERATE-CODE/EXIT...) from the same script stream, not the tty. */
     if (g_mode_active)     { /* keep g_mode_console */ }
     else if (g_use_telnet) mon_file_table_set_console(nd500x_telnet_console());
-    else                   mon_install_stdio_console();
+    else                   { mon_install_stdio_console(); shell_give_back_ahead(); }
 
     Nd500RunResult res;
     (void)nd500_run_execute(&req, &res);
@@ -1024,6 +1025,20 @@ static void cmd_mode(int argc, char** argv) {
  * COMMAND OR DOMAIN. */
 static char   g_shell_ahead[8192];
 static size_t g_shell_ahead_len = 0;
+
+/* The bytes after the command line that started a program: on SINTRAN III they stay in the
+ * terminal's input buffer and the program reads them. They go back to ndmonlib's stdio console
+ * before the program runs. Without this, after a program that had read every byte waiting
+ * (the ND Linker asks how many wait), the next program found the input at its end and its
+ * first terminal read gave 316B, TERMINAL LINE IS NOT CONNECTED, while the shell still held
+ * the line typed for it (a FORTRAN program run after LINKER-B01, nd-lang
+ * docs/measurements/fortran500-2026-12-02.md). */
+static void shell_give_back_ahead(void) {
+    if (g_shell_ahead_len == 0) return;
+    size_t n = mon_console_give_back_readahead(g_shell_ahead, g_shell_ahead_len);
+    memmove(g_shell_ahead, g_shell_ahead + n, g_shell_ahead_len - n);
+    g_shell_ahead_len -= n;
+}
 
 static void shell_take_readahead(void) {
     g_shell_ahead_len += mon_console_take_readahead(g_shell_ahead + g_shell_ahead_len,

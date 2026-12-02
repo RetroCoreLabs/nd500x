@@ -795,6 +795,18 @@ if(TARGET nd500x AND EXISTS ${ND500X_CPU_STAT_DOM} AND EXISTS ${_cpustat_root}/U
     set_tests_properties(shell_typeahead PROPERTIES TIMEOUT 90)
 endif()
 
+# The same root's SYSTEM folder with the real LINKER-B01:DOM (ND Linker B01, not in this
+# repository): the bytes after a command line reach the program it starts, also after a
+# program that read every byte waiting. Skipped when the linker is not there.
+if(TARGET nd500x AND EXISTS ${_cpustat_dir}/LINKER-B01.DOM AND EXISTS ${_cpustat_root}/USERS.JSON)
+    add_test(NAME shell_typeahead_linker
+             COMMAND ${CMAKE_COMMAND} -DND500X=$<TARGET_FILE:nd500x>
+                     -DSYSTEM=${_cpustat_dir}
+                     -DUSERS=${_cpustat_root}/USERS.JSON
+                     -DWORK=${CMAKE_BINARY_DIR}/shell_typeahead_linker
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_typeahead_linker.cmake)
+    set_tests_properties(shell_typeahead_linker PROPERTIES TIMEOUT 90)
+endif()
 # nd500_run linked from a parent project, the debugger off, with no link group (sintranx's
 # use): configures and builds test/link_subproject in a build folder of its own, then runs it.
 # A full build of nd500x and ndmonlib, so it takes a while.
