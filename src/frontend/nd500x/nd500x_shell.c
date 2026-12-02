@@ -43,6 +43,8 @@
 #include <fcntl.h>
 /* Cooked/raw terminal handling, portable: termios does not exist on Windows. */
 #include "nd_tty.h"
+#include <ndmon/mon_login.h>
+#include <ndmon/mon_clock.h>
 
 #ifdef _WIN32
 #  include <direct.h>      /* _mkdir */
@@ -586,6 +588,10 @@ static void cmd_help(int argc, char** argv);
 static void cmd_login(int argc, char** argv);
 static void cmd_logout(int argc, char** argv);
 static void cmd_exit(int argc, char** argv);
+static void cmd_who_is_on(int argc, char** argv);
+static void cmd_enter(int argc, char** argv);
+static void cmd_change_password(int argc, char** argv);
+static void cmd_clear_password(int argc, char** argv);
 static void cmd_list_files(int argc, char** argv);
 static void cmd_set_term(int argc, char** argv);
 static void cmd_get_term(int argc, char** argv);
@@ -611,6 +617,10 @@ static const struct {
     { "HELP",             cmd_help,           0, "HELP [<command>] - list commands" },
     { "LOGIN",            cmd_login,          0, "LOGIN <user> - log in (nd500x convenience)" },
     { "LOGOUT",           cmd_logout,         1, "LOGOUT - end the session" },
+    { "WHO-IS-ON",        cmd_who_is_on,      1, "WHO-IS-ON - the users logged in" },
+    { "ENTER",            cmd_enter,          1, "ENTER - nothing while a user is logged in, as SINTRAN III" },
+    { "CHANGE-PASSWORD",  cmd_change_password,1, "CHANGE-PASSWORD [<old>,<new>] - the own password" },
+    { "CLEAR-PASSWORD",   cmd_clear_password, 1, "CLEAR-PASSWORD <user> - user SYSTEM only" },
     { "EXIT",             cmd_exit,           0, "EXIT - leave the emulator" },
     { "LIST-FILES",       cmd_list_files,     1, "LIST-FILES <file name>,TERMINAL - list files" },
     { "SET-TERMINAL-TYPE",cmd_set_term,       0, "SET-TERMINAL-TYPE [<term>],<type> - set type; with no type, lists types from the VTM" },
@@ -647,6 +657,10 @@ static void cmd_help(int argc, char** argv) {
     printf("Type a domain name to run it (RECOVER-DOMAIN). Commands may be abbreviated.\n");
 }
 
+/* The text after the command name on the line being run (dispatch sets it). */
+static const char* g_cmd_tail = "";
+static ConsoleIO g_cmd_console;
+
 static void cmd_login(int argc, char** argv) {
     const char* user = (argc >= 2) ? argv[1] : "SYSTEM";
     mon_config_set_current_user(user);          /* uppercases like SINTRAN */
@@ -660,10 +674,15 @@ static void cmd_logout(int argc, char** argv) {
     g_logged_in = 0;
     /* The log-out as SINTRAN III does it to the terminal's scratch file: cleared when this
      * log-in wrote it (ndmonlib mon_session_logout, measured on lane 2). */
-    mon_session_logout();
-    mon_config_set_current_user("SYSTEM");
+    {
+        char why[64];
+        ConsoleIO* prev = mon_file_table_get_console();
+        mon_file_table_set_console(&g_cmd_console);
+        (void)mon_command_logout(g_cmd_tail, why, sizeof why);
+        mon_file_table_set_console(prev);
+        fflush(stdout);
+    }
     mon_vtm_invalidate();
-    printf("-- EXIT --\n");
 }
 
 static void cmd_exit(int argc, char** argv) {
@@ -681,9 +700,6 @@ static void host_to_sintran_name(const char* host, char* out, size_t n) {
     char* dot = strrchr(out, '.');
     if (dot) *dot = ':';
 }
-
-/* The text after the command name on the line being run (dispatch sets it). */
-static const char* g_cmd_tail = "";
 
 /* The console of a command ndmonlib carries out from the shell: its bytes go to the shell's
  * own output (the telnet client's, or stdout) as they are (SINTRAN's CR LF line ends). */
@@ -761,6 +777,137 @@ static void run_mon_command(const char* name, int (*fn)(const char*, char*, size
         }
         free(ans);
     }
+}
+
+static void cmd_who_is_on(int argc, char** argv) {
+    (void)argc; (void)argv;
+    run_mon_command("WHO-IS-ON", mon_command_who_is_on, NULL);
+}
+
+static void cmd_enter(int argc, char** argv) {
+    (void)argc; (void)argv;
+    run_mon_command("ENTER", mon_command_enter, NULL);
+}
+
+static void cmd_clear_password(int argc, char** argv) {
+    (void)argc; (void)argv;
+    char why[300], params[256];
+    snprintf(params, sizeof params, "%s", g_cmd_tail);
+    for (int asked = 0; asked < 2; asked++) {
+        ConsoleIO* prev = mon_file_table_get_console();
+        mon_file_table_set_console(&g_cmd_console);
+        const int r = mon_command_clear_password(params, why, sizeof why);
+        mon_file_table_set_console(prev);
+        fflush(stdout);
+        if (r == MON_COMMAND_DONE) return;
+        if (r != MON_COMMAND_ASK || asked) { printf("CLEAR-PASSWORD: not carried out (%s)\n", why); return; }
+        char* ans = shell_answer(why);
+        if (!ans) return;
+        snprintf(params, sizeof params, "%s", ans);
+        free(ans);
+    }
+}
+
+/* The answer to a password question: not echoed. NULL: the line is gone. */
+static char* shell_secret(const char* prompt) {
+    if (g_mode_active) return shell_answer(prompt);
+    if (g_use_telnet) {
+        nd500x_telnet_echo(0);
+        char* s = shell_readline(prompt);
+        nd500x_telnet_echo(1);
+        return s;
+    }
+    if (!g_have_cooked || !nd_tty_stdin_is_terminal()) return shell_readline(prompt);
+    char line[256];
+    size_t n = 0;
+    sh_puts(prompt);
+    if (nd_tty_set_raw(&g_cooked_termios, 1) != 0) return NULL;
+    for (;;) {
+        char c;
+        if (!shell_goes_on() || nd_tty_read(&c, 1) != 1) { n = sizeof line; break; }
+        if (c == '\r' || c == '\n') break;
+        if (n < sizeof line - 1) line[n++] = c;
+    }
+    nd_tty_restore(&g_cooked_termios);
+    sh_puts("\n");
+    if (n >= sizeof line) return NULL;
+    line[n] = '\0';
+    char* s = strdup(line);
+    mon_password_wipe(line, sizeof line);
+    return s;
+}
+
+static void cmd_change_password(int argc, char** argv) {
+    (void)argc; (void)argv;
+    MonPasswordJob job;
+    char why[300] = "";
+    char* answer[2] = { NULL, NULL };
+    int asked = 0, r;
+    for (;;) {
+        r = mon_command_change_password(g_cmd_tail, answer[0], answer[1], &job, why, sizeof why);
+        if (r != MON_COMMAND_ASK || asked >= 2) break;
+        asked++;
+        const int k = strncmp(why, "OLD", 3) == 0 ? 0 : 1;
+        answer[k] = shell_secret(why);
+        if (!answer[k]) break;
+    }
+    if (r == MON_COMMAND_CHECK) {
+        ConsoleIO* prev = mon_file_table_get_console();
+        mon_command_password_work(&job);
+        mon_file_table_set_console(&g_cmd_console);
+        r = mon_command_password_done(&job, why, sizeof why);
+        mon_file_table_set_console(prev);
+        fflush(stdout);
+    }
+    if (r == MON_COMMAND_NOT_SUPPORTED) printf("CHANGE-PASSWORD: not carried out (%s)\n", why);
+    for (int k = 0; k < 2; k++) {
+        if (answer[k]) mon_password_wipe(answer[k], strlen(answer[k]));
+        free(answer[k]);
+    }
+}
+
+/* The log-in of the telnet line after a LOGOUT (ndmonlib mon_login.h). 0: the line is gone. */
+static int telnet_log_in(void) {
+    MonLogIn l;
+    MonPasswordValues v;
+    ConsoleIO* prev = mon_file_table_get_console();
+    int at = MON_LOGIN_ABORTED, left = 15000, after_cr = 0;
+    mon_file_table_set_console(&g_cmd_console);
+    while (at != MON_LOGIN_IN && shell_goes_on()) {
+        const int step = 100;
+        int c = nd500x_telnet_read_byte(step);
+        if (c == -1) break;
+        if (c == -2) {
+            if (at != MON_LOGIN_ABORTED && (left -= step) <= 0) {
+                left = 15000;
+                at = mon_login_tick(&l);
+            }
+            continue;
+        }
+        if (after_cr && (c == '\n' || c == 0)) { after_cr = 0; continue; }
+        after_cr = (c == '\r');
+        if (at == MON_LOGIN_ABORTED) {            /* a free line: ESCAPE only */
+            if (c != 27) continue;
+            mon_login_begin(&l, mon_session());
+            left = 15000;
+            at = MON_LOGIN_MORE;
+            continue;
+        }
+        at = mon_login_byte(&l, (uint8_t)c);
+        if (at != MON_LOGIN_CHECK) continue;
+        const int known = mon_password_read(l.user, &v, NULL, 0) == MON_PASSWORD_OK;
+        const int rc = known ? mon_password_check(l.password, &v) : MON_PASSWORD_WRONG;
+        const bool right = rc == MON_PASSWORD_OK || rc == MON_PASSWORD_WORD_ONLY ||
+                           rc == MON_PASSWORD_WORD_DIFFERS;
+        mon_password_wipe(&v, sizeof v);
+        if (!right) mon_clock_hold((int64_t)mon_login_delay_ms(&l));
+        at = mon_login_done(&l, right);
+    }
+    mon_file_table_set_console(prev);
+    if (at != MON_LOGIN_IN) return 0;
+    mon_vtm_invalidate();
+    g_logged_in = 1;
+    return 1;
 }
 
 /* LIST-FILES <file name>,<output file>, as SINTRAN III does it (ndmonlib
@@ -1317,6 +1464,9 @@ int nd500x_shell_run(Nd500Machine* machine, Nd500Cpu* cpu, const char* script_pa
     }
 
     while (shell_goes_on()) {
+        char any[64];
+        /* With no users named in USERS.JSON nobody could log in: LOGIN, as before. */
+        if (!g_logged_in && g_use_telnet && mon_config_get_user_at(0, any, sizeof any) && !telnet_log_in()) break;
         char* line = shell_readline("@");
         if (!line) break;                 /* EOF */
         dispatch(line);

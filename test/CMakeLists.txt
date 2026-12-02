@@ -853,6 +853,10 @@ if(TARGET nd500x AND UNIX)
                              $<TARGET_FILE:nd500x>)
             set_tests_properties(shell_hangup PROPERTIES TIMEOUT 90)
         endif()
+        add_test(NAME shell_login
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shell_login.py
+                         $<TARGET_FILE:nd500x>)
+        set_tests_properties(shell_login PROPERTIES TIMEOUT 300)
         add_test(NAME shell_telnet_output
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shell_telnet_output.py
                          $<TARGET_FILE:nd500x> ${CMAKE_BINARY_DIR}/shell_telnet_output)

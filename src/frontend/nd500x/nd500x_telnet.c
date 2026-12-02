@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <time.h>
 #include "net_compat.h"
 
 /* Telnet protocol (RFC 854/855) - same constants as nd100x telnetserver.c. */
@@ -325,6 +326,29 @@ void nd500x_telnet_write(const char* s) {
     for (const char* p = s; *p; p++) tel_write_char(NULL, (unsigned char)*p);
 }
 
+static int g_echo = 1;
+
+void nd500x_telnet_echo(int on) { g_echo = on; }
+
+int nd500x_telnet_read_byte(int ms) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += ms / 1000;
+    until.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    pthread_mutex_lock(&g_in_mtx);
+    int late = 0;
+    while (g_in_tail == g_in_head && g_connected && !g_shutdown && !late)
+        late = pthread_cond_timedwait(&g_in_cond, &g_in_mtx, &until) != 0;
+    int r = late ? -2 : -1;
+    if (g_in_tail != g_in_head) {
+        r = g_in[g_in_tail];
+        g_in_tail = (g_in_tail + 1) % INBUF_SIZE;
+    }
+    pthread_mutex_unlock(&g_in_mtx);
+    return r;
+}
+
 int nd500x_telnet_readline(char* out, int len) {
     /* Drop an LF that pairs with the CR we just returned on (CR LF from the
      * client is ONE Enter); persists across calls since each call is one line. */
@@ -369,13 +393,13 @@ int nd500x_telnet_readline(char* out, int len) {
             return n;                          /* even n==0: empty Enter -> new line */
         }
         if (c == 8 || c == 127) {              /* backspace / DEL */
-            if (n > 0) { n--; nd500x_telnet_write("\b \b"); }
+            if (n > 0) { n--; if (g_echo) nd500x_telnet_write("\b \b"); }
             continue;
         }
         if (c >= 32 && n < len - 1) {
             out[n++] = (char)c;
             unsigned char ec = (unsigned char)c;  /* echo */
-            sock_send(&ec, 1);
+            if (g_echo) sock_send(&ec, 1);
         }
     }
 }

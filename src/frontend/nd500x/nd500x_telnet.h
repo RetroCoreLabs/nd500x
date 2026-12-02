@@ -37,6 +37,10 @@ ConsoleIO* nd500x_telnet_console(void);
 
 /* Line I/O for the shell REPL over the telnet connection. */
 void nd500x_telnet_write(const char* s);              /* send string (LF->CRLF) */
+void nd500x_telnet_echo(int on);                      /* readline echoes what is typed (on at start) */
 int  nd500x_telnet_readline(char* buf, int len);      /* read a line; -1 on disconnect */
+
+/* The next byte, waiting at most ms; -1: the client is gone, -2: nothing came. */
+int  nd500x_telnet_read_byte(int ms);
 
 #endif /* ND500X_TELNET_H */
