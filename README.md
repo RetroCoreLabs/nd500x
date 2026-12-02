@@ -413,7 +413,9 @@ type `HELP` for the list):
 | Command | Purpose |
 |---------|---------|
 | `LOGIN <user>` | Log in (simplified; switches the current user) |
-| `LOGOUT` | End the session |
+| `LOGOUT` | Log out (date line, `--EXIT--`); a telnet line then answers ESCAPE with the log-in, when `USERS.JSON` names users |
+| `WHO-IS-ON`, `ENTER` | The users logged in; `ENTER` at `@` does nothing |
+| `CHANGE-PASSWORD`, `CLEAR-PASSWORD` | The passwords of `USERS.JSON` (ndmonlib `docs/users-json.md`) |
 | `RECOVER-DOMAIN <name>` / `<name>` | Load and run a DOM by name |
 | `LIST-FILES` | List files in the current user's and SYSTEM's directories |
 | `SET-TERMINAL-TYPE [<term>],<type>` | Set the terminal type; with no type, lists the types defined in the system's `.VTM` file |
