@@ -20,9 +20,22 @@ execute_process(COMMAND "${ND500X}" --monitor --config "${WORK}/nd500x.ini"
                 TIMEOUT 60)
 file(REMOVE "${WORK}/SYSTEM")
 file(REMOVE_RECURSE "${WORK}")
-string(REGEX MATCHALL "program exited \\(107060 instructions\\)" ends "${out}")
-list(LENGTH ends n)
-if(NOT n EQUAL 2)
+# What is checked is what the typed-ahead bytes do, not an instruction count: the linker
+# prints the date and time on its banner, so its count moves with the host clock (measured
+# with ND500X_PIN_CLOCK: 107060 on 2 December 1996 12:00, 107046 on 3 December 00:00,
+# 107075 on 15 January 1990 12:00).
+# Each LINKER-B01 must read its EXIT from the typed-ahead input (the linker echoes the
+# command after its NDL(ADV): prompt) and end normally; neither may see the input ended.
+# The linker's screen escapes hold ';', CMake's list separator: replace it before matching.
+string(REPLACE ";" "," out "${out}")
+# The linker echoes the command it read after a cursor move (ESC [ 6 ; 11 H) and ends the
+# line; execute_process gives that line end as LF alone. "HEXIT\n" is that echo.
+string(REGEX MATCHALL "HEXIT\n" exits "${out}")
+list(LENGTH exits nexit)
+string(REGEX MATCHALL "-- program exited \\([0-9]+ instructions\\) --" ends "${out}")
+list(LENGTH ends nend)
+string(FIND "${out}" "NOT CONNECTED" notconn)
+if(NOT nexit EQUAL 2 OR NOT nend EQUAL 2 OR NOT notconn EQUAL -1)
     string(SUBSTRING "${out}" 0 3000 head)
-    message(FATAL_ERROR "want both LINKER-B01 runs to end at EXIT (107060 instructions each), got ${n}:\n${head}")
+    message(FATAL_ERROR "want both LINKER-B01 runs to read EXIT and end, got ${nexit} EXIT read, ${nend} ends, NOT CONNECTED at ${notconn}:\n${head}")
 endif()
