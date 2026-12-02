@@ -226,6 +226,69 @@ static void tables(MonDump *d, Nd500Cpu *cpu)
     (void)mon_dump_binary(d, "MAP ", 1, out, n);
 }
 
+/* An index page, space 'T' (its physical page number is the virtual one too). 1 when the size
+ * limit is reached, 0 also for a page outside the memory. */
+static int index_page(MonDump *d, Nd500Cpu *cpu, uint32_t page)
+{
+    if (page >= cpu->machine->memory_size >> PGSHIFT)
+    {
+        return 0;
+    }
+    return mon_dump_page(d, 'T', page, page, &cpu->machine->memory[page << PGSHIFT]) != 0;
+}
+
+/* The index pages of one segment table entry (ND-05.009.4 4.3: one level, or two). */
+static int index_pages_of(MonDump *d, Nd500Cpu *cpu, const PhysicalSegmentTableEntry *e)
+{
+    if (e->index_mode != PS_ASI && e->index_mode != PS_ADI)
+    {
+        return 0;
+    }
+    if (index_page(d, cpu, e->physical_pfn))
+    {
+        return 1;
+    }
+    if (e->index_mode == PS_ASI || e->physical_pfn >= cpu->machine->memory_size >> PGSHIFT)
+    {
+        return 0;
+    }
+    for (uint32_t i = 0; i < NBPG / 4u; i++)
+    {
+        const PageTableEntry l1 = nd500_mmu_read_pte(cpu, (e->physical_pfn << PGSHIFT) + i * 4u);
+        if (l1.valid && index_page(d, cpu, l1.physical_pfn))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The index pages of every segment MAP names: without them the virtual addresses of a dump
+ * cannot be translated the way the CPU did (protection of a page included). */
+static int index_pages(MonDump *d, Nd500Cpu *cpu)
+{
+    if (!cpu->mmu || !cpu->mmu->pst || !cpu->mmu->pcb_table)
+    {
+        return 0;
+    }
+    const ProcessControlBlock *pcb = &cpu->mmu->pcb_table[(uint8_t)cpu->CED];
+    for (uint32_t s = 0; s < MAXSEG; s++)
+    {
+        const uint16_t program = pcb->program_capabilities[s];
+        const uint16_t data = pcb->data_capabilities[s];
+        if (program != 0 && (program & PC_TYP) != PC_IND &&
+            index_pages_of(d, cpu, &cpu->mmu->pst[program & PC_PSN]))
+        {
+            return 1;
+        }
+        if (data != 0 && index_pages_of(d, cpu, &cpu->mmu->pst[data & PC_PSN]))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void memory(MonDump *d, Nd500Cpu *cpu, uint32_t at)
 {
     const uint8_t ced = (uint8_t)cpu->CED;
@@ -244,6 +307,10 @@ static void memory(MonDump *d, Nd500Cpu *cpu, uint32_t at)
         {
             return;
         }
+    }
+    if (index_pages(d, cpu))
+    {
+        return;
     }
     if (space_pages(d, cpu, 'D', ced, 0) || space_pages(d, cpu, 'P', ced, 1))
     {

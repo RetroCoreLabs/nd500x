@@ -187,5 +187,6 @@ a host that keeps the SINTRAN state on one thread answers its other sessions bet
 `MAP`, version 1: 8 bytes an entry, high byte first: a letter, the domain, 2 bytes, 4 bytes. `P` and `D`:
 a program or data capability that is not 0 (segment, value). `S`: the physical segment table entry the one
 before names (number; index mode in the top two bits, then the physical page). Spaces in `MEM`: `P` and
-`D` of the running domain, `p` and `d` of the alternative domain when it is another one; pages of 2,048
-bytes. `LAST` holds at most 256 addresses.
+`D` of the running domain, `p` and `d` of the alternative domain when it is another one, `T` the index pages
+of the segments `MAP` names (by physical page number, one or two levels); pages of 2,048 bytes. The index
+pages of the alternative domain are not taken, as `MAP` holds the running domain only. `LAST` holds at most 256 addresses.

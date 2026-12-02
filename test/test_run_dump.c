@@ -343,6 +343,75 @@ static void no_row(const char *program, volatile int *stop, Nd500RunEnd want)
     check(end == want && !res.dump.name[0] && !res.dump.why[0] && dumps() == before, what);
 }
 
+static uint32_t get32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+/* The bytes of an index page (space 'T') of the dump, or NULL. A page of zeros is given as one. */
+static const uint8_t *index_page(const MonDumpBlock *mem, uint32_t page)
+{
+    static const uint8_t zeros[NBPG];
+    const uint8_t *data = NULL;
+    uint32_t bytes = 0;
+    bool zero = false;
+    if (mon_dump_memory_page(mem, 'T', page, &data, &bytes, &zero) != 1 || bytes != NBPG)
+    {
+        return NULL;
+    }
+    return zero ? zeros : data;
+}
+
+/* From the dump alone, as a reader does it: every index page the segment table entries of MAP
+ * name is there, and the second level's too. */
+static void index_pages(void)
+{
+    Nd500RunResult res;
+    MonDump *d = NULL;
+    MonDumpResult out;
+    MonDumpFile file;
+    MonDumpBlock map;
+    MonDumpBlock mem;
+    char why[200];
+    size_t n = 0;
+    int pages = 0;
+    int missing = 0;
+    (void)run("BIG", 1000, NULL, 0, &res, &d, PLAIN);
+    check(d && mon_dump_begin(d, &g_session, &out) == 0 && mon_dump_assemble(d, &out) == 0,
+          "a dump of BIG");
+    const uint8_t *p = mon_dump_bytes(d, &n);
+    const int found = mon_dump_file_open(&file, p, n, why, sizeof why) == 0 &&
+                      mon_dump_file_find(&file, "MAP ", &map, why, sizeof why) == 1 &&
+                      mon_dump_file_find(&file, "MEM ", &mem, why, sizeof why) == 1;
+    check(found, "its MAP and MEM blocks");
+    for (uint32_t at = 0; found && at + 8u <= map.length; at += 8u)
+    {
+        const uint32_t v = get32(&map.data[at + 4u]);
+        const uint32_t mode = v >> 30;
+        if (map.data[at] != 'S' || (mode != PS_ASI && mode != PS_ADI))
+        {
+            continue;
+        }
+        const uint8_t *first = index_page(&mem, v & 0x3FFFFFFFu);
+        pages++;
+        missing += first == NULL;
+        for (uint32_t i = 0; first && mode == PS_ADI && i < NBPG / 4u; i++)
+        {
+            /* the page is the low 30 bits, 0 is no page (nd500_mmu_read_pte) */
+            const uint32_t l1 = get32(&first[i * 4u]) & 0x3FFFFFFFu;
+            if (l1 != 0)
+            {
+                pages++;
+                missing += index_page(&mem, l1) == NULL;
+            }
+        }
+    }
+    printf("  %d index pages, %d not in the dump\n", pages, missing);
+    check(pages > 0 && missing == 0, "the index pages are in the dump");
+    mon_dump_end(d, &out);
+    mon_dump_free(d);
+}
+
 static void any_state(const char *what, Extra extra, const char *line)
 {
     Nd500RunResult res;
@@ -439,6 +508,7 @@ int main(void)
           "a user that does not exist: no dump, the reason, the same end and text");
     (void)snprintf(g_session.user, sizeof g_session.user, "RONNY");
 
+    index_pages();
     any_state("B and the registers outside memory", BAD_B, "cannot be read");
     any_state("a chain of frames that comes back", CHAIN_LOOPS, "the chain comes back to B=1000000400B");
     any_state("page tables that are bad", BAD_TABLES, "there is no memory at that program address");
