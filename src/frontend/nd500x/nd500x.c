@@ -43,6 +43,7 @@
 #include "nd500_dom.h"
 #include "nd500_mon_glue.h"   /* the CPU's monitor calls through ndmonlib */
 #include "nd500_run.h"        /* nd500_run_machine_start: the machine and CPU */
+#include "nd500_dump_load.h"  /* --dump */
 
 static void print_usage(const char* prog) {
     printf("ND-500 Emulator - nd500x\n\n");
@@ -80,6 +81,8 @@ static void print_usage(const char* prog) {
     printf("                           and disassembly operands are decimal by default\n");
     printf("  --run                    Run program (exit on MON 0B or error)\n");
     printf("  --dap [port]             Start DAP server (default port 4500) and wait for client\n");
+    printf("  --dump <file>            Load the dump of an ended ND-500 program (NAME-001.DUMP) and serve it\n");
+    printf("                           to a debugger (--dap, port 4500 when not given); nothing runs\n");
     printf("  --dap-wait               With --dap: run nothing until a client sent configurationDone\n");
     printf("  --max-steps <n>          Maximum instructions to execute (default: unlimited)\n");
     printf("  --fault-limit <n>        Shell: end a program after n fatal traps without progress\n");
@@ -276,6 +279,50 @@ static int ndix_autoboot_run(Nd500Machine* m, const char* cmd, void* ctx) {
     return nd500_cmd_execute(m, cmd, (CmdContext*)ctx);
 }
 
+/* --dump: a machine of its own, filled from the dump, and the DAP server on it until the process is
+ * stopped. The exit code. */
+static int serve_dump(const char* path, int port) {
+#ifdef DAP_ENABLED
+    static Nd500Machine dm;
+    static Nd500Cpu dcpu;
+    static Nd500LoadedDump dump;
+    char why[400];
+    nd500_run_machine_start(&dm, &dcpu, NULL, ND500_RUN_MACHINE_MEMORY);
+    if (nd500_dump_load(path, &dm, &dump, why, sizeof why) != 0) {
+        fprintf(stderr, "nd500x: %s: %s\n", path, why);
+        nd500_run_machine_stop(&dm, &dcpu);
+        return 1;
+    }
+    printf("Dump of %s: %s%s", dump.program, dump.text,
+           dump.text[0] && dump.text[strlen(dump.text) - 1] == '\n' ? "" : "\n");
+    if (dump.cut) printf("Not all of its memory is in the dump (its size limit)\n");
+    volatile const int* stop = mon_console_stop_flag();   /* the terminal closed, Ctrl-C */
+    int r = 0;
+    if (nd500_dap_add_dump(&dm, 1, dump.program, dump.text, nd500_dump_has_page, &dump) != 0 ||
+        nd500_dap_start(NULL, port) != 0) {
+        printf("Failed to start DAP server on port %d\n", port);
+        r = 1;
+    } else {
+        printf("DAP server listening on port %d\n", port);
+        fflush(stdout);
+        while (nd500_dap_is_active() && !*stop) {
+            struct timespec ts = {0, 100000000}; /* 100ms */
+            nanosleep(&ts, NULL);
+        }
+        (void)nd500_dap_stop();
+    }
+    nd500_dap_remove_machine(&dm, 0);
+    nd500_dump_unload(&dump);
+    nd500_run_machine_stop(&dm, &dcpu);
+    return r;
+#else
+    (void)path;
+    (void)port;
+    printf("DAP not available (built without libdap)\n");
+    return 1;
+#endif
+}
+
 int main(int argc, char** argv) {
     /* No arguments: show the full usage rather than starting headless. */
     if (argc == 1) {
@@ -314,6 +361,7 @@ int main(int argc, char** argv) {
     uint64_t max_steps = 0;  /* 0 = unlimited */
     const char* trace_file_path = NULL;
     int dap_port = 0;  /* 0 = DAP server not requested */
+    const char* dump_path = NULL; /* --dump: the dump of an ended program, served to a debugger */
     int dap_wait = 0;  /* --dap-wait: wait for the client's configurationDone */
 
     /* Load a config file BEFORE parsing flags so command-line flags override it.
@@ -361,6 +409,9 @@ int main(int argc, char** argv) {
             ansi_flag = 1;
         } else if (strcmp(argv[i], "-noansi") == 0) {
             ansi_flag = -1;
+        } else if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc) {
+            dump_path = argv[++i];
+            if (dap_port <= 0) dap_port = 4500;
         } else if (strcmp(argv[i], "--dap-wait") == 0) {
             /* --dap PORT, and nothing runs until a client has attached and sent
              * configurationDone: its breakpoints are set before the first instruction */
@@ -523,6 +574,7 @@ int main(int argc, char** argv) {
      * up exactly as this does. */
     Nd500Machine machine;
     Nd500Cpu cpu;
+    if (dump_path) return serve_dump(dump_path, dap_port);
     nd500_run_machine_start(&machine, &cpu, NULL, ND500_RUN_MACHINE_MEMORY);
 
     /* Initialize SINTRAN MON call emulation */

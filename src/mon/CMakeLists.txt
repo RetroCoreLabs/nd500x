@@ -11,7 +11,7 @@ target_link_libraries(nd500_mon PUBLIC nd500_cpu nd500_machine mon)
 
 # nd500_run: run one :DOM to its end on a given console and session, as a
 # library call - for sintranx and for the nd500x shell (nd500_run.h).
-add_library(nd500_run nd500_run.c nd500_dump.c)
+add_library(nd500_run nd500_run.c nd500_dump.c nd500_dump_load.c)
 # the commit a dump names (VERS block); taken when CMake is run
 execute_process(COMMAND git -C ${CMAKE_CURRENT_LIST_DIR} describe --always --dirty
                 OUTPUT_VARIABLE _nd500x_commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)

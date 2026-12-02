@@ -185,12 +185,20 @@ the session's part and the writing are steps made through `mon_enter`: one to be
 a host that keeps the SINTRAN state on one thread answers its other sessions between two pieces
 (ctest `run_dump`).
 
-`MAP`, version 1: 8 bytes an entry, high byte first: a letter, the domain, 2 bytes, 4 bytes. `P` and `D`:
+`MAP`, version 2: 8 bytes an entry, high byte first: a letter, the domain, 2 bytes, 4 bytes. The first entry is `F`:
+in its value bit 0 the MMU is on for program, bit 1 for data, bit 2 the machine's own switch, bit 3 the guest's own
+tables are used (version 1 had no `F`). `P` and `D`:
 a program or data capability that is not 0 (segment, value). `S`: the physical segment table entry the one
 before names (number; index mode in the top two bits, then the physical page). Spaces in `MEM`: `P` and
 `D` of the running domain, `p` and `d` of the alternative domain when it is another one, `T` the index pages
 of the segments `MAP` names (by physical page number, one or two levels); pages of 2,048 bytes. The index
 pages of the alternative domain are not taken, as `MAP` holds the running domain only. `LAST` holds at most 256 addresses.
+
+Reading one back: `nd500_dump_load` (`src/mon/nd500_dump_load.h`) puts the pages, tables and registers of a dump
+into a fresh machine; nothing may run on it. It refuses by name: another kind of program, a file that is cut off or
+damaged, a `MAP` of version 1 (it does not say whether the MMU was on), and a machine on the guest's own tables.
+PC is the instruction that failed (`P`). `nd500_dump_has_page` says whether a physical page is in the dump.
+`nd500x --dump FILE [--dap PORT]` serves one to a debugger (`docs/DAP_INTEGRATION.md`; ctest `dap_dump`, `dump_dap`).
 
 ## Several programs in one process
 
@@ -206,3 +214,11 @@ own code that reads or writes a program's memory or registers outside them binds
 nd500_trap_bind(&cpu->trap); ...; nd500_trap_bind(before);`. A debug build stops when this is forgotten.
 `nd500_cpu_lock` and `nd500_cpu_set_external_driver` are one per machine. Translation caches belong to a memory
 (`Nd500MemoryShare`); CPUs that share one memory are made with `nd500_machine_init_shared`.
+
+**A debugger on one of several.** `nd500_dap_start(NULL, port)` starts the server, `nd500_dap_add_machine(m, number,
+name)` makes a program known, `nd500_dap_remove_machine(m, exit_code)` takes it away before its machine is freed (call it
+with no CPU lock held). The client names the number in its attach (`programContext`); breakpoints, hooks and steps are
+for that machine only, the others run on, and an attach to another one takes them back from the machine before.
+`nd500_dbg_pause` stops a machine driven by a run loop of its own: the loop calls `debugger_stop` as at a breakpoint,
+and the program goes on afterwards. `nd500_run_park(m, stop_flag)` can be that `debugger_stop`: it waits until the
+debugger lets the program go on (1) or the stop flag is set (0). Test: `run_many` cases `dap_attach` and `dap_pause`.

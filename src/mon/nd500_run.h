@@ -59,8 +59,9 @@ typedef struct Nd500RunRequest {
                                        * that hangs and is ended by somebody else).
                                        * A program that waits for input is woken by its console:
                                        * set the flag, then make the console's wait return. */
-    /* A breakpoint or watchpoint stop (a debugger is attached): return 1 to go on, 0 to end
-     * the run. NULL: the run ends there. Called with the CPU lock held once. */
+    /* A breakpoint or watchpoint stop, or a pause (a debugger is attached): return 1 to go on, 0
+     * to end the run. NULL: the run ends there (a pause: as ABORTED). Called without the CPU
+     * lock. nd500_run_park is what a host does here. */
     int  (*debugger_stop)(void* host);
     void* host;
     /* The CPU's monitor-call handler for the run. NULL: the nd500_mon glue with `session`,
@@ -160,6 +161,10 @@ Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd50
  * by the :DOM loader (ndlib_dom_loader.c) when nd500_run_place places a domain. */
 void nd500_run_machine_start(Nd500Machine* machine, Nd500Cpu* cpu, Nd500MonGlue* glue,
                              uint32_t mem_size);
+
+/* For debugger_stop: wait until a debugger's continue (1), or until *stop_flag is set (0, the run
+ * ends as ABORTED). stop_flag may be NULL. Holds no lock while it waits. */
+int nd500_run_park(Nd500Machine* machine, volatile int* stop_flag);
 
 /* Give back what nd500_run_machine_start took: the CPU's tables, then the machine's memory. */
 void nd500_run_machine_stop(Nd500Machine* machine, Nd500Cpu* cpu);

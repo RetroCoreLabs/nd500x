@@ -25,6 +25,20 @@ nd500> dap 4600     # explicit port
 With `--dap` the CPU does not start running until the client sends
 `continue` (or `launch` without `stopAtEntry`).
 
+## One of several programs
+
+A process with several programs makes each known by a number. The client chooses with the attach argument
+`programContext` (a number). Without it: the program attached to now, or the only one; with several the attach is
+refused and an output event lists them. nd500x itself has one, number 1.
+
+## A dump of an ended program
+
+`nd500x --dump FILE [--dap PORT]` reads an ND-500 dump into a fresh machine and serves it (port 4500 when none is given).
+After attach the `stopped` event has the reason `exception` and the stop text. Stack, scopes, variables, evaluate, memory
+reads and disassembly work; memory that is not in the dump cannot be read. Launch, continue, the steps, pause, restart,
+setVariable, writeMemory and consoleWrite are refused with a sentence, breakpoints are answered `verified: false`
+with it, and the capabilities do not offer them. Test: `test/dump_dap.py`, `test/test_dap_dump.c`.
+
 ## Architecture
 
 | Piece | Full path |

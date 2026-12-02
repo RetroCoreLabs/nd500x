@@ -444,15 +444,21 @@ static int shell_park_for_debugger(void) {
      * prints nothing: an ESCAPE here ends the run as ABORTED and run_staged prints the line. */
     int resume = 0;
     for (;;) {
-        if (g_machine->run_flag) { resume = 1; break; }
+        /* run_flag and stop_reason are the debugger's too, under the CPU lock */
+        nd500_cpu_lock(g_machine);
+        resume = g_machine->run_flag;
+        if (resume) g_machine->stop_reason = STOP_NONE;
+        nd500_cpu_unlock(g_machine);
+        if (resume) break;
         struct timespec ts = {0, 10000000}; /* 10ms */
         nanosleep(&ts, NULL);
         if (mon_console_poll_user_break()) {
+            nd500_cpu_lock(g_machine);
             g_machine->stop_reason = STOP_USER_REQUESTED;
+            nd500_cpu_unlock(g_machine);
             break;
         }
     }
-    if (resume) g_machine->stop_reason = STOP_NONE;
     return resume;
 #else
     return 0;

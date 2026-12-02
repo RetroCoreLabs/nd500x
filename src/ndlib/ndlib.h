@@ -54,6 +54,7 @@ void ndlib_symbols_list_by_type(uint8_t seg_type);
 
 /* Map file support (source-level debugging) */
 int ndlib_map_load(const char* map_path);
+void ndlib_map_clear(void);   /* no map: the debugger has gone to another program */
 const char* ndlib_symbols_file_for_addr(uint32_t addr);
 int ndlib_symbols_get_c_mapping(uint32_t addr, const char** out_file, int* out_line);
 int ndlib_symbols_get_s_mapping(uint32_t addr, const char** out_file, int* out_line);

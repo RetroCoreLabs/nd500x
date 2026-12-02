@@ -3,10 +3,12 @@
 # The shell on a telnet line: WHO-IS-ON, ENTER, CHANGE-PASSWORD, LOGOUT, and the log-in of the line
 # after it, with the texts of SINTRAN III VSX/500 L (nd-lang docs/measurements/log-in-out-2026-12-02.md
 # and sessions-2026-12-02.md, lane 2).
-#   shell_login.py <nd500x>
+#   shell_login.py <nd500x> [seconds one answer may take, 20]
 import os, re, shutil, socket, subprocess, sys, tempfile, time
 
 failed = 0
+# A password check takes 10 to 20 s in a ThreadSanitizer build, which gives a longer limit.
+limit = float(sys.argv[2]) if len(sys.argv) > 2 else 20.0
 
 def check(ok, what, got=b""):
     global failed
@@ -15,7 +17,7 @@ def check(ok, what, got=b""):
 
 class Line:
     def __init__(self, port):
-        end = time.time() + 20
+        end = time.time() + limit
         while True:
             try:
                 self.s = socket.create_connection(("127.0.0.1", port), 1)
@@ -26,7 +28,7 @@ class Line:
                 time.sleep(0.1)
         self.s.settimeout(0.1)
 
-    def do(self, text, until, limit=120):    # a password check takes 10 to 20 s in a ThreadSanitizer build
+    def do(self, text, until):
         """Types text and gives what comes, up to `until` at its end."""
         self.s.sendall(text)
         got = b""
@@ -79,11 +81,10 @@ def main():
         got = t.do(b"LOGOUT\r", b"--EXIT--\r\n")
         check(re.fullmatch(rb"LOGOUT\r\n \d\d\.\d\d\.\d\d     [ \d]\d [A-Z]+   \d{4}\r\n--EXIT--\r\n", got) is not None,
               "LOGOUT: the date line, --EXIT--", got)
-        got = t.do(b"WHO-IS-ON\r", b"\n", 1)
-        check(got == b"", "nothing but ESCAPE is answered on a free line", got)
-        got = t.do(b"\x1b", b"ENTER ")
+        # what is typed before the ESCAPE on a free line is not answered: the header is all that comes
+        got = t.do(b"WHO-IS-ON\r\x1b", b"ENTER ")
         check(re.fullmatch(rb"\r\n \d\d\.\d\d\.\d\d     [ \d]\d [A-Z]+   \d{4}\r\n SINTRAN III - VSX/500 L\r\n\r\nENTER ", got)
-              is not None, "ESCAPE: the header", got)
+              is not None, "nothing but ESCAPE is answered on a free line: the header", got)
         got = t.do(b"lane2\r", b"PASSWORD: ")
         check(got == b"lane2\r\nPASSWORD: ", "the name, PASSWORD", got)
         got = t.do(b"apple\r", b"ENTER ")
@@ -97,9 +98,9 @@ def main():
         check(got == b"\r\nOK\r\n@", "the right one", got)
         got = t.do(b"WHO-IS-ON\r", b"@")
         check(got == b"WHO-IS-ON\r\n\r\n===>      1  LANE2\r\n@", "WHO-IS-ON: the user logged in", got)
-        t.do(b"EXIT\r", b"never", 2)
+        t.do(b"EXIT\r", b"the line is closed")    # ends with the connection
         try:
-            check(p.wait(10) == 0, "EXIT")
+            check(p.wait(limit) == 0, "EXIT")
         except subprocess.TimeoutExpired:
             check(False, "EXIT")
             p.kill()

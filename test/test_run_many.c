@@ -30,6 +30,12 @@
 #include "../src/cpu/nd500_settings.h"
 #include "../src/cpu/nd500_tlb.h"
 #include "../src/ndlib/ndlib.h"
+#ifdef DAP_ENABLED
+#include <dap_server.h>
+#include <dap_server_cmds.h>
+#include "../src/debugger/debugger.h"
+#include "../src/machine/breakpoints.h"
+#endif
 #include <ndmon/mon.h>
 #include <ndmon/mon_config.h>
 #include <ndmon/mon_file_table.h>
@@ -247,6 +253,7 @@ typedef struct Slot
     volatile int stop;
     pthread_t thread;
     int done;
+    int parked; /* it stands in debugger_stop */
     int hold_after; /* its monitor call waits after the glue, before the CPU goes on */
 } Slot;
 
@@ -885,6 +892,181 @@ static void case_starts(void)
     check(nd500_mon_get_services() == nd500_mon_glue_services(), "two machine starts at once: the services are set");
 }
 
+#ifdef DAP_ENABLED
+/* ---- A debugger on one of two programs --------------------------------------------------- */
+
+static DAPServer *g_srv;
+
+/* The callback libdap calls for a request; the arguments are in current_command. */
+static int dap_request(DAPCommandType command)
+{
+    g_srv->current_command.type = command;
+    return g_srv->command_callbacks[command](g_srv);
+}
+
+static void dap_server_new(Nd500Machine *m)
+{
+    DAPServerConfig config;
+    memset(&config, 0, sizeof config);
+    config.transport.type = DAP_TRANSPORT_TCP;
+    config.transport.config.tcp.host = "localhost";
+    g_srv = dap_server_create(&config);
+    if (!g_srv || nd500_dap_bind(m, g_srv) != 0)
+    {
+        exit(1);
+    }
+    g_srv->is_running = true;
+    g_srv->debugger_state.program_context = -1;
+}
+
+static int dap_attach(int64_t number)
+{
+    g_srv->debugger_state.program_context = number;
+    return dap_request(DAP_CMD_ATTACH);
+}
+
+static int dap_breakpoint(uint32_t address, int count)
+{
+    InstructionBreakpointCommandContext *c = &g_srv->current_command.context.instruction_breakpoint;
+    uint32_t addresses[1] = {address};
+    DAPBreakpoint bp[1];
+    memset(c, 0, sizeof *c);
+    memset(bp, 0, sizeof bp);
+    c->breakpoint_count = count;
+    c->addresses = addresses;
+    c->breakpoints = bp;
+    const int r = dap_request(DAP_CMD_SET_INSTRUCTION_BREAKPOINTS);
+    const int verified = bp[0].verified;
+    free((void *)bp[0].message);
+    return r == 0 && (count == 0 || verified);
+}
+
+static uint64_t steps_of(Slot *s)
+{
+    nd500_cpu_lock(&s->machine);
+    const uint64_t n = s->cpu.instruction_count;
+    nd500_cpu_unlock(&s->machine);
+    return n;
+}
+/* It goes on within 20 seconds. */
+static int goes_on(Slot *s)
+{
+    const uint64_t before = steps_of(s);
+    for (int i = 0; i < 2000; i++)
+    {
+        if (steps_of(s) > before)
+        {
+            return 1;
+        }
+        usleep(10000);
+    }
+    return 0;
+}
+static int stands_still(Slot *s)
+{
+    const uint64_t before = steps_of(s);
+    usleep(100000);
+    return steps_of(s) == before;
+}
+static int wait_parked(Slot *s)
+{
+    for (int i = 0; i < 2000 && !__atomic_load_n(&s->parked, __ATOMIC_ACQUIRE); i++)
+    {
+        usleep(10000);
+    }
+    return __atomic_load_n(&s->parked, __ATOMIC_ACQUIRE);
+}
+
+static int slot_debugger_stop(void *host)
+{
+    Slot *s = (Slot *)host;
+    __atomic_store_n(&s->parked, 1, __ATOMIC_RELEASE);
+    const int go_on = nd500_run_park(&s->machine, &s->stop);
+    __atomic_store_n(&s->parked, 0, __ATOMIC_RELEASE);
+    return go_on;
+}
+static Slot *slot_debugged(const char *name)
+{
+    Slot *s = slot_new();
+    s->req.debugger_stop = slot_debugger_stop;
+    s->req.host = s;
+    check(slot_place(s, name), "the program is placed");
+    return s;
+}
+static void slot_end(Slot *s)
+{
+    __atomic_store_n(&s->stop, 1, __ATOMIC_RELEASE);
+    pthread_join(s->thread, NULL);
+}
+
+/* A pause stops the program where it is; a continue lets it go on. */
+static void case_dap_pause(void)
+{
+    Slot *s = slot_debugged("LOOP");
+    dap_server_new(&s->machine);
+    slot_thread(s);
+    check(goes_on(s), "the program runs");
+    check(dap_request(DAP_CMD_ATTACH) == 0 && dap_request(DAP_CMD_PAUSE) == 0, "attach and pause");
+    check(wait_parked(s) && stands_still(s) && !slot_wait_done(s, 0), "it is stopped, not ended");
+    check(dap_request(DAP_CMD_CONTINUE) == 0 && goes_on(s), "a continue lets it go on");
+    slot_end(s);
+    check(s->end == ND500_RUN_ABORTED, "the stop flag ends it");
+    slot_free(s);
+    dap_server_free(g_srv);
+}
+
+/* Two programs, the debugger attached to one by its number. */
+static void case_dap_attach(void)
+{
+    Slot *a = slot_debugged("LOOP");
+    Slot *b = slot_debugged("LOOP");
+    const uint32_t loop_at = a->placed.start;
+    dap_server_new(NULL);
+    check(dap_attach(-1) != 0, "with no program an attach is refused");
+    check(nd500_dap_add_machine(&a->machine, 1, "A") == 0 &&
+              nd500_dap_add_machine(&b->machine, 2, "B") == 0,
+          "two programs are known");
+    check(nd500_dap_add_machine(&b->machine, 3, "B") != 0, "a program is known once");
+    slot_thread(a);
+    slot_thread(b);
+    check(goes_on(a) && goes_on(b), "both run");
+    check(dap_attach(-1) != 0, "an attach that names none of two is refused");
+    check(dap_attach(7) != 0, "an attach to a number that is not there is refused");
+
+    check(dap_attach(2) == 0 && dap_request(DAP_CMD_PAUSE) == 0, "attach to B and pause");
+    check(wait_parked(b) && stands_still(b), "B is stopped");
+    check(goes_on(a), "A goes on");
+    check(dap_request(DAP_CMD_CONTINUE) == 0 && goes_on(b), "B goes on");
+
+    check(dap_breakpoint(loop_at, 1), "a breakpoint in the loop both programs run");
+    check(wait_parked(b) && stands_still(b), "it stops B");
+    check(goes_on(a) && a->machine.bp_mgr->bp_count == 0, "A has no breakpoint and goes on");
+
+    check(dap_attach(1) == 0 && a->machine.bp_mgr->bp_count == 0, "attach to A");
+    nd500_cpu_lock(&b->machine);
+    const int left = b->machine.bp_mgr->bp_count;
+    const int hooks = b->machine.bp_mgr->log_hook != NULL || b->machine.step_hook != NULL;
+    nd500_cpu_unlock(&b->machine);
+    check(left == 0 && !hooks, "nothing of the debugger is left in B");
+    check(wait_parked(b) && stands_still(b), "B stays stopped");
+    check(dap_breakpoint(loop_at, 1) && wait_parked(a), "a breakpoint stops A");
+    check(dap_attach(2) == 0 && dap_request(DAP_CMD_CONTINUE) == 0 && goes_on(b), "back to B: it goes on");
+    check(wait_parked(a) && stands_still(a), "A stays stopped");
+
+    slot_end(b);
+    nd500_dap_remove_machine(&b->machine, 0);
+    check(dap_request(DAP_CMD_CONTINUE) != 0, "a program that has ended takes no requests");
+    slot_free(b);
+    check(dap_request(DAP_CHECK_CPU_EVENTS) == 0, "its end is told");
+    check(dap_attach(-1) == 0 && dap_request(DAP_CMD_CONTINUE) == 0 && goes_on(a),
+          "the one that is left is taken without a number");
+    slot_end(a);
+    nd500_dap_remove_machine(&a->machine, 0);
+    slot_free(a);
+    dap_server_free(g_srv);
+}
+#endif
+
 static const struct
 {
     const char *name;
@@ -903,6 +1085,10 @@ static const struct
     {"files", case_files},
     {"two", case_two},
     {"starts", case_starts},
+#ifdef DAP_ENABLED
+    {"dap_pause", case_dap_pause},
+    {"dap_attach", case_dap_attach},
+#endif
 };
 
 static int start_job(void *arg)

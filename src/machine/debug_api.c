@@ -495,6 +495,8 @@ void nd500_dbg_step(Nd500Machine* m, uint32_t count) {
     /* Allow stepping off a breakpoint the CPU is currently parked on */
     m->bp_resume_pc = m->cpu->PC;
     m->bp_resume_skip = 1;
+    /* A program that a run library drives has its own trap store: a trap of this step is its */
+    Nd500TrapState* trap_before = m->cpu->trap_bound ? nd500_trap_bind(&m->cpu->trap) : NULL;
     for (uint32_t i = 0; i < count; ++i) {
         nd500_cpu_step(m->cpu);
         /* Stop stepping if CPU was halted (e.g., MON 0B LEAVE) */
@@ -502,6 +504,15 @@ void nd500_dbg_step(Nd500Machine* m, uint32_t count) {
             break;
         }
     }
+    if (m->cpu->trap_bound) (void)nd500_trap_bind(trap_before);
+}
+
+void nd500_dbg_pause(Nd500Machine* m) {
+    if (!m) return;
+    nd500_cpu_lock(m);
+    if (nd500_cpu_has_external_driver(m)) m->pause_asked = 1;
+    m->run_flag = 0;
+    nd500_cpu_unlock(m);
 }
 
 /* Threadless fallback: set the flag and let the caller drive stepping itself.
@@ -518,6 +529,7 @@ void nd500_dbg_step(Nd500Machine* m, uint32_t count) {
 #ifdef __EMSCRIPTEN__
 void nd500_dbg_run(Nd500Machine* m) {
     if (!m) return;
+    m->pause_asked = 0;
     if (m->cpu) {
         m->bp_resume_pc = m->cpu->PC;
         m->bp_resume_skip = 1;

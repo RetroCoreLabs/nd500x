@@ -131,6 +131,9 @@ static void registers(MonDump *d, const Nd500Cpu *cpu, uint32_t at)
     mon_dump_register(d, "CED", cpu->CED, false);
     mon_dump_register(d, "CAD", cpu->CAD, false);
     mon_dump_register(d, "PS", cpu->PS, false);
+    mon_dump_register(d, "FLAGS", cpu->FLAGS, false);
+    mon_dump_register(d, "PSTP", cpu->PSTP, false);
+    mon_dump_register(d, "DITBASE", cpu->DITBASE, false);
     mon_dump_register(d, "IN_TRAP_HANDLER", cpu->in_trap_handler ? 1u : 0u, false);
     mon_dump_register(d, "TRAP_NUMBER", (uint32_t)cpu->trap_number, false);
     mon_dump_register(d, "TRAP_SAVED_P", cpu->trap_saved_PC, false);
@@ -176,7 +179,8 @@ static void frames(MonDump *d, Nd500Cpu *cpu, uint32_t at)
     mon_dump_say(d, MON_DUMP_CALLS, "more than %u frames", DUMP_FRAMES);
 }
 
-/* MAP: the capabilities of the domain that are not 0 ('P' or 'D', domain, segment, value) and the
+/* MAP, version 2: one 'F' entry, which says what is switched on (0, 0, ND500_DUMP_MAP_*); then the
+ * capabilities of the domain that are not 0 ('P' or 'D', domain, segment, value) and the
  * physical segment table entries they name ('S', 0, number, mode in the top two bits and page),
  * 8 bytes each: letter, domain, 2 bytes, 4 bytes, high byte first. */
 static void map_entry(uint8_t *out, char kind, uint8_t domain, uint32_t number, uint32_t value)
@@ -193,7 +197,7 @@ static void map_entry(uint8_t *out, char kind, uint8_t domain, uint32_t number, 
 
 static void tables(MonDump *d, Nd500Cpu *cpu)
 {
-    uint8_t out[MAXSEG * 4u * 8u];
+    uint8_t out[8u + MAXSEG * 4u * 8u];
     size_t n = 0;
     const uint8_t domain = (uint8_t)cpu->CED;
     if (!cpu->mmu || !cpu->mmu->pst || !cpu->mmu->pcb_table)
@@ -201,6 +205,12 @@ static void tables(MonDump *d, Nd500Cpu *cpu)
         mon_dump_not_made(d, "MAP ", "the machine has no memory management tables");
         return;
     }
+    map_entry(&out[n], 'F', 0, 0,
+              (cpu->mmu->program_enabled ? ND500_DUMP_MAP_PROGRAM_ON : 0u) |
+                  (cpu->mmu->data_enabled ? ND500_DUMP_MAP_DATA_ON : 0u) |
+                  (cpu->machine->mmu_enabled ? ND500_DUMP_MAP_MACHINE_ON : 0u) |
+                  (cpu->dit_configured ? ND500_DUMP_MAP_GUEST_TABLES : 0u));
+    n += 8u;
     for (int program = 1; program >= 0; program--)
     {
         for (uint32_t s = 0; s < MAXSEG; s++)
@@ -223,7 +233,7 @@ static void tables(MonDump *d, Nd500Cpu *cpu)
             }
         }
     }
-    (void)mon_dump_binary(d, "MAP ", 1, out, n);
+    (void)mon_dump_binary(d, "MAP ", ND500_DUMP_MAP_VERSION, out, n);
 }
 
 /* An index page, space 'T' (its physical page number is the virtual one too). 1 when the size

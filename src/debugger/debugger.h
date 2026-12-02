@@ -51,6 +51,23 @@ int nd500_dap_wait_configured(void);
 /* The program the debugger follows has ended (the SINTRAN shell's run loop): the client gets
  * "exited" with exit_code, then "terminated". Nothing when no DAP server runs. */
 void nd500_dap_program_ended(int exit_code);
+/* The programs a client can attach to. A host that runs several (one Nd500Machine each) adds
+ * each one at its start, after nd500_dap_start(NULL, port) or before it, and removes it at its
+ * end; the client names one by its number in the attach argument "programContext". An attach
+ * without a number takes the program it is on already, or the only one there is. The machine
+ * chosen is the only one the debugger touches: the others run on and have none of its
+ * breakpoints. Call these without the machine's CPU lock, from any thread.
+ *
+ * add: 0; -1 when the number or the machine is there already, or the table (64) is full. name is
+ * copied. */
+int nd500_dap_add_machine(Nd500Machine* m, int number, const char* name);
+/* The program of m has ended: a client on it gets "exited" with exit_code, then "terminated". */
+void nd500_dap_remove_machine(Nd500Machine* m, int exit_code);
+/* The same for the dump of a program that has ended (nd500_dump_load): the client can look and
+ * nothing else. stop_text is the text of the stop it is told after its attach; has_page says
+ * whether the dump holds a physical page. Both must stay until nd500_dap_remove_machine. */
+int nd500_dap_add_dump(Nd500Machine* m, int number, const char* name, const char* stop_text,
+                       int (*has_page)(const void* ctx, uint32_t physical_page), const void* ctx);
 /* Register callbacks on a server without starting transport/thread
  * (unit tests drive callbacks directly through the server struct) */
 int nd500_dap_bind(Nd500Machine* m, struct DAPServer* server);

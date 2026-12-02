@@ -40,6 +40,9 @@ size_t nd500_dbg_disasm  (Nd500Machine* m, uint32_t addr, uint32_t len, char* ou
 void   nd500_dbg_step    (Nd500Machine* m, uint32_t count);
 void   nd500_dbg_run     (Nd500Machine* m);
 void   nd500_dbg_stop    (Nd500Machine* m);
+/* Stop a running program where it is so that it can go on (nd500_dbg_run). nd500_dbg_stop ends
+ * a run that a loop outside machine.c drives; this one makes that loop wait. */
+void   nd500_dbg_pause   (Nd500Machine* m);
 
 /* CPU lock: held by whichever thread is advancing the CPU (the background
  * run_thread, or the SINTRAN shell's own run loops), and taken by the DAP

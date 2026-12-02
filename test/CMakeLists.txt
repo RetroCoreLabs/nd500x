@@ -397,6 +397,17 @@ target_link_libraries(test_run_many PRIVATE nd500_run Threads::Threads)
 foreach(_c first files stage stage_dom grow caches traps same_second held wait_104 session_end two starts)
     add_test(NAME run_many_${_c} COMMAND test_run_many ${_c})
 endforeach()
+if(TARGET dap_objects)
+    # A debugger on the dump of an ended program: the answers are those at the stop.
+    add_executable(test_dap_dump test_dap_dump.c)
+    target_link_libraries(test_dap_dump PRIVATE nd500_run nd500_debugger)
+    add_test(NAME dap_dump COMMAND test_dap_dump)
+    # and a debugger on one of them
+    target_link_libraries(test_run_many PRIVATE nd500_debugger)
+    foreach(_c dap_pause dap_attach)
+        add_test(NAME run_many_${_c} COMMAND test_run_many ${_c})
+    endforeach()
+endif()
 
 # Not a test: what tools/speed-compare.sh runs.
 add_executable(speed_run speed_run.c)
@@ -857,9 +868,20 @@ if(TARGET nd500x AND UNIX)
                              $<TARGET_FILE:nd500x>)
             set_tests_properties(shell_hangup PROPERTIES TIMEOUT 90)
         endif()
+        if(TARGET test_dap_dump)
+            add_test(NAME dump_dap
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dump_dap.py
+                             $<TARGET_FILE:nd500x> $<TARGET_FILE:test_dap_dump>)
+            set_tests_properties(dump_dap PROPERTIES TIMEOUT 120)
+        endif()
+        # the password check is the slow part: 10 to 20 s in a ThreadSanitizer build
+        set(_login_limit 20)
+        if(CMAKE_C_FLAGS MATCHES "-fsanitize=thread")
+            set(_login_limit 120)
+        endif()
         add_test(NAME shell_login
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shell_login.py
-                         $<TARGET_FILE:nd500x>)
+                         $<TARGET_FILE:nd500x> ${_login_limit})
         set_tests_properties(shell_login PROPERTIES TIMEOUT 300)
         add_test(NAME shell_telnet_output
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shell_telnet_output.py

@@ -165,6 +165,9 @@ static void* run_thread(void* arg) {
 
 void nd500_dbg_run(Nd500Machine* m) {
     if (!m) return;
+    nd500_cpu_lock(m);
+    m->pause_asked = 0;
+    nd500_cpu_unlock(m);
     if (m->run_flag) return;
     /* Allow leaving a breakpoint the CPU is currently parked on */
     if (m->cpu) {

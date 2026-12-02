@@ -685,6 +685,16 @@ static uint32_t parse_map_address(const char* str) {
 }
 
 /* Load .map file: format "filename:line -> address" */
+void ndlib_map_clear(void) {
+    if (g_source_lines) {
+        for (int i = 0; i < g_source_line_count; i++) free(g_source_lines[i].source_file);
+        free(g_source_lines);
+        g_source_lines = NULL;
+    }
+    g_source_line_count = 0;
+    map_names_clear();
+}
+
 int ndlib_map_load(const char* map_path) {
     if (!map_path) return -1;
 
@@ -693,13 +703,7 @@ int ndlib_map_load(const char* map_path) {
 
     /* A second map replaces the first (the DAP attach loads one; before, a second load
      * dropped the old table without freeing it). */
-    if (g_source_lines) {
-        for (int i = 0; i < g_source_line_count; i++) free(g_source_lines[i].source_file);
-        free(g_source_lines);
-        g_source_lines = NULL;
-    }
-    g_source_line_count = 0;
-    map_names_clear();
+    ndlib_map_clear();
 
     /* First pass: count lines */
     char line[1024];

@@ -85,6 +85,9 @@ typedef struct Nd500Machine {
     /* Demand-grown segments (nd500_segment_alloc.c): opaque, built at first use, released by
      * nd500_segment_alloc_reset(). */
     void* growable;
+    /* A debugger asked the run loop that drives the CPU (external_driver) to stop where it is
+     * (nd500_dbg_pause). Read and written with the CPU lock held. */
+    int pause_asked;
 } Nd500Machine;
 
 /* Get human-readable stop reason string */

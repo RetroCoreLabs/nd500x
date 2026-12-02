@@ -13,6 +13,7 @@
  */
 
 #include "nd500_run.h"
+#include <time.h>
 #include "nd500_dump.h"
 #include "nd500_mon_glue.h"
 #include "nd500_mmu.h"
@@ -379,6 +380,22 @@ static int is_debugger_stop(int reason) {
            reason == STOP_WATCHPOINT_REGISTER;
 }
 
+int nd500_run_park(Nd500Machine* m, volatile int* stop_flag) {
+    for (;;) {
+        /* run_flag and stop_reason are the debugger's too, under the CPU lock */
+        nd500_cpu_lock(m);
+        const int resume = m->run_flag;
+        const int stop = !resume && stop_flag && __atomic_load_n(stop_flag, __ATOMIC_ACQUIRE);
+        if (resume) m->stop_reason = STOP_NONE;
+        if (stop) m->stop_reason = STOP_USER_REQUESTED;
+        nd500_cpu_unlock(m);
+        if (resume) return 1;
+        if (stop) return 0;
+        const struct timespec ts = {0, 10000000}; /* 10 ms */
+        nanosleep(&ts, NULL);
+    }
+}
+
 /* The name of a fatal trap by its number (cpu_protos.h TRAP_*), as the ND-500 manual has it. */
 static const char* fatal_trap_name(unsigned number) {
     switch (number) {
@@ -502,6 +519,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     (void)run_mon(req, run_mon_begin, &mon_args);
 
     m->run_flag = 1;
+    m->pause_asked = 0;
     m->stop_reason = STOP_NONE;
     /* Every program starts its own count; a program run from inside another's monitor call
      * leaves the other's as it was. */
@@ -527,7 +545,21 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     const int driver_before = nd500_cpu_has_external_driver(m);   /* a run inside a run */
     nd500_cpu_set_external_driver(m, 1);
     nd500_cpu_lock(m);
-    while (m->run_flag) {
+    while (m->run_flag || m->pause_asked) {
+        if (m->pause_asked) {   /* a debugger's pause: wait here, or end as it was asked to */
+            m->pause_asked = 0;
+            m->run_flag = 0;
+            int go_on = 0;
+            if (req->debugger_stop) {
+                int held = nd500_cpu_lock_suspend(m);
+                go_on = req->debugger_stop(req->host);
+                nd500_cpu_lock_resume(m, held);
+            }
+            if (go_on) continue;
+            m->stop_reason = STOP_USER_REQUESTED;
+            end = ND500_RUN_ABORTED; decided = 1;
+            break;
+        }
         if (req->max_steps && steps >= req->max_steps) { end = ND500_RUN_STEP_LIMIT; decided = 1; break; }
         int ok = nd500_cpu_step(cpu);
         steps++;

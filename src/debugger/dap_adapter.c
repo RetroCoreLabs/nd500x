@@ -329,13 +329,115 @@ static int g_dap_wp_count = 0;
 #define DAP_CMD_LOCKED(name)                                    \
     static int name##_unlocked(DAPServer* server);          \
     static int name(DAPServer* server) {                    \
-        int r;                                          \
-        nd500_cpu_lock(g_machine);                               \
-        r = name##_unlocked(server);                    \
-        nd500_cpu_unlock(g_machine);                             \
+        Nd500Machine* m = use_begin();                  \
+        int r = name##_unlocked(server);                \
+        use_end(m);                                     \
         return r;                                       \
     }                                                       \
     static int name##_unlocked(DAPServer* server)
+
+/* -- The programs a client can attach to ------------------------- */
+
+typedef struct {
+    Nd500Machine* m;     /* NULL: a free entry */
+    int number;
+    char name[40];
+    /* a dump (nd500_dap_add_dump): NULL for a program that runs */
+    const char* stop_text;
+    int (*has_page)(const void* ctx, uint32_t physical_page);
+    const void* ctx;
+} DapProgram;
+
+#define DAP_PROGRAMS_MAX 64
+static DapProgram g_programs[DAP_PROGRAMS_MAX];
+/* Guards g_programs, the change of g_machine, and g_in_use. g_machine is read without it by the
+ * callbacks (between use_begin and use_end) and by the hooks of the machine that is chosen (its
+ * CPU thread, under its CPU lock). */
+static pthread_mutex_t g_programs_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_programs_free = PTHREAD_COND_INITIALIZER;
+static int g_attaching = 0;   /* an attach is being made: it uses the old machine and the new one */
+static int g_in_use = 0;   /* callbacks that run now and use g_machine (nested ones count) */
+static DapProgram g_dump;  /* the entry chosen, when it is a dump (m set) */
+static int g_dump_stop_pending = 0;   /* tell the stop of the dump after the attach */
+static int g_attached_now = 0;        /* libdap says "stopped" after every attach: set it right */
+
+/* Around a callback. Never with a CPU lock held: the order is g_programs_lock, then a CPU lock
+ * (nd500_dap_remove_machine). */
+static Nd500Machine* use_begin(void) {
+    pthread_mutex_lock(&g_programs_lock);
+    g_in_use++;
+    Nd500Machine* m = g_machine;
+    pthread_mutex_unlock(&g_programs_lock);
+    nd500_cpu_lock(m);
+    return m;
+}
+
+static void use_end(Nd500Machine* m) {
+    nd500_cpu_unlock(m);
+    pthread_mutex_lock(&g_programs_lock);
+    if (--g_in_use == 0) pthread_cond_broadcast(&g_programs_free);
+    pthread_mutex_unlock(&g_programs_lock);
+}
+
+static int program_add(const DapProgram* p) {
+    int at = -1;
+    pthread_mutex_lock(&g_programs_lock);
+    for (int i = 0; i < DAP_PROGRAMS_MAX; i++) {
+        if (!g_programs[i].m) {
+            if (at < 0) at = i;
+        } else if (g_programs[i].m == p->m || g_programs[i].number == p->number) {
+            at = DAP_PROGRAMS_MAX;   /* there already */
+        }
+    }
+    const int ok = at >= 0 && at < DAP_PROGRAMS_MAX;
+    if (ok) g_programs[at] = *p;
+    pthread_mutex_unlock(&g_programs_lock);
+    return ok ? 0 : -1;
+}
+
+int nd500_dap_add_machine(Nd500Machine* m, int number, const char* name) {
+    if (!m || number < 0) return -1;
+    DapProgram p;
+    memset(&p, 0, sizeof p);
+    p.m = m;
+    p.number = number;
+    snprintf(p.name, sizeof p.name, "%s", name ? name : "");
+    return program_add(&p);
+}
+
+int nd500_dap_add_dump(Nd500Machine* m, int number, const char* name, const char* stop_text,
+                       int (*has_page)(const void* ctx, uint32_t physical_page), const void* ctx) {
+    if (!m || number < 0 || !has_page) return -1;
+    DapProgram p;
+    memset(&p, 0, sizeof p);
+    p.m = m;
+    p.number = number;
+    snprintf(p.name, sizeof p.name, "%s", name ? name : "");
+    p.stop_text = stop_text ? stop_text : "";
+    p.has_page = has_page;
+    p.ctx = ctx;
+    return program_add(&p);
+}
+
+/* For a request the dump of an ended program cannot serve: 1 when it is refused, the sentence
+ * sent to the client's console (libdap's own error texts are fixed). */
+#define DAP_DUMP_REFUSAL \
+    "This is the dump of a program that has ended: it can be looked at, not run or changed"
+static int dump_refuses(DAPServer* server) {
+    if (!g_dump.m) return 0;
+    dap_server_send_output_category(server, DAP_OUTPUT_STDERR, DAP_DUMP_REFUSAL "\n");
+    return 1;
+}
+
+/* Every breakpoint of a request is answered with the sentence. */
+static int dump_refuses_breakpoints(DAPBreakpoint* bps, int count) {
+    if (!g_dump.m) return 0;
+    for (int i = 0; i < count; i++) {
+        bps[i].verified = false;
+        bps[i].message = strdup(DAP_DUMP_REFUSAL);
+    }
+    return 1;
+}
 
 /* -- Helpers ----------------------------------------------------- */
 
@@ -418,21 +520,51 @@ static void dap_remove_tracked_wps(BreakpointManager* mgr) {
     g_dap_wp_count = 0;
 }
 
+/* The machine is no longer the debugger's: take back what this adapter put into it. With its CPU
+ * lock held. */
+static void dap_leave_machine(Nd500Machine* m) {
+    if (m->bp_mgr) {
+        dap_remove_tracked_bps(m->bp_mgr, g_dap_src_bp_addrs, g_dap_src_bp_count);
+        dap_remove_tracked_bps(m->bp_mgr, g_dap_instr_bp_addrs, g_dap_instr_bp_count);
+        dap_remove_tracked_wps(m->bp_mgr);
+        m->bp_mgr->log_hook = NULL;
+    }
+    m->step_hook = NULL;
+    g_dap_src_bp_count = 0;
+    g_dap_instr_bp_count = 0;
+    g_dap_wp_count = 0;
+    g_step_pending = 0;
+}
+
 /* Translate a DAP memory reference to a physical address.
  * Aligned with nd100x: an explicit phys:/P: prefix means raw physical;
  * everything else is a virtual address translated through the MMU when
  * it is enabled (ispace uses the program page tables, dspace/virtual
  * the data page tables). With the MMU off, virtual == physical.
- * 1 when the address has a page, 0 when it has none. */
+ * 1 when the address has a page, 0 when it has none (or a dump does not hold it). */
+static int dap_page_is_here(uint32_t paddr) {
+    return !g_dump.m || g_dump.has_page(g_dump.ctx, paddr >> 11);
+}
+
 static int dap_xlate_addr(uint32_t addr, DAPDataBreakpointAddressSpace aspace, uint32_t* paddr) {
     *paddr = addr;
-    if (aspace == DAP_DATA_BP_ADDR_PHYSICAL) return 1;
+    if (aspace == DAP_DATA_BP_ADDR_PHYSICAL) return dap_page_is_here(addr);
     if (!g_machine || !g_machine->cpu) return 1;
     /* Looks at the tables only: nd500_mmu_translate would raise the trap in the live program,
      * which enters its trap handler at once (nd-lang BUGS.md P22). */
     *paddr = nd500_mmu_peek_space(g_machine->cpu, addr, (uint8_t)g_machine->cpu->CED,
                                   aspace == DAP_DATA_BP_ADDR_ISPACE);
-    return *paddr != 0xFFFFFFFFu;
+    return *paddr != 0xFFFFFFFFu && dap_page_is_here(*paddr);
+}
+
+/* nd500_decode_at_peek, and not from bytes a dump does not hold. */
+static int dap_decode(uint32_t addr, Nd500FetchedInstruction* fi) {
+    const int rc = nd500_decode_at_peek(g_machine, addr, fi);
+    for (uint32_t i = 0; rc == 0 && g_dump.m && i < fi->total_len; i++) {
+        uint32_t pa;
+        if (!dap_xlate_addr(addr + i, DAP_DATA_BP_ADDR_ISPACE, &pa)) return -1;
+    }
+    return rc;
 }
 
 /* Standard base64 decoder (libdap only ships an encoder). */
@@ -464,7 +596,7 @@ static size_t dap_base64_decode(const char* in, uint8_t* out, size_t out_cap) {
 static uint32_t dap_format_instruction(uint32_t addr, char* buf, size_t buf_size) {
     Nd500FetchedInstruction fi;
     memset(&fi, 0, sizeof(fi));
-    int rc = nd500_decode_at_peek(g_machine, addr, &fi);
+    int rc = dap_decode(addr, &fi);
     if (rc != 0 || fi.total_len == 0) {
         uint8_t b = 0;
         uint32_t pa;
@@ -1001,14 +1133,14 @@ static int map_nested_return(uint32_t pc, uint32_t b, int top, uint32_t* ret) {
     Nd500FetchedInstruction fi;
     memset(&fi, 0, sizeof fi);
     /* the code is read the way the disassembler reads it (program space) */
-    if (nd500_decode_at_peek(g_machine, entry, &fi) != 0 || fi.opcode != 0x9C) return 0;
+    if (dap_decode(entry, &fi) != 0 || fi.opcode != 0x9C) return 0;
     if (pc == entry) {
         if (!top || cpu->pending_call_return_address == 0) return -1;
         *ret = cpu->pending_call_return_address;
         return 1;
     }
     memset(&fi, 0, sizeof fi);
-    if (nd500_decode_at_peek(g_machine, entry + 1, &fi) != 0 || fi.opcode != 0xFDC0 ||
+    if (dap_decode(entry + 1, &fi) != 0 || fi.opcode != 0xFDC0 ||
         fi.operand_count < 1 ||
         (fi.operands[0].mode != ND500_ADDR_LOCAL_SHORT && fi.operands[0].mode != ND500_ADDR_LOCAL))
         return -1;
@@ -1182,6 +1314,26 @@ void nd500_dap_program_ended(int exit_code) {
     g_exit_pending = 1;
 }
 
+void nd500_dap_remove_machine(Nd500Machine* m, int exit_code) {
+    if (!m) return;
+    pthread_mutex_lock(&g_programs_lock);
+    /* a request that is being answered from this machine ends first */
+    while ((g_machine == m || g_attaching) && g_in_use > 0) pthread_cond_wait(&g_programs_free, &g_programs_lock);
+    if (g_machine == m) {
+        g_machine = NULL;
+        memset(&g_dump, 0, sizeof g_dump);
+        nd500_cpu_lock(m);
+        dap_leave_machine(m);
+        nd500_cpu_unlock(m);
+        g_exit_code = exit_code;
+        g_exit_pending = 1;
+    }
+    for (int i = 0; i < DAP_PROGRAMS_MAX; i++) {
+        if (g_programs[i].m == m) memset(&g_programs[i], 0, sizeof g_programs[i]);
+    }
+    pthread_mutex_unlock(&g_programs_lock);
+}
+
 /* -- Source line steps ------------------------------------------- */
 
 /* A step over (next), into (stepIn) or out of (stepOut) a source line, run by the loop that
@@ -1245,8 +1397,6 @@ static void dap_flush_console_output(DAPServer* server) {
 /* Called by libdap on every server loop iteration. Polls the machine
  * stop state and sends 'stopped' events to the client. */
 DAP_CMD_LOCKED(cmd_check_cpu_events) {
-    if (!g_machine) return 0;
-
     dap_flush_console_output(server);
     dap_flush_log(server);
 
@@ -1255,11 +1405,26 @@ DAP_CMD_LOCKED(cmd_check_cpu_events) {
          * debuggee, "exited" then "terminated", not a stop it could continue. */
         int code = g_exit_code;
         g_exit_pending = 0;
-        g_machine->step_hook = NULL;
+        if (g_machine) g_machine->step_hook = NULL;
         g_step_pending = 0;
         dap_flush_log(server);
         dap_server_send_exited_event(server, code);
         dap_server_send_terminated_event(server, false);
+        return 0;
+    }
+    if (!g_machine) return 0;
+    if (g_attached_now) {
+        /* handle_attach has marked the debuggee as stopped; a program that runs can be paused */
+        g_attached_now = 0;
+        server->debugger_state.has_stopped = !g_machine->run_flag;
+    }
+    if (g_dump.m) {
+        if (g_dump_stop_pending &&
+            dap_server_send_stopped_event(server, "exception", g_dump.stop_text) == 0) {
+            g_dump_stop_pending = 0;
+            server->debugger_state.has_stopped = true;
+            dap_server_send_output_category(server, DAP_OUTPUT_CONSOLE, g_dump.stop_text);
+        }
         return 0;
     }
     /* STOP_MON_HALT is the end of the program, sent as exited/terminated (g_exit_pending) */
@@ -1308,7 +1473,12 @@ DAP_CMD_LOCKED(cmd_check_cpu_events) {
 static void dap_load_map(DAPServer* server);
 
 DAP_CMD_LOCKED(cmd_launch) {
-    if (!g_machine) return -1;
+    if (dump_refuses(server)) return -1;
+    if (!g_machine) {
+        dap_server_send_output_category(server, DAP_OUTPUT_STDERR,
+                                        "No program to launch here: attach to one\n");
+        return -1;
+    }
     if (radix_from_session_argument(server) != 0) return -1;
     if (g_machine->bp_mgr) g_machine->bp_mgr->log_hook = dap_log_hook;
     const char* program_path = server->debugger_state.program_path;
@@ -1372,11 +1542,93 @@ static void dap_load_map(DAPServer* server) {
     dap_server_send_output_category(server, DAP_OUTPUT_CONSOLE, msg);
 }
 
-DAP_CMD_LOCKED(cmd_attach) {
+/* The program an attach means: number is the client's (-1: none given). 1 with *out set, or 0 with
+ * the sentence in why. With g_programs_lock held. */
+static int program_choose(int64_t number, DapProgram* out, char* why, size_t why_max) {
+    int found = 0, count = 0;
+    char list[512] = "";
+    for (int i = 0; i < DAP_PROGRAMS_MAX; i++) {
+        const DapProgram* p = &g_programs[i];
+        if (!p->m) continue;
+        count++;
+        const size_t at = strlen(list);
+        snprintf(list + at, sizeof list - at, "%s%d %s", at ? ", " : "", p->number, p->name);
+        if (number >= 0 ? p->number == number : p->m == g_machine) {
+            *out = *p;
+            found = 1;
+        }
+    }
+    if (found) return 1;
+    if (count == 0) {
+        snprintf(why, why_max, "There is no program to attach to\n");
+        return 0;
+    }
+    if (number >= 0) {
+        snprintf(why, why_max, "There is no program %lld; the programs are: %s\n", (long long)number, list);
+        return 0;
+    }
+    if (count > 1) {
+        snprintf(why, why_max, "Name a program by its number in programContext; the programs are: %s\n", list);
+        return 0;
+    }
+    for (int i = 0; i < DAP_PROGRAMS_MAX; i++) {
+        if (g_programs[i].m) *out = g_programs[i];
+    }
+    return 1;
+}
+
+/* The debugger takes the program of entry p; what it had put into another is taken back. */
+static void program_take(const DapProgram* p) {
+    pthread_mutex_lock(&g_programs_lock);
+    Nd500Machine* old = g_machine;
+    pthread_mutex_unlock(&g_programs_lock);
+    if (old == p->m) return;
+    /* The hooks read g_machine under their machine's CPU lock: the old one loses them before
+     * g_machine changes, the new one gets them after (cmd_attach). */
+    if (old) {
+        nd500_cpu_lock(old);
+        dap_leave_machine(old);
+        nd500_cpu_unlock(old);
+    }
+    pthread_mutex_lock(&g_programs_lock);
+    g_machine = p->m;
+    if (p->has_page) g_dump = *p;
+    else memset(&g_dump, 0, sizeof g_dump);
+    pthread_mutex_unlock(&g_programs_lock);
+    map_handles_clear();
+    ndlib_map_clear();   /* the names and lines of the other program */
+}
+
+DAP_CMD_LOCKED(cmd_attach_chosen);
+
+static int cmd_attach(DAPServer* server) {
+    DapProgram p;
+    char why[640];
+    pthread_mutex_lock(&g_programs_lock);
+    const int ok = program_choose(server->debugger_state.program_context, &p, why, sizeof why);
+    if (ok) g_in_use++;   /* the machines stay until the change is made (nd500_dap_remove_machine) */
+    g_attaching = ok;
+    pthread_mutex_unlock(&g_programs_lock);
+    if (!ok) {
+        dap_server_send_output_category(server, DAP_OUTPUT_STDERR, why);
+        return -1;
+    }
+    program_take(&p);
+    const int r = cmd_attach_chosen(server);
+    pthread_mutex_lock(&g_programs_lock);
+    g_attaching = 0;
+    pthread_mutex_unlock(&g_programs_lock);
+    use_end(NULL);
+    return r;
+}
+
+static int cmd_attach_chosen_unlocked(DAPServer* server) {
     if (!g_machine) return -1;
     if (radix_from_session_argument(server) != 0) return -1;
     dap_load_map(server);
     if (g_machine->bp_mgr) g_machine->bp_mgr->log_hook = dap_log_hook;
+    g_attached_now = 1;
+    g_dump_stop_pending = g_dump.m != NULL;
     server->attached = true;
     server->is_running = true;
     server->debugger_state.current_thread_id = 1;
@@ -1394,7 +1646,7 @@ static int cmd_configuration_done(DAPServer* server) {
     return 0;
 }
 
-static int cmd_disconnect(DAPServer* server) {
+DAP_CMD_LOCKED(cmd_disconnect) {
     if (g_machine && server->current_command.context.disconnect.terminate_debuggee) {
         nd500_dbg_stop(g_machine);
     }
@@ -1405,15 +1657,16 @@ static int cmd_disconnect(DAPServer* server) {
     return 0;
 }
 
-static int cmd_terminate(DAPServer* server) {
+DAP_CMD_LOCKED(cmd_terminate) {
     if (g_machine) nd500_dbg_stop(g_machine);
     dap_server_send_terminated_event(server, false);
     return 0;
 }
 
 DAP_CMD_LOCKED(cmd_restart) {
+    if (dump_refuses(server)) return -1;
     if (!g_machine || !g_machine->cpu) return -1;
-    nd500_dbg_stop(g_machine);
+    nd500_dbg_pause(g_machine);
     if (g_have_entry_pc) {
         g_machine->cpu->PC = g_entry_pc;
     }
@@ -1426,6 +1679,7 @@ DAP_CMD_LOCKED(cmd_restart) {
 /* -- Execution control ------------------------------------------- */
 
 DAP_CMD_LOCKED(cmd_continue) {
+    if (dump_refuses(server)) return -1;
     if (!g_machine) return -1;
     g_machine->stop_reason = STOP_NONE;
     g_machine->step_hook = NULL;   /* a continue ends a source line step that did not end */
@@ -1439,7 +1693,8 @@ DAP_CMD_LOCKED(cmd_continue) {
 /* All step flavors are single-instruction steps: the ND-500 adapter has
  * no reliable source-line stepping yet, and step-out would need frame
  * unwinding. Executed synchronously (one instruction is fast). */
-DAP_CMD_LOCKED(cmd_step_common) {
+static int cmd_step_common(DAPServer* server) {
+    if (dump_refuses(server)) return -1;
     if (!g_machine) return -1;
     if (g_machine->run_flag) return -1; /* already running */
     g_machine->stop_reason = STOP_NONE;
@@ -1465,6 +1720,7 @@ static int dap_line_step(DAPServer* server, int kind) {
         ndlib_symbols_source_for_pc(g_machine->cpu->PC, NULL, NULL) != 1) {
         return cmd_step_common(server);
     }
+    if (dump_refuses(server)) return -1;
     nd500_cpu_lock(g_machine);
     g_ls.kind = kind;
     g_ls.start_pc = g_machine->cpu->PC;
@@ -1476,19 +1732,19 @@ static int dap_line_step(DAPServer* server, int kind) {
     g_machine->stop_reason = STOP_NONE;
     g_machine->step_hook = line_step_hook;
     server->debugger_state.has_stopped = false;
-    nd500_cpu_unlock(g_machine);
     nd500_dbg_run(g_machine);
+    nd500_cpu_unlock(g_machine);
     return 0;
 }
 
-static int cmd_next(DAPServer* server)     { return dap_line_step(server, STEP_OVER); }
-static int cmd_step_in(DAPServer* server)  { return dap_line_step(server, STEP_IN); }
-static int cmd_step_out(DAPServer* server) { return dap_line_step(server, STEP_OUT); }
+DAP_CMD_LOCKED(cmd_next)     { return dap_line_step(server, STEP_OVER); }
+DAP_CMD_LOCKED(cmd_step_in)  { return dap_line_step(server, STEP_IN); }
+DAP_CMD_LOCKED(cmd_step_out) { return dap_line_step(server, STEP_OUT); }
 
 DAP_CMD_LOCKED(cmd_pause) {
-    (void)server;
+    if (dump_refuses(server)) return -1;
     if (!g_machine) return -1;
-    nd500_dbg_stop(g_machine);
+    nd500_dbg_pause(g_machine);
     /* libdap's pause handler sends the 'stopped' event itself;
      * do not set a stop reason here or the client gets a duplicate. */
     return 0;
@@ -1499,6 +1755,7 @@ DAP_CMD_LOCKED(cmd_pause) {
 DAP_CMD_LOCKED(cmd_set_breakpoints) {
     if (!g_machine || !g_machine->bp_mgr) return -1;
     BreakpointCommandContext* ctx = &server->current_command.context.breakpoint;
+    if (dump_refuses_breakpoints(ctx->breakpoints, ctx->breakpoint_count)) return 0;
 
     /* Replace-all semantics: remove the source breakpoints DAP added
      * previously, then add the new set. */
@@ -1549,6 +1806,7 @@ DAP_CMD_LOCKED(cmd_set_instruction_breakpoints) {
     if (!g_machine || !g_machine->bp_mgr) return -1;
     InstructionBreakpointCommandContext* ctx =
         &server->current_command.context.instruction_breakpoint;
+    if (dump_refuses_breakpoints(ctx->breakpoints, ctx->breakpoint_count)) return 0;
 
     dap_remove_tracked_bps(g_machine->bp_mgr, g_dap_instr_bp_addrs, g_dap_instr_bp_count);
     g_dap_instr_bp_count = 0;
@@ -1576,6 +1834,10 @@ DAP_CMD_LOCKED(cmd_data_breakpoint_info) {
     DataBreakpointInfoCommandContext* ctx =
         &server->current_command.context.data_breakpoint_info;
     ctx->data_id = NULL;
+    if (g_dump.m) {
+        ctx->description = strdup(DAP_DUMP_REFUSAL);
+        return 0;
+    }
     if (!g_machine || !ctx->name) {
         ctx->description = strdup("No expression given");
         return 0;
@@ -1651,6 +1913,7 @@ DAP_CMD_LOCKED(cmd_set_data_breakpoints) {
     if (!g_machine || !g_machine->bp_mgr) return -1;
     SetDataBreakpointsCommandContext* ctx =
         &server->current_command.context.set_data_breakpoints;
+    if (dump_refuses_breakpoints(ctx->breakpoints, ctx->breakpoint_count)) return 0;
 
     /* Replace-all semantics for DAP-owned watchpoints */
     dap_remove_tracked_wps(g_machine->bp_mgr);
@@ -2012,6 +2275,7 @@ static int cmd_variables_in_radix(DAPServer* server) {
 }
 
 DAP_CMD_LOCKED(cmd_set_variable) {
+    if (dump_refuses(server)) return -1;
     SetVariableCommandContext* ctx = &server->current_command.context.set_variable;
     if (!g_machine || !g_machine->cpu || !ctx->name || !ctx->value) return -1;
     /* All register scopes are writable; computed variables (Flags,
@@ -2186,6 +2450,7 @@ DAP_CMD_LOCKED(cmd_read_memory) {
 DAP_CMD_LOCKED(cmd_write_memory) {
     WriteMemoryCommandContext* ctx = &server->current_command.context.write_memory;
     ctx->bytes_written = 0;
+    if (dump_refuses(server)) return -1;
     if (!g_machine || !ctx->data) return -1;
 
     uint32_t addr = ctx->memory_reference + (uint32_t)ctx->offset;
@@ -2311,7 +2576,7 @@ static int cmd_console_enable(DAPServer* server) {
 
 static int cmd_console_write(DAPServer* server) {
     ConsoleWriteContext* ctx = &server->current_command.context.console_write;
-    if (!ctx->input) return -1;
+    if (!ctx->input || dump_refuses(server)) return -1;
     if (ctx->hex) {
         size_t in_len = strlen(ctx->input);
         char* buf = (char*)malloc(in_len / 2 + 1);
@@ -2394,21 +2659,30 @@ static int dap_register_callbacks(DAPServer* server) {
 }
 
 static void dap_set_capabilities(void) {
+    /* only dumps here: what they refuse is not offered */
+    int dumps = 0, live = 0;
+    pthread_mutex_lock(&g_programs_lock);
+    for (int i = 0; i < DAP_PROGRAMS_MAX; i++) {
+        if (g_programs[i].m && g_programs[i].has_page) dumps++;
+        else if (g_programs[i].m) live++;
+    }
+    pthread_mutex_unlock(&g_programs_lock);
+    const bool run = dumps == 0 || live > 0;
     dap_server_set_capability(DAP_CAP_CONFIG_DONE_REQUEST, true);
-    dap_server_set_capability(DAP_CAP_RESTART_REQUEST, true);
+    dap_server_set_capability(DAP_CAP_RESTART_REQUEST, run);
     dap_server_set_capability(DAP_CAP_TERMINATE_REQUEST, true);
     /* VS Code "View as hex" sends format {"hex": true} only when this is set (cmd_variables) */
     dap_server_set_capability(DAP_CAP_VALUE_FORMATTING_OPTIONS, true);
     dap_server_set_capability(DAP_CAP_TERMINATE_DEBUGGEE, true);
     dap_server_set_capability(DAP_CAP_READ_MEMORY_REQUEST, true);
-    dap_server_set_capability(DAP_CAP_WRITE_MEMORY_REQUEST, true);
+    dap_server_set_capability(DAP_CAP_WRITE_MEMORY_REQUEST, run);
     dap_server_set_capability(DAP_CAP_DISASSEMBLE_REQUEST, true);
-    dap_server_set_capability(DAP_CAP_INSTRUCTION_BREAKPOINTS, true);
-    dap_server_set_capability(DAP_CAP_CONDITIONAL_BREAKPOINTS, true);
-    dap_server_set_capability(DAP_CAP_DATA_BREAKPOINTS, true);
-    dap_server_set_capability(DAP_CAP_SET_VARIABLE, true);
+    dap_server_set_capability(DAP_CAP_INSTRUCTION_BREAKPOINTS, run);
+    dap_server_set_capability(DAP_CAP_CONDITIONAL_BREAKPOINTS, run);
+    dap_server_set_capability(DAP_CAP_DATA_BREAKPOINTS, run);
+    dap_server_set_capability(DAP_CAP_SET_VARIABLE, run);
     dap_server_set_capability(DAP_CAP_EVALUATE_FOR_HOVERS, true);
-    dap_server_set_capability(DAP_CAP_STEPPING_GRANULARITY, true);
+    dap_server_set_capability(DAP_CAP_STEPPING_GRANULARITY, run);
 }
 
 static void* dap_server_thread(void* arg) {
@@ -2438,7 +2712,7 @@ static void* dap_server_thread(void* arg) {
     return NULL;
 }
 
-/* Bind a machine and register all callbacks on a server without
+/* Bind a machine (NULL: none yet, nd500_dap_add_machine) and register all callbacks on a server without
  * starting the transport or server thread. Used by nd500_dap_start
  * and directly by the unit tests. */
 /* At the exit of nd500x: give the DAP thread up to a second to send the end of the program
@@ -2466,6 +2740,7 @@ int nd500_dap_bind(Nd500Machine* m, DAPServer* server) {
     }
     if (!server) return -1;
     g_machine = m;
+    if (m) (void)nd500_dap_add_machine(m, 1, "nd500x");   /* no more than it was when it is there */
     g_dap_src_bp_count = 0;
     g_dap_instr_bp_count = 0;
     g_dap_wp_count = 0;
