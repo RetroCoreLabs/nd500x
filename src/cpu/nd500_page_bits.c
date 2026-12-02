@@ -149,9 +149,10 @@ void nd500_page_bits_mark(Nd500Machine* m, uint32_t phys_addr, int is_write) {
      * PC that caused it. "Who re-sets this bit after ZPGU cleared it" cannot be
      * answered any other way - the counters only say that it happened. */
     {
-        static _Atomic long watch = -2;
+        static _Atomic long watch_once = -2;
         static unsigned shown = 0;
-        if (watch == -2) watch = nd500_settings()->pguwatch;
+        long watch = watch_once;   /* one load a call */
+        if (watch == -2) watch_once = watch = nd500_settings()->pguwatch;
         if (watch >= 0 && (uint32_t)watch == page && shown < 40u) {
             shown++;
             Nd500Cpu* c = m->cpu;

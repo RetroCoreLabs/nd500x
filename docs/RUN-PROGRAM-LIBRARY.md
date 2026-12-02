@@ -201,3 +201,8 @@ caller (`ndlib_staged_new`, `Nd500RunRequest.staged`; `nd500_run_program` makes 
 Demand-grown segments (422B, 412B) belong to the machine. When the console of a session is gone, the host stops
 the run (`stop_flag`, then its wait counter) and calls ndmonlib's `mon_session_end`; a late call is refused by name.
 104B waits on the program's thread and looks at `stop_flag` every 20 ms.
+The trap store belongs to the CPU. The run call and the monitor call glue bind it to their thread; a host's
+own code that reads or writes a program's memory or registers outside them binds it first: `Nd500TrapState *before =
+nd500_trap_bind(&cpu->trap); ...; nd500_trap_bind(before);`. A debug build stops when this is forgotten.
+`nd500_cpu_lock` and `nd500_cpu_set_external_driver` are one per machine. Translation caches belong to a memory
+(`Nd500MemoryShare`); CPUs that share one memory are made with `nd500_machine_init_shared`.

@@ -441,8 +441,9 @@ bool nd500_cpu_step(Nd500Cpu* cpu) {
      * `chan==0 || rp->p_stat!=SRUN || rp->p_rlink`. Dump the real bytes so we can
      * tell WHICH of the three conditions fired, without guessing frame layout. */
     {
-        static _Atomic int slpdbg = -1;
-        if (slpdbg < 0) slpdbg = nd500_settings()->slpdbg;
+        static _Atomic int slpdbg_once = -1;
+        int slpdbg = slpdbg_once;
+        if (slpdbg < 0) slpdbg_once = slpdbg = nd500_settings()->slpdbg;
         if (slpdbg && cpu->PC == 0x00011F75u) {
             uint32_t pu = nd500_mmu_peek(cpu, 0xE8000008u); /* &u.u_procp (seg 29) */
             uint32_t procp = (pu != 0xFFFFFFFFu) ? nd500_bus_read32(cpu->machine, pu) : 0xDEADBEEF;
@@ -470,8 +471,9 @@ bool nd500_cpu_step(Nd500Cpu* cpu) {
      * memory's ENTT fault-address fix must deliver the REAL vaddr (0x08000014 /
      * 0xF0000000), not the bogus 0x32 (=arg-count N). Args are on the stack at B+. */
     {
-        static _Atomic int pidbg = -1;
-        if (pidbg < 0) pidbg = nd500_settings()->pageindbg;
+        static _Atomic int pidbg_once = -1;
+        int pidbg = pidbg_once;
+        if (pidbg < 0) pidbg_once = pidbg = nd500_settings()->pageindbg;
         if (pidbg && cpu->PC == 0x0002FD24u) {
             for (uint32_t off = 0x14; off <= 0x28; off += 4) {
                 uint32_t pa = nd500_mmu_peek(cpu, cpu->B + off);

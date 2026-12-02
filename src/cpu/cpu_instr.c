@@ -77,8 +77,9 @@ static inline uint8_t mmu_read8(Nd500Cpu* cpu, uint32_t vaddr, int is_write, int
 #define NC_WWATCH_LO 0x1802A1B0u
 #define NC_WWATCH_HI 0x1802A1D0u
 static inline void nc_wwatch(Nd500Cpu* cpu, uint32_t vaddr, int width, uint32_t val) {
-    static _Atomic int mode = -1;
-    if (mode < 0) mode = nd500_settings()->nc_wwatch;
+    static _Atomic int mode_once = -1;
+    int mode = mode_once;
+    if (mode < 0) mode_once = mode = nd500_settings()->nc_wwatch;
     if (!mode) return;
     if (vaddr >= NC_WWATCH_LO && vaddr < NC_WWATCH_HI) {
         fprintf(stderr, "[WWATCH] instr=%llu PC~=%08X w%d [%08X] <- %0*X\n",
@@ -345,7 +346,7 @@ static void build_meta_index(void) {
 }
 
 /* The first thread builds the index; one that comes meanwhile waits for it. */
-static void meta_index_once(void) {
+__attribute__((noinline)) static void meta_index_once(void) {
     int state = 0;
     if (__atomic_compare_exchange_n(&g_meta_index_built, &state, 1, 0, __ATOMIC_ACQUIRE,
                                     __ATOMIC_ACQUIRE)) {
@@ -356,7 +357,7 @@ static void meta_index_once(void) {
 }
 
 static const InstrMeta* lookup(uint16_t opcode) {
-    if (__atomic_load_n(&g_meta_index_built, __ATOMIC_ACQUIRE) != 2) meta_index_once();
+    if (__builtin_expect(__atomic_load_n(&g_meta_index_built, __ATOMIC_ACQUIRE) != 2, 0)) meta_index_once();
 
     const InstrMeta* m = g_meta_index[opcode];
     return m ? m : &g_fallback_unknown;

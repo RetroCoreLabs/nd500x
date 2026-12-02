@@ -187,7 +187,8 @@ int nd500_dbg_set_mmu_log_level(int level) {
 }
 
 int nd500_dbg_get_mmu_log_level(void) {
-    if (g_mmu_log_level < 0) {
+    const int now = g_mmu_log_level;   /* one load a call: read on every translation */
+    if (now < 0) {
         int from_env = nd500_settings()->mmu_log_level;
         if (from_env >= 0) {
             g_mmu_log_level = from_env;
@@ -198,8 +199,9 @@ int nd500_dbg_get_mmu_log_level(void) {
         if (g_mmu_log_level < MMU_LOG_OFF) {
             g_mmu_log_level = MMU_LOG_OFF;
         }
+        return g_mmu_log_level;
     }
-    return g_mmu_log_level;
+    return now;
 }
 
 /* REMOVED: duplicate format_operand_impl() and helpers (fmt_signed/fmt_unsigned).
@@ -662,8 +664,9 @@ int nd500_dbg_set_trace_mode(int onoff) {
 }
 
 int nd500_dbg_get_trace_mode(void) {
-    if (g_trace_mode < 0) g_trace_mode = nd500_settings()->trace;
-    return g_trace_mode;
+    const int now = g_trace_mode;
+    if (now >= 0) return now;
+    return g_trace_mode = nd500_settings()->trace;
 }
 
 /* Track if console output needs newline separation (for trace file and stdout separately) */
@@ -1013,8 +1016,9 @@ int nd500_dbg_set_profiling(int onoff) {
 }
 
 int nd500_dbg_get_profiling(void) {
-    if (g_profiling < 0) g_profiling = nd500_settings()->profile;
-    return g_profiling;
+    const int now = g_profiling;
+    if (now >= 0) return now;
+    return g_profiling = nd500_settings()->profile;
 }
 
 void nd500_dbg_profile_instruction(const char* mnemonic) {
@@ -1124,14 +1128,15 @@ int nd500_dbg_set_trap_invalid(int onoff) {
 }
 
 int nd500_dbg_get_trap_invalid(void) {
-    if (g_trap_invalid == -1) {
+    const int now = g_trap_invalid;
+    if (now == -1) {
         /* NOTE: the code this replaced assigned 1 in BOTH branches, so
          * ND500X_TRAP_INVALID has never had any effect - trapping invalid
          * opcodes is unconditionally on. Reproduced exactly; see the catalog
          * note in nd500_settings.h. */
-        g_trap_invalid = nd500_settings()->trap_invalid;
+        return g_trap_invalid = nd500_settings()->trap_invalid;
     }
-    return g_trap_invalid;
+    return now;
 }
 
 void nd500_dbg_toggle_trap_invalid(void) {

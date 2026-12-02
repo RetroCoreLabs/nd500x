@@ -936,7 +936,7 @@ uint32_t nd500_mmu_translate_domain(Nd500Cpu* cpu, uint32_t virtual_addr, int is
             /* Page Used / Written In Page must still be set on a cache hit -
              * the swapper reads them back through RPGU/RWIP and a translation
              * that came from the cache is still an access to that page. */
-            if (cpu->tlb->stat) __atomic_fetch_add(&g_tlb_hits, 1u, __ATOMIC_RELAXED);
+            if (__builtin_expect(cpu->tlb->stat != 0, 0)) __atomic_fetch_add(&g_tlb_hits, 1u, __ATOMIC_RELAXED);
             nd500_page_bits_mark(cpu->machine, hit_phys, is_write);
             return hit_phys;
         }
