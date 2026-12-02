@@ -566,7 +566,7 @@ static const struct {
     { "LOGIN",            cmd_login,          0, "LOGIN <user> - log in (nd500x convenience)" },
     { "LOGOUT",           cmd_logout,         1, "LOGOUT - end the session" },
     { "EXIT",             cmd_exit,           0, "EXIT - leave the emulator" },
-    { "LIST-FILES",       cmd_list_files,     1, "LIST-FILES [<pattern>] - list files" },
+    { "LIST-FILES",       cmd_list_files,     1, "LIST-FILES <file name>,TERMINAL - list files" },
     { "SET-TERMINAL-TYPE",cmd_set_term,       0, "SET-TERMINAL-TYPE [<term>],<type> - set type; with no type, lists types from the VTM" },
     { "GET-TERMINAL-TYPE",cmd_get_term,       0, "GET-TERMINAL-TYPE - show current terminal type" },
     { "RECOVER-DOMAIN",   cmd_recover_domain, 1, "RECOVER-DOMAIN <name> - load and run a domain (:DOM, or :PSEG/:DSEG listed in DESCRIPTION-FILE:DESC)" },
@@ -634,41 +634,62 @@ static void host_to_sintran_name(const char* host, char* out, size_t n) {
     if (dot) *dot = ':';
 }
 
-static void list_dir(const char* label, const char* dir, const char* pattern) {
-    DIR* d = opendir(dir);
-    if (!d) return;
-    printf("  (%s)\n", label);
-    struct dirent* e;
-    int n = 0;
-    while ((e = readdir(d)) != NULL) {
-        if (e->d_name[0] == '.') continue;
-        /* NAME.TYPE.xat (and .xat.bad, .xat.tmp) is a side file, not a SINTRAN file
-         * (ndmonlib mon_xat.h). */
-        if (mon_xat_is_side_file(e->d_name)) continue;
-        /* Filter the SINTRAN way: COMPS-match the host name against the
-         * NAME:TYPE pattern (e.g. ":DOM" lists only type-DOM files). */
-        if (pattern && !mon_sintran_name_matches(pattern, e->d_name)) continue;
-        char sname[280];
-        host_to_sintran_name(e->d_name, sname, sizeof(sname));
-        printf("    %3d  %s\n", ++n, sname);
+/* The text after the command name on the line being run (dispatch sets it). */
+static const char* g_cmd_tail = "";
+
+/* The console of a command ndmonlib carries out from the shell: its bytes go to the shell's
+ * own output as they are (SINTRAN's CR LF line ends). */
+static void sh_cmd_put(void* c, int ch) {
+    (void)c;
+    fputc(ch, stdout);
+}
+static ConsoleIO g_cmd_console = { NULL, sh_cmd_put, NULL, NULL, NULL, NULL, NULL };
+
+/* Runs one ndmonlib command (mon_command.h) with the text after its name. When SINTRAN III
+ * asks for a parameter (MON_COMMAND_ASK) the shell prints the prompt, reads the answer and
+ * calls again with "<parameters so far>,<answer>"; empty_answer is what an empty answer to the
+ * second question stands for (LIST-FILES: TERMINAL, as on lane 2), or NULL. */
+static char* shell_readline(const char* prompt);
+static void run_mon_command(const char* name, int (*fn)(const char*, char*, size_t),
+                            const char* empty_answer) {
+    char params[512], why[300];
+    int asked = 0;
+    snprintf(params, sizeof params, "%s", g_cmd_tail ? g_cmd_tail : "");
+    for (;;) {
+        ConsoleIO* prev = mon_file_table_get_console();
+        mon_file_table_set_console(&g_cmd_console);
+        int r = fn(params, why, sizeof why);
+        mon_file_table_set_console(prev);
+        fflush(stdout);
+        if (r != MON_COMMAND_ASK) {
+            if (r != MON_COMMAND_DONE) printf("%s: not carried out (%s)\n", name, why);
+            return;
+        }
+        if (++asked > 2) { printf("%s: asked more than twice\n", name); return; }
+        char* ans = shell_readline(why);
+        if (!ans) return;
+        char* a = ans;
+        while (*a == ' ') a++;
+        size_t n = strlen(params);
+        const char* p0 = params;
+        while (*p0 == ' ') p0++;
+        if (*p0 == '\0') {
+            /* the first question: the answer is the first parameter */
+            snprintf(params, sizeof params, "%s,", a);
+        } else {
+            while (n && (params[n - 1] == ' ' || params[n - 1] == ',')) params[--n] = '\0';
+            snprintf(params + n, sizeof params - n, ",%s",
+                     (*a == '\0' && empty_answer) ? empty_answer : a);
+        }
+        free(ans);
     }
-    closedir(d);
-    if (n == 0) printf("    (no files)\n");
 }
 
+/* LIST-FILES <file name>,<output file>, as SINTRAN III does it (ndmonlib
+ * mon_command_list_files, measured on lane 2). */
 static void cmd_list_files(int argc, char** argv) {
-    /* Optional SINTRAN file-spec argument filters the listing (NAME:TYPE, with
-     * empty parts = "any"): e.g. LIST-FILES :DOM lists only type-DOM files,
-     * LIST-FILES LINK* only names starting LINK. No argument lists everything. */
-    const char* pattern = (argc >= 2) ? argv[1] : NULL;
-    const char* root = mon_config_get_sintran_root();
-    const char* user = mon_config_get_current_user();
-    char dir[1024];
-    if (!root || !*root) root = ".";
-    snprintf(dir, sizeof(dir), "%s/%s", root, user && *user ? user : "SYSTEM");
-    list_dir(user && *user ? user : "SYSTEM", dir, pattern);
-    snprintf(dir, sizeof(dir), "%s/SYSTEM", root);
-    if (!(user && strcasecmp(user, "SYSTEM") == 0)) list_dir("SYSTEM", dir, pattern);
+    (void)argc; (void)argv;
+    run_mon_command("LIST-FILES", mon_command_list_files, "TERMINAL");
 }
 
 static void cmd_set_term(int argc, char** argv) {
@@ -850,20 +871,10 @@ static void cmd_rename_file(int argc, char** argv) {
 }
 
 static void cmd_copy_file(int argc, char** argv) {
-    /* SINTRAN order is COPY-FILE <destination>,<source> (RefMan 2031). */
-    if (argc < 3) { printf("USAGE: COPY-FILE <destination>,<source>\n"); return; }
-    char dp[1024], sp[1024];
-    sh_user_path(argv[1], NULL, dp, sizeof dp);
-    sh_user_path(argv[2], NULL, sp, sizeof sp);
-    FILE* in = fopen(sp, "rb");
-    if (!in) { printf("NO SUCH FILE NAME\n"); return; }
-    FILE* out = fopen(dp, "wb");
-    if (!out) { fclose(in); printf("CANNOT CREATE FILE\n"); return; }
-    char buf[8192];
-    size_t k;
-    while ((k = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, k, out);
-    fclose(in); fclose(out);
-    printf("Copied %s -> %s\n", argv[2], argv[1]);
+    /* COPY-FILE <destination>,<source>, as SINTRAN III does it (ndmonlib
+     * mon_command_copy_file, measured on lane 2) */
+    (void)argc; (void)argv;
+    run_mon_command("COPY-FILE", mon_command_copy_file, NULL);
 }
 
 static void cmd_list_users(int argc, char** argv) {
@@ -933,7 +944,14 @@ static void dispatch(char* line) {
             printf("NOT LOGGED IN - use LOGIN <user>\n");
             return;
         }
+        {
+            const char* t = line;
+            while (*t == ' ' || *t == '\t') t++;
+            while (*t && *t != ' ' && *t != '\t' && *t != ',') t++; /* the command name */
+            g_cmd_tail = t;
+        }
         COMMANDS[match].fn(argc, tok);
+        g_cmd_tail = "";
         return;
     }
     /* No command matched: treat the verb as a domain name (RECOVER default).
