@@ -82,7 +82,7 @@ Example call-site addresses (first occurrence, virtual):
 --------------------------------------------------------------------------------
 ## 3. Gap table (MON number, name, implemented?, evidence)
 
-Status source: `mon_registry.c`. Meaning (per nd500-mon skill and
+Status source: `mon_registry.c`. Meaning (per the ndmonlib skill and
 `mon_dispatch.c:173`): only `MON_STATUS_NOT_IMPLEMENTED` and "not in registry"
 are actually UNREACHABLE (the dispatcher logs "UNIMPLEMENTED MON CALL" and never
 calls the handler). `IN_PROGRESS` and `VALIDATED` both run.

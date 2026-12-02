@@ -53,7 +53,7 @@ being argued from memory.
 
 There are also installed skills that index this lane and the vendor programs -
 `octobus-nd5000`, `nd5000-octobus`, `nd-500-bus-interface`, `nd500-apps`,
-`nd500-mon`, `sintran-carving`. They carry the measured bring-up state and the
+`ndmonlib`, `sintran-carving`. They carry the measured bring-up state and the
 traps, and they are not in this repository. Load the relevant one before
 measuring on this lane; `docs/INVESTIGATION-TRAPS.md` covers the method.
 
