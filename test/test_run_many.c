@@ -890,6 +890,12 @@ static void case_starts(void)
     (void)pthread_join(ta, NULL);
     (void)pthread_join(tb, NULL);
     check(nd500_mon_get_services() == nd500_mon_glue_services(), "two machine starts at once: the services are set");
+    /* A start clears the trap store of its own CPU, not the one its thread has at that moment */
+    nd500_trap_set_state(1u, 0u, 0u, "another CPU's trap");
+    nd500_run_machine_start(&a.machine, &a.cpu, &a.glue, 4u << 20u);
+    check(nd500_trap_occurred() == 1, "a machine start leaves the thread's other trap store alone");
+    nd500_run_machine_stop(&a.machine, &a.cpu);
+    nd500_trap_clear();
 }
 
 #ifdef DAP_ENABLED

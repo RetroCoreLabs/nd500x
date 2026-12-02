@@ -734,7 +734,11 @@ void nd500_run_machine_start(Nd500Machine* machine, Nd500Cpu* cpu, Nd500MonGlue*
     /* The CPU's monitor calls go to ndmonlib for the glue's session (src/mon);
      * the install gives the process-wide services when they are not given yet. */
     nd500_mon_install(cpu, glue);
+    /* The reset clears this CPU's trap store, not the process-wide one: two starts on two threads wrote
+     * that one at the same time (ThreadSanitizer, test run_many_starts), and cleared a trap of another CPU. */
+    Nd500TrapState* trap_before = nd500_trap_bind(&cpu->trap);
     nd500_cpu_reset(cpu);
+    (void)nd500_trap_bind(trap_before);
 }
 
 void nd500_run_machine_stop(Nd500Machine* machine, Nd500Cpu* cpu) {
