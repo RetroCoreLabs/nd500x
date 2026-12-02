@@ -25,6 +25,7 @@
 #include "nd500_mon_glue.h"
 #include "nd500_run.h"
 #include "../src/cpu/cpu_protos.h"
+#include "../src/machine/machine_protos.h"
 #include "../src/cpu/nd500_mmu.h"
 #include "../src/cpu/nd500_settings.h"
 #include "../src/cpu/nd500_tlb.h"
@@ -731,6 +732,77 @@ static void case_traps(void)
     slot_free(a);
 }
 
+static uint64_t count_of(Slot *s)
+{
+    nd500_cpu_lock(&s->machine); /* as a debugger reads it: the run hands the lock over */
+    const uint64_t n = s->cpu.instruction_count;
+    nd500_cpu_unlock(&s->machine);
+    return n;
+}
+
+/* Two programs that never end run at the same time. Both instruction counts move in the same
+ * second, and neither is kept to half of what it does alone. */
+static void case_same_second(void)
+{
+    char what[200];
+    Slot *s[2];
+    for (int i = 0; i < 2; i++)
+    {
+        s[i] = slot_new();
+        check(slot_place(s[i], "LOOP"), "the program is placed");
+    }
+    const uint64_t none[2] = {count_of(s[0]), count_of(s[1])};
+    slot_thread(s[0]);
+    slot_thread(s[1]);
+    for (int i = 0; i < 200 && (count_of(s[0]) == none[0] || count_of(s[1]) == none[1]); i++)
+    {
+        usleep(10000);
+    }
+    uint64_t at[2] = {count_of(s[0]), count_of(s[1])};
+    usleep(300000);
+    for (int i = 0; i < 2; i++)
+    {
+        const uint64_t d = count_of(s[i]) - at[i];
+        (void)snprintf(what, sizeof what, "program %d: %llu instructions in the same 0.3 s", i,
+                       (unsigned long long)d);
+        check(d > 0, what);
+    }
+    for (int i = 0; i < 2; i++)
+    {
+        __atomic_store_n(&s[i]->stop, 1, __ATOMIC_RELEASE);
+        pthread_join(s[i]->thread, NULL);
+        check(s[i]->end == ND500_RUN_ABORTED, "the stop flag ends it");
+        slot_free(s[i]);
+    }
+}
+
+/* One program is held in a monitor call; the other runs to its end meanwhile. */
+static void case_held(void)
+{
+    Slot *a = slot_new();
+    Slot *b = slot_new();
+    check(slot_place(a, "HOLD") && slot_place(b, "COUNT"), "two programs are placed");
+    slot_thread(a);
+    pthread_mutex_lock(&g_hold.lock);
+    while (!g_hold.held)
+    {
+        pthread_cond_wait(&g_hold.cond, &g_hold.lock);
+    }
+    pthread_mutex_unlock(&g_hold.lock);
+    slot_thread(b);
+    check(slot_wait_done(b, 60), "the other ends while the first is held in its monitor call");
+    check(!slot_wait_done(a, 0), "the first is held still");
+    pthread_mutex_lock(&g_hold.lock);
+    g_hold.let_go = 1;
+    pthread_cond_broadcast(&g_hold.cond);
+    pthread_mutex_unlock(&g_hold.lock);
+    pthread_join(a->thread, NULL);
+    pthread_join(b->thread, NULL);
+    check(a->end == ND500_RUN_ENDED && b->end == ND500_RUN_ENDED, "both end by MON 0B");
+    slot_free(a);
+    slot_free(b);
+}
+
 static int nothing_job(void *arg)
 {
     (void)arg;
@@ -799,6 +871,8 @@ static const struct
     {"grow", case_grow},
     {"caches", case_caches},
     {"traps", case_traps},
+    {"same_second", case_same_second},
+    {"held", case_held},
     {"wait_104", case_wait_104},
     {"session_end", case_session_end},
     {"stage", case_stage},

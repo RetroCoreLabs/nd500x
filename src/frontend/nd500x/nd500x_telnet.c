@@ -18,6 +18,7 @@
  */
 
 #include "nd500x_telnet.h"
+#include "nd500x_shell.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -237,6 +238,7 @@ static void* accept_thread_fn(void* arg) {
         pthread_mutex_unlock(&g_in_mtx);
         nd_socket_close(fd);
         fprintf(stderr, "[telnet] client disconnected\n");
+        nd500x_shell_hangup();   /* the console is gone: a running program ends too */
     }
     return NULL;
 }

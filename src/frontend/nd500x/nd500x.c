@@ -835,7 +835,12 @@ int main(int argc, char** argv) {
     if (monitor_mode) {
         /* Spec decision: default shell user is SYSTEM unless ini/--user set one. */
         if (!user_set) mon_config_set_current_user("SYSTEM");
-        return nd500x_shell_run(&machine, &cpu, script_path, telnet_port);
+        int shell_rc = nd500x_shell_run(&machine, &cpu, script_path, telnet_port);
+#ifdef DAP_ENABLED
+        if (dap_port > 0) return shell_rc;   /* the debug server's thread still has the machine */
+#endif
+        nd500_run_machine_stop(&machine, &cpu);
+        return shell_rc;
     }
 
     /* Non-interactive run mode */

@@ -394,7 +394,7 @@ add_test(NAME run_dump COMMAND test_run_dump)
 # Several programs at the same time, each on a machine and a thread of its own.
 add_executable(test_run_many test_run_many.c)
 target_link_libraries(test_run_many PRIVATE nd500_run Threads::Threads)
-foreach(_c first files stage stage_dom grow caches traps wait_104 session_end two)
+foreach(_c first files stage stage_dom grow caches traps same_second held wait_104 session_end two)
     add_test(NAME run_many_${_c} COMMAND test_run_many ${_c})
 endforeach()
 
@@ -847,6 +847,12 @@ if(TARGET nd500x AND UNIX)
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_dump.cmake)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        if(NOT WIN32)
+            add_test(NAME shell_hangup
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shell_hangup.py
+                             $<TARGET_FILE:nd500x>)
+            set_tests_properties(shell_hangup PROPERTIES TIMEOUT 90)
+        endif()
         add_test(NAME shell_telnet_output
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shell_telnet_output.py
                          $<TARGET_FILE:nd500x> ${CMAKE_BINARY_DIR}/shell_telnet_output)

@@ -78,6 +78,10 @@ typedef struct Nd500Machine {
      * reason as phys_alloc; built lazily on first use and released by
      * nd500_page_bits_reset(). */
     void* page_bits;
+    /* The CPU lock (machine.c, nd500_cpu_lock): opaque, made with the machine. */
+    void* cpu_lock;
+    /* A run loop outside machine.c drives this machine's CPU (nd500_cpu_set_external_driver). */
+    int external_driver;
     /* Demand-grown segments (nd500_segment_alloc.c): opaque, built at first use, released by
      * nd500_segment_alloc_reset(). */
     void* growable;

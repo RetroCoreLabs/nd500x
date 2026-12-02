@@ -330,9 +330,9 @@ static int g_dap_wp_count = 0;
     static int name##_unlocked(DAPServer* server);          \
     static int name(DAPServer* server) {                    \
         int r;                                          \
-        nd500_cpu_lock();                               \
+        nd500_cpu_lock(g_machine);                               \
         r = name##_unlocked(server);                    \
-        nd500_cpu_unlock();                             \
+        nd500_cpu_unlock(g_machine);                             \
         return r;                                       \
     }                                                       \
     static int name##_unlocked(DAPServer* server)
@@ -1465,7 +1465,7 @@ static int dap_line_step(DAPServer* server, int kind) {
         ndlib_symbols_source_for_pc(g_machine->cpu->PC, NULL, NULL) != 1) {
         return cmd_step_common(server);
     }
-    nd500_cpu_lock();
+    nd500_cpu_lock(g_machine);
     g_ls.kind = kind;
     g_ls.start_pc = g_machine->cpu->PC;
     {
@@ -1476,7 +1476,7 @@ static int dap_line_step(DAPServer* server, int kind) {
     g_machine->stop_reason = STOP_NONE;
     g_machine->step_hook = line_step_hook;
     server->debugger_state.has_stopped = false;
-    nd500_cpu_unlock();
+    nd500_cpu_unlock(g_machine);
     nd500_dbg_run(g_machine);
     return 0;
 }

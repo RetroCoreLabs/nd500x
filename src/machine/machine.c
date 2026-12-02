@@ -8,6 +8,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <time.h>
 #include "machine_protos.h"
@@ -38,10 +39,12 @@
  * it only raises run_flag, and the loop that already owns the CPU picks it
  * up. Two threads stepping the same Nd500Cpu executes each instruction
  * twice, which is worse than the race the CPU lock removes. */
-static volatile int g_cpu_external_driver = 0;
-
-void nd500_cpu_set_external_driver(int on) { g_cpu_external_driver = on ? 1 : 0; }
-int  nd500_cpu_has_external_driver(void)   { return g_cpu_external_driver; }
+void nd500_cpu_set_external_driver(Nd500Machine* m, int on) {
+    if (m) __atomic_store_n(&m->external_driver, on ? 1 : 0, __ATOMIC_RELEASE);
+}
+int nd500_cpu_has_external_driver(Nd500Machine* m) {
+    return m ? __atomic_load_n(&m->external_driver, __ATOMIC_ACQUIRE) : 0;
+}
 
 #ifdef ND500_NATIVE_THREADS
 #include <pthread.h>
@@ -59,10 +62,7 @@ int  nd500_cpu_has_external_driver(void)   { return g_cpu_external_driver; }
  *
  * Recursive on purpose: nd500_dbg_step and the DAP callbacks both take it,
  * and the callbacks call into the step path. */
-static pthread_mutex_t g_cpu_mutex;
-static pthread_once_t g_cpu_mutex_once = PTHREAD_ONCE_INIT;
-static int g_cpu_mutex_ready = 0;
-
+/* One per machine (Nd500Machine.cpu_lock): a program on another machine is not touched by it. */
 /* Recursion depth of the CURRENT holder. Only ever read or written by the
  * thread that holds the lock, so it needs no protection of its own. It exists
  * because the shell nests: MON 317B UECOM runs shell_execute_command's own
@@ -70,60 +70,77 @@ static int g_cpu_mutex_ready = 0;
  * CPU (to block on input) is not always the one that took it. Releasing one
  * level there would leave the outer level held and a DAP read waiting for as
  * long as the guest waits for a line - which is forever, at a prompt. */
-static int g_cpu_depth = 0;
+typedef struct CpuLock {
+    pthread_mutex_t mutex;
+    int depth;
+} CpuLock;
 
-static void cpu_mutex_init(void) {
+void nd500_cpu_lock_init(Nd500Machine* m) {
+    CpuLock* l = (CpuLock*)calloc(1, sizeof *l);
+    m->cpu_lock = l;
+    if (!l) return;
     pthread_mutexattr_t attr;
     pthread_mutexattr_init(&attr);
     pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&g_cpu_mutex, &attr);
+    pthread_mutex_init(&l->mutex, &attr);
     pthread_mutexattr_destroy(&attr);
-    g_cpu_mutex_ready = 1;
 }
 
-void nd500_cpu_lock(void) {
-    pthread_once(&g_cpu_mutex_once, cpu_mutex_init);
-    pthread_mutex_lock(&g_cpu_mutex);
-    g_cpu_depth++;
+void nd500_cpu_lock_free(Nd500Machine* m) {
+    CpuLock* l = (CpuLock*)m->cpu_lock;
+    if (!l) return;
+    pthread_mutex_destroy(&l->mutex);
+    free(l);
+    m->cpu_lock = NULL;
 }
 
-void nd500_cpu_unlock(void) {
-    if (!g_cpu_mutex_ready) return;
-    g_cpu_depth--;
-    pthread_mutex_unlock(&g_cpu_mutex);
+void nd500_cpu_lock(Nd500Machine* m) {
+    CpuLock* l = m ? (CpuLock*)m->cpu_lock : NULL;
+    if (!l) return;
+    pthread_mutex_lock(&l->mutex);
+    l->depth++;
+}
+
+void nd500_cpu_unlock(Nd500Machine* m) {
+    CpuLock* l = m ? (CpuLock*)m->cpu_lock : NULL;
+    if (!l) return;
+    l->depth--;
+    pthread_mutex_unlock(&l->mutex);
 }
 
 /* Drop EVERY level this thread holds; returns the count to hand back to
  * nd500_cpu_lock_resume. For a run loop that is about to block. */
-int nd500_cpu_lock_suspend(void) {
-    if (!g_cpu_mutex_ready) return 0;
-    int n = g_cpu_depth;
-    g_cpu_depth = 0;
-    for (int i = 0; i < n; i++) pthread_mutex_unlock(&g_cpu_mutex);
+int nd500_cpu_lock_suspend(Nd500Machine* m) {
+    CpuLock* l = m ? (CpuLock*)m->cpu_lock : NULL;
+    if (!l) return 0;
+    int n = l->depth;
+    l->depth = 0;
+    for (int i = 0; i < n; i++) pthread_mutex_unlock(&l->mutex);
     return n;
 }
 
-void nd500_cpu_lock_resume(int n) {
-    if (!g_cpu_mutex_ready || n <= 0) return;
-    for (int i = 0; i < n; i++) pthread_mutex_lock(&g_cpu_mutex);
-    g_cpu_depth = n;
+void nd500_cpu_lock_resume(Nd500Machine* m, int n) {
+    CpuLock* l = m ? (CpuLock*)m->cpu_lock : NULL;
+    if (!l || n <= 0) return;
+    for (int i = 0; i < n; i++) pthread_mutex_lock(&l->mutex);
+    l->depth = n;
 }
 
 /* Hand the CPU over for a moment: a run loop calls this every few thousand
  * instructions so a waiting DAP read actually gets in. Dropping the lock is
  * not enough on its own - the same thread usually reacquires it before the
  * waiter is scheduled - so yield in between. */
-void nd500_cpu_lock_yield(void) {
-    int n = nd500_cpu_lock_suspend();
+void nd500_cpu_lock_yield(Nd500Machine* m) {
+    int n = nd500_cpu_lock_suspend(m);
     if (n <= 0) return;
     sched_yield();
-    nd500_cpu_lock_resume(n);
+    nd500_cpu_lock_resume(m, n);
 }
 
 static void* run_thread(void* arg) {
     Nd500Machine* m = (Nd500Machine*)arg;
     uint32_t batch = 0;
-    nd500_cpu_lock();
+    nd500_cpu_lock(m);
     while (m->run_flag) {
         /* Execute one instruction - returns false if trap occurred */
         if (m->cpu && !nd500_cpu_step(m->cpu)) {
@@ -131,18 +148,18 @@ static void* run_thread(void* arg) {
             break;
         }
         /* Let a waiting DAP read in every 4K instructions. */
-        if ((batch & 0xFFF) == 0) nd500_cpu_lock_yield();
+        if ((batch & 0xFFF) == 0) nd500_cpu_lock_yield(m);
         /* Yield briefly every 64K instructions so other threads
          * (REPL, DAP server) stay responsive without throttling
          * execution speed. */
         if ((++batch & 0xFFFF) == 0) {
             struct timespec ts = {0, 100000}; /* 0.1ms */
-            int n = nd500_cpu_lock_suspend();
+            int n = nd500_cpu_lock_suspend(m);
             nanosleep(&ts, NULL);
-            nd500_cpu_lock_resume(n);
+            nd500_cpu_lock_resume(m, n);
         }
     }
-    nd500_cpu_unlock();
+    nd500_cpu_unlock(m);
     return NULL;
 }
 
@@ -157,7 +174,7 @@ void nd500_dbg_run(Nd500Machine* m) {
     m->run_flag = 1;
     /* Someone else's loop is already driving; raising the flag is the whole
      * of "continue" for it (see nd500_cpu_set_external_driver above). */
-    if (g_cpu_external_driver) return;
+    if (nd500_cpu_has_external_driver(m)) return;
     pthread_t t;
     (void)pthread_create(&t, NULL, run_thread, m);
     (void)pthread_detach(t);
@@ -169,11 +186,13 @@ void nd500_dbg_stop(Nd500Machine* m) {
 }
 #else
 /* WebAssembly: one thread, so there is nothing to serialize. */
-void nd500_cpu_lock(void) {}
-void nd500_cpu_unlock(void) {}
-void nd500_cpu_lock_yield(void) {}
-int  nd500_cpu_lock_suspend(void) { return 0; }
-void nd500_cpu_lock_resume(int n) { (void)n; }
+void nd500_cpu_lock_init(Nd500Machine* m) { (void)m; }
+void nd500_cpu_lock_free(Nd500Machine* m) { (void)m; }
+void nd500_cpu_lock(Nd500Machine* m) { (void)m; }
+void nd500_cpu_unlock(Nd500Machine* m) { (void)m; }
+void nd500_cpu_lock_yield(Nd500Machine* m) { (void)m; }
+int  nd500_cpu_lock_suspend(Nd500Machine* m) { (void)m; return 0; }
+void nd500_cpu_lock_resume(Nd500Machine* m, int n) { (void)m; (void)n; }
 #endif
 
 /* =======================================================

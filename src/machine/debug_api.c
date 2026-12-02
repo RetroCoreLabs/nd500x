@@ -42,9 +42,9 @@ static int g_show_hex = -1;      /* -1: uninitialized (default on), 0: off, 1: o
 static int g_radix = 2;          /* typed numbers: 0=decimal, 1=hex, 2=octal (the default, as the ND-500 monitor reads them) */
 static int g_show_radix = 2;     /* printed numbers: octal by default (nd500_dbg_get_show_radix) */
 static int g_demangle = -1;      /* demangle C-style symbols (strip leading _) */
-static int g_trace_mode = -1;   /* instruction trace mode */
-static int g_profiling = -1;    /* instruction profiling mode */
-static int g_trap_invalid = -1; /* trap on invalid instruction 0x00 */
+static _Atomic int g_trace_mode = -1;   /* instruction trace mode */
+static _Atomic int g_profiling = -1;    /* instruction profiling mode */
+static _Atomic int g_trap_invalid = -1; /* trap on invalid instruction 0x00 */
 static int g_show_source = 0;   /* 0: off, 1: asm only, 2: c only, 3: both */
 /* MMU logging: 0=off, 1=errors, 2=trace, 3=all.
  *
@@ -61,7 +61,7 @@ static int g_show_source = 0;   /* 0: off, 1: asm only, 2: c only, 3: both */
  * that lane, it is a flood.
  *
  * Harness runs that want it redirect stderr to a file and set ND500X_MMULOG. */
-static int g_mmu_log_level = -1;
+static _Atomic int g_mmu_log_level = -1;
 static int g_memtrace_flags = 0;  /* memory access trace flags (bitmask) */
 static FILE* g_trace_file = NULL; /* file for trace output (NULL = stdout) */
 

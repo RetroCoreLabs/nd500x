@@ -29,6 +29,7 @@
 
 #include "nd500x_shell.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,7 +132,33 @@ static void shell_printf(const char* fmt, ...) {
 static Nd500Machine* g_machine = NULL;
 static Nd500Cpu*     g_cpu     = NULL;
 static int           g_logged_in = 0;
-static int           g_running = 1;          /* shell REPL keeps going */
+static volatile int  g_running = 1;          /* shell REPL keeps going */
+static volatile int  g_hangup = 0;           /* the console is gone (SIGHUP, the telnet line): the
+                                              * program's run ends, then the shell */
+
+void nd500x_shell_hangup(void) {
+    g_hangup = 1;
+    g_running = 0;
+}
+
+#ifndef _WIN32
+static void on_hangup(int sig) {
+    (void)sig;
+    nd500x_shell_hangup();
+}
+#endif
+
+/* A closed terminal ends the program and the shell, and the session with them (ndmonlib's release
+ * at exit): not SA_RESTART, so that a read of the next line ends too. Again after
+ * mon_install_stdio_console, which sets a handler of its own that calls exit() in the signal. */
+static void catch_hangup(void) {
+#ifndef _WIN32
+    struct sigaction hup;
+    memset(&hup, 0, sizeof hup);
+    hup.sa_handler = on_hangup;
+    (void)sigaction(SIGHUP, &hup, NULL);
+#endif
+}
 
 /* Logical device for "your own terminal" (SINTRAN convention: device 1). The
  * terminal type is kept in the emulator's per-terminal state, not a shell-local
@@ -501,6 +528,7 @@ static void run_staged(const char* name, const char* args) {
     req.args = args;
     req.domain = &g_staged_domain;
     req.session = NULL;                /* the console session */
+    req.stop_flag = &g_hangup;
     req.console = NULL;                /* chosen below, as before */
     req.max_steps = SHELL_MAX_STEPS;
     req.fault_limit = g_fault_limit;
@@ -521,7 +549,7 @@ static void run_staged(const char* name, const char* args) {
      * (CHECK/GENERATE-CODE/EXIT...) from the same script stream, not the tty. */
     if (g_mode_active)     { /* keep g_mode_console */ }
     else if (g_use_telnet) mon_file_table_set_console(nd500x_telnet_console());
-    else                   { mon_install_stdio_console(); shell_give_back_ahead(); }
+    else                   { mon_install_stdio_console(); catch_hangup(); shell_give_back_ahead(); }
 
     Nd500RunResult res;
     (void)nd500_run_execute(&req, &res);
@@ -663,6 +691,15 @@ static void sh_cmd_put(void* c, int ch) {
     }
 }
 static ConsoleIO g_cmd_console = { NULL, sh_cmd_put, NULL, NULL, NULL, NULL, NULL };
+
+#ifdef HAVE_READLINE
+/* readline calls this ten times a second while it waits: a hang-up that comes just before the
+ * wait, so interrupts no read, ends the line too. */
+static int shell_rl_hangup(void) {
+    if (g_hangup) rl_done = 1;
+    return 0;
+}
+#endif
 
 /* Runs one ndmonlib command (mon_command.h) with the text after its name. When SINTRAN III
  * asks for a parameter (MON_COMMAND_ASK) the shell prints the prompt, reads the answer and
@@ -1180,6 +1217,7 @@ static char* shell_readline(const char* prompt) {
         }
     }
 #ifdef HAVE_READLINE
+    rl_event_hook = shell_rl_hangup;
     if (shell_take_ahead_start(g_rl_start, sizeof g_rl_start) > 0)
         rl_startup_hook = shell_rl_insert_start;
     char* line = readline(prompt);
@@ -1207,6 +1245,8 @@ int nd500x_shell_run(Nd500Machine* machine, Nd500Cpu* cpu, const char* script_pa
     g_cpu = cpu;
     g_logged_in = 0;
     g_running = 1;
+
+    catch_hangup();
 
     /* Let MON 317B UECOM actually run nested programs (NC's CAT-500 back-end,
      * other passes) re-entrantly via this shell's DOM load+run path. */

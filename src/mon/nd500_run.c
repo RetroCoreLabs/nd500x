@@ -160,7 +160,7 @@ int nd500_run_place(const Nd500RunRequest* req, Nd500Placed* placed) {
     /* Placing the domain rewrites the CPU registers, the PST and the
      * capabilities; a DAP read landing in the middle of that sees neither the
      * old program nor the new one. Hold the CPU lock across the load too. */
-    nd500_cpu_lock();
+    nd500_cpu_lock(req->machine);
     Nd500TrapState* trap_before = nd500_trap_bind(&req->cpu->trap);
     int rc = ndlib_staged_load_to_machine(req->staged ? req->staged : ndlib_staged_default(),
                                           req->machine, req->cpu, -1, req->load_log, NULL,
@@ -169,12 +169,12 @@ int nd500_run_place(const Nd500RunRequest* req, Nd500Placed* placed) {
     if (rc != 0) {
         nd500_mmu_state_restore(req->cpu, placed->mmu_backup);
         nd500_segment_alloc_state_restore(placed->seg_backup);
-        nd500_cpu_unlock();
+        nd500_cpu_unlock(req->machine);
         placed->seg_backup = NULL;
         placed->mmu_backup = NULL;
         return -1;
     }
-    nd500_cpu_unlock();
+    nd500_cpu_unlock(req->machine);
     return 0;
 }
 
@@ -461,9 +461,9 @@ static void run_dump(const Nd500RunRequest* req, RunMonArgs* a, Nd500RunResult* 
         snprintf(res->dump.why, sizeof res->dump.why, "no memory for it");
         return;
     }
-    nd500_cpu_lock();
+    nd500_cpu_lock(req->machine);
     nd500_dump_cpu(a->dump, req->cpu, res);
-    nd500_cpu_unlock();
+    nd500_cpu_unlock(req->machine);
     int r = run_mon(req, run_mon_dump_begin, a);
     if (r == 0) r = mon_dump_assemble(a->dump, &res->dump);
     if (r == 0) {
@@ -524,14 +524,15 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
      * with the lock held, so it may block and nothing else touches the CPU. */
     /* Claim the CPU so a DAP continue resumes THIS loop instead of starting a
      * second one in nd500_dbg_run. Cleared when the program exits. */
-    nd500_cpu_set_external_driver(1);
-    nd500_cpu_lock();
+    const int driver_before = nd500_cpu_has_external_driver(m);   /* a run inside a run */
+    nd500_cpu_set_external_driver(m, 1);
+    nd500_cpu_lock(m);
     while (m->run_flag) {
         if (req->max_steps && steps >= req->max_steps) { end = ND500_RUN_STEP_LIMIT; decided = 1; break; }
         int ok = nd500_cpu_step(cpu);
         steps++;
         if ((steps & 0xFFF) == 0) {
-            nd500_cpu_lock_yield();
+            nd500_cpu_lock_yield(m);
             if (stop_asked(req)) {
                 m->run_flag = 0;
                 m->stop_reason = STOP_USER_REQUESTED;
@@ -556,11 +557,11 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
          * a suspended step returns "ok" while clearing run_flag, so checking it
          * only on the failure branch would let the program fall out and exit. */
         if (m->stop_reason == STOP_WAIT_INPUT) {
-            int held = nd500_cpu_lock_suspend();
+            int held = nd500_cpu_lock_suspend(m);
             int resume = (end_glue && end_glue->wait.pending)
                              ? run_call_wait(req, &end_glue->wait)
                              : run_wait_input(req, &mon_args, m->stop_data);
-            nd500_cpu_lock_resume(held);
+            nd500_cpu_lock_resume(m, held);
             if (resume > 0) {
                 m->stop_reason = STOP_NONE;
                 m->run_flag = 1;
@@ -579,9 +580,9 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
         if (is_debugger_stop(m->stop_reason)) {
             const StopReason was = m->stop_reason;
             if (req->debugger_stop) {
-                int held = nd500_cpu_lock_suspend();
+                int held = nd500_cpu_lock_suspend(m);
                 int go_on = req->debugger_stop(req->host);
-                nd500_cpu_lock_resume(held);
+                nd500_cpu_lock_resume(m, held);
                 if (go_on) {
                     if (was == STOP_FAULTS_WITHOUT_END) {
                         /* Make the trapping instruction again, its trap to the program. */
@@ -597,9 +598,9 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
         }
         if (!ok) break;
     }
-    nd500_cpu_unlock();
+    nd500_cpu_unlock(m);
     if (end_glue) end_glue->wait.makes_waits = 0;
-    nd500_cpu_set_external_driver(0);
+    nd500_cpu_set_external_driver(m, driver_before);
 
     if (!decided) {
         if (m->stop_reason == STOP_MON_HALT)
@@ -649,13 +650,13 @@ void nd500_run_release(const Nd500RunRequest* req, Nd500Placed* placed) {
      * capabilities - domain numbers are reused now, so stale entries must
      * not leak into the next occupant), reclaim its watermark pages, and
      * free the domain number. */
-    nd500_cpu_lock();
+    nd500_cpu_lock(req->machine);
     if (placed->mmu_backup) nd500_mmu_state_restore(req->cpu, placed->mmu_backup);
     if (placed->seg_backup) nd500_segment_alloc_state_restore(placed->seg_backup);
     if (placed->domain > 0) {
         nd500_domain_free(req->cpu, (uint8_t)placed->domain);
     }
-    nd500_cpu_unlock();
+    nd500_cpu_unlock(req->machine);
     placed->mmu_backup = NULL;
     placed->seg_backup = NULL;
     placed->domain = -1;

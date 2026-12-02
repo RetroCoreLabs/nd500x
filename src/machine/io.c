@@ -150,6 +150,7 @@ void nd500_machine_init(Nd500Machine* m, uint32_t mem_size) {
     m->mmu_enabled = 0;  /* MMU starts disabled */
 
     /* Initialize breakpoint manager */
+    nd500_cpu_lock_init(m);
     m->bp_mgr = (BreakpointManager*)calloc(1, sizeof(BreakpointManager));
     if (m->bp_mgr) {
         bp_mgr_init(m->bp_mgr);
@@ -181,6 +182,7 @@ void nd500_machine_init_shared(Nd500Machine* m, uint8_t* memory, uint32_t mem_si
     m->stop_reason = STOP_NONE;
     m->mmu_enabled = 0;
 
+    nd500_cpu_lock_init(m);
     m->bp_mgr = (BreakpointManager*)calloc(1, sizeof(BreakpointManager));
     if (m->bp_mgr) {
         bp_mgr_init(m->bp_mgr);
@@ -224,6 +226,8 @@ void nd500_machine_free(Nd500Machine* m) {
     m->memory = NULL;
     m->memory_size = 0;
     m->run_flag = 0;
+
+    nd500_cpu_lock_free(m);
 
     /* Free breakpoint manager */
     if (m->bp_mgr) {

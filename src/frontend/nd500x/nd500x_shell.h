@@ -31,6 +31,10 @@
  */
 /* telnet_port > 0 serves the shell over TCP/telnet (waits for a client);
  * 0 uses the local terminal. */
+/* The shell's console is gone: a program that runs is ended, then the shell. From any thread or a
+ * signal handler. */
+void nd500x_shell_hangup(void);
+
 /* Fatal traps in a row without progress that end a program: n, or 0 for never (the default is
  * ND500_RUN_FAULT_LIMIT, 1,000). Nd500RunRequest.fault_limit has the rule. */
 void nd500x_shell_set_fault_limit(int n);
