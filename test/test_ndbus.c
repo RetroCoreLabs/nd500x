@@ -2020,6 +2020,9 @@ static void test_captured_sintran_frames(void)
           "and every frame says it came from 070B, not from station 0");
     CHECK(n >= 1 && (replies[0] & NDBUS_FRAME_CODE_MASK) == 3u,
           "addressed to the source OMD the message named, 3");
+
+    ndbus_nd5000_destroy(&nd);
+    ndbus_pool_destroy(&pool);
 }
 
 
@@ -5132,9 +5135,9 @@ static void test_inline_user_buffer(void)
           "and it copies NOTHING, not a truncated prefix - a clamp here would be a "
           "divergence from the microcode");
 
-    CHECK(ndbus_servicer_write_inline_buffer(&nd.servicer, MBX_MSG,
-                                             (const uint8_t *)text,
-                                             1024u),
+    static const uint8_t kilobyte[1024];
+    CHECK(ndbus_servicer_write_inline_buffer(&nd.servicer, MBX_MSG, kilobyte,
+                                             (uint32_t)sizeof kilobyte),
           "a count well inside the limit is accepted");
 
     /* ABUFA ZERO MEANS NO BUFFER. Writing to pool offset 0 would corrupt the base

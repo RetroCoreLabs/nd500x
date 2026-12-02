@@ -139,5 +139,6 @@ int main(void)
     CHECK(cpu.PC == START_PC, "sink, every enable except 38: P does not move");
 
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
+    nd500_machine_free(&m);
     return tests_failed == 0 ? 0 : 1;
 }

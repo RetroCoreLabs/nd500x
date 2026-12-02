@@ -214,7 +214,9 @@ static void setup(void) {
 
 static void teardown(void) {
     mon_file_table_reset();
+    nd500_cpu_free(&cpu);
     nd500_machine_free(&machine);
+    mon_shutdown();
 }
 
 /*

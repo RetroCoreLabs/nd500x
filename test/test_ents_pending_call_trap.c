@@ -305,13 +305,16 @@ int main(void) {
 
     test_survives_trap(&m, &cpu);
 
+    nd500_cpu_free(&cpu);
     nd500_cpu_init(&cpu, &m);
     test_lregbl_trap_return_restores(&m, &cpu);
 
     /* Fresh CPU state for the controls. */
+    nd500_cpu_free(&cpu);
     nd500_cpu_init(&cpu, &m);
     test_no_call_still_ise(&m, &cpu);
 
+    nd500_cpu_free(&cpu);
     nd500_cpu_init(&cpu, &m);
     test_bare_midstream_ise(&m, &cpu);
 

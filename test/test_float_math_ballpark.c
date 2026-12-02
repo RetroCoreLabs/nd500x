@@ -262,7 +262,7 @@ static void ballpark(const Fn* fn, int is_double) {
             continue;
         }
         long double ref = zero ? h : nd_value(r);
-        int e = zero ? (ilogbl(h) + 1 + 256) : (int)((r >> 54) & 0x1FF);
+        int e = zero ? ((h == 0 ? 0 : ilogbl(h) + 1) + 256) : (int)((r >> 54) & 0x1FF);
         long double ulp = ldexpl(1.0L, e - 256 - (is_double ? 55 : 23));
         long double diff = (h == 0 && zero) ? 0 : (nd_value(r) - h) / ulp;
         (void)ref;

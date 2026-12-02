@@ -193,5 +193,6 @@ int main(void)
     test_unmapped_code(&m, &cpu);
 
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
+    nd500_machine_free(&m);
     return tests_failed == 0 ? 0 : 1;
 }

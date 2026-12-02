@@ -273,6 +273,13 @@ static int sym_read_exec_be(FILE *f, struct nd500_exec *h, int *out_le) {
     return 0;
 }
 
+/* The lines of one source file, each its own copy. */
+static void source_lines_free(char** lines, int count) {
+    if (!lines) return;
+    for (int i = 0; i < count; i++) free(lines[i]);
+    free(lines);
+}
+
 void ndlib_symbols_clear(void) {
     if (g_symbols) {
         for (int i = 0; i < g_symbol_count; i++) {
@@ -308,7 +315,7 @@ void ndlib_symbols_clear(void) {
     for (int i = 0; i < g_source_file_count; i++) {
         free(g_source_files[i].filename);
         free(g_source_files[i].content);
-        free(g_source_files[i].lines);
+        source_lines_free(g_source_files[i].lines, g_source_files[i].line_count);
     }
     g_source_file_count = 0;
 }
@@ -995,7 +1002,7 @@ int ndlib_source_store(const char* filename, const char* content) {
         if (strcmp(g_source_files[i].filename, filename) == 0) {
             /* Replace existing */
             free(g_source_files[i].content);
-            free(g_source_files[i].lines);
+            source_lines_free(g_source_files[i].lines, g_source_files[i].line_count);
             g_source_files[i].content = strdup(content);
 
             /* Split into lines */

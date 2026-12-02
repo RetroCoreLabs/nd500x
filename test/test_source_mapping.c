@@ -341,6 +341,7 @@ int main(void) {
     test_source_storage();
     test_empty_map();
     test_malformed_map();
+    ndlib_symbols_clear();
 
     // Print summary
     printf("=======================================================\n");

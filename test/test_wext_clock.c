@@ -277,9 +277,11 @@ int main(void) {
         printf("  two CPUs: %u and %u microseconds\n", mine, theirs);
         CHECK(mine >= 20000u && theirs < mine,
               "each CPU has its own clock");
+        nd500_cpu_free(&other);
     }
 
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
+    nd500_cpu_free(&cpu);
     nd500_machine_free(&m);
     return tests_failed == 0 ? 0 : 1;
 }

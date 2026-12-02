@@ -23,6 +23,7 @@
 #include "../src/cpu/nd500_domain.h"
 #include "../src/ndlib/ndlib.h"
 #include "../src/debugger/debugger.h"
+#include "nd500_mon_glue.h"
 #include <ndmon/mon.h>
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_log.h>
@@ -164,6 +165,7 @@ static int run_dom_test(const char* dom_path, int max_steps, int verbose, TestRe
     nd500_domain_init(&cpu);
 
     /* Initialize MON call subsystem */
+    nd500_mon_install(&cpu, NULL);
     mon_init();
     if (getenv("ND500X_MONLOG")) { mon_log_enable(1); mon_log_set_level(MON_LOG_DEBUG); }
 

@@ -724,5 +724,6 @@ int main(void)
 
     (void)nd500_cpu_set_trap_sink(&cpu, NULL, NULL);
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
+    nd500_machine_free(&m);
     return tests_failed == 0 ? 0 : 1;
 }

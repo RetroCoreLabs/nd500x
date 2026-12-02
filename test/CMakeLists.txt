@@ -194,7 +194,7 @@ target_link_libraries(test_unsigned_displacement PRIVATE nd500_machine nd500_cpu
 add_executable(test_dom_integration
     test_dom_integration.c
 )
-target_link_libraries(test_dom_integration PRIVATE nd500_machine nd500_cpu nd500_ndlib nd500_debugger mon)
+target_link_libraries(test_dom_integration PRIVATE nd500_mon nd500_machine nd500_cpu nd500_ndlib nd500_debugger mon)
 
 # Physical allocator + concurrent-domain residency test
 # Checks page ownership/arena scoping, and that loading a second DOM leaves the

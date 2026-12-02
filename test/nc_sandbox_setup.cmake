@@ -19,4 +19,8 @@ foreach(f A.NRF A.LIST B.NRF B.LIST)
     file(WRITE "${SANDBOX}/GUEST/${f}" "")
 endforeach()
 
+# The SINTRAN root's user file: NC asks for its user's index (143B).
+file(WRITE "${SANDBOX}/USERS.JSON"
+     "{ \"users\": [ { \"name\": \"GUEST\", \"directory_index\": 0, \"user_index\": 9 } ] }\n")
+
 message(STATUS "NC sandbox reset at ${SANDBOX}")

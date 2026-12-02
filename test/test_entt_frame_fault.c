@@ -179,5 +179,6 @@ int main(void)
     CHECK(cpu.PC == TRAPPING_PC, "P names the original trapping instruction");
 
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
+    nd500_machine_free(&m);
     return tests_failed == 0 ? 0 : 1;
 }

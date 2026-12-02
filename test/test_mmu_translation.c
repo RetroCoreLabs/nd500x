@@ -296,6 +296,7 @@ int main(void) {
          * restate it. If this ever disagrees, the copy engine and RIOM have drifted. */
         T8_CHECK(ndbus_servicer_nd100_bytes_per_unit() == 1u,
                  "the servicer reports the octobus byte-offset convention");
+        nd500_cpu_free(&m);
     }
     printf("Status: %s\n\n", (t8_failed == 0) ? "PASS" : "FAIL");
 #undef T8_CHECK
@@ -476,6 +477,7 @@ int main(void) {
         nd500_trap_clear();
         machine.mmu_enabled = 0;
         nd500_mmu_disable(&d);
+        nd500_cpu_free(&d);
     }
     printf("Status: %s\n\n", (t10_failed == 0) ? "PASS" : "FAIL");
 #undef T10_CHECK
@@ -571,6 +573,7 @@ int main(void) {
         machine.mmu_enabled = 0;
         nd500_mmu_disable(&f);
         machine.cpu = NULL;
+        nd500_cpu_free(&f);
     }
     printf("Status: %s\n\n", (t11_failed == 0) ? "PASS" : "FAIL");
 #undef T11_CHECK
@@ -685,6 +688,7 @@ int main(void) {
         machine.mmu_enabled = 0;
         nd500_mmu_disable(&t);
         machine.cpu = NULL;
+        nd500_cpu_free(&t);
     }
     printf("Status: %s\n\n", (t12_failed == 0) ? "PASS" : "FAIL");
 #undef T12_CHECK
@@ -763,6 +767,7 @@ int main(void) {
 
         nd500_trap_clear();
         machine.stop_reason = STOP_NONE;
+        nd500_cpu_free(&t);
     }
 #undef T13_CHECK
 
@@ -805,7 +810,11 @@ int main(void) {
                "%d in Test 11, %d in Test 12, %d in Test 13, %d in Test 14\n",
                t7_failed, t8_failed, t9_failed, t10_failed, t11_failed, t12_failed,
                t13_failed, t14_failed);
+        nd500_cpu_free(&cpu);
+        nd500_machine_free(&machine);
         return 1;
     }
+    nd500_cpu_free(&cpu);
+    nd500_machine_free(&machine);
     return 0;
 }

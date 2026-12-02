@@ -241,6 +241,9 @@ void nd500_cpu_free(Nd500Cpu* cpu) {
     }
     nd500_mmu_state_free(cpu->mmu);
     cpu->mmu = NULL;
+    /* nd500_machine_free frees the machine's CPU: not one that has been freed already, whose
+     * storage may be gone. */
+    if (cpu->machine && cpu->machine->cpu == cpu) cpu->machine->cpu = NULL;
 }
 
 void nd500_cpu_reset(Nd500Cpu* cpu) {
