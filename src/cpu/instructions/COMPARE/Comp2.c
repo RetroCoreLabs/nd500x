@@ -80,7 +80,7 @@ void nd500_instr_Comp2(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
              * operand bits and modes.  This is what showed that libc's
              * iszero_d() was comparing an un-negated -8.5 - the trail that
              * led to the swapped A/E double-register halves. */
-            static int on = -1;
+            static _Atomic int on = -1;
             if (on < 0) on = nd500_settings()->fcmpdbg;
             if (on) {
                 static unsigned n = 0;

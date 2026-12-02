@@ -37,7 +37,7 @@ size_t nd500_dbg_mem_dump(Nd500Machine* m, uint32_t addr, uint32_t len, uint8_t*
     return max;
 }
 
-static int g_show_ea = -1;       /* -1: uninitialized, 0: off, 1: on */
+static _Atomic int g_show_ea = -1;       /* -1: uninitialized, 0: off, 1: on */
 static int g_show_hex = -1;      /* -1: uninitialized (default on), 0: off, 1: on */
 static int g_radix = 2;          /* typed numbers: 0=decimal, 1=hex, 2=octal (the default, as the ND-500 monitor reads them) */
 static int g_show_radix = 2;     /* printed numbers: octal by default (nd500_dbg_get_show_radix) */

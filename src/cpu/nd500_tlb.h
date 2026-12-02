@@ -111,6 +111,7 @@ typedef struct Nd500Tlb {
 
     TlbEntry entries[ND500_TLB_SIZE];
     int      on;        /* 0 while disabled (ND500X_NOTLB) or not yet primed */
+    int      stat;      /* count hits, misses and flushes (ND500X_TLBSTAT) */
     int      init;      /* entries[] have been set to ND500_TLB_EMPTY */
 } Nd500Tlb;
 

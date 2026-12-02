@@ -159,7 +159,7 @@ void nd500_xmsg_reset(void) {
 static int xmsgdbg(void) {
     /* Shares ND500X_FEDBG rather than inventing another knob: every XMSG
      * command arrives as a fecall, so anyone tracing one wants the other. */
-    static int v = -1;
+    static _Atomic int v = -1;
     if (v < 0) v = nd500_settings()->fedbg;
     return v;
 }

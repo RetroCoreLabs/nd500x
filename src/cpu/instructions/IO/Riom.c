@@ -255,7 +255,7 @@
  * when this CPU is embedded in another machine whose stdout is a guest console. */
 static int riom_trace(void)
 {
-    static int on = -1;
+    static _Atomic int on = -1;
     if (on < 0) { on = nd500_settings()->riomdbg; }
     return on;
 }

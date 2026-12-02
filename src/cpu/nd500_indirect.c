@@ -107,7 +107,7 @@ int nd500_check_indirect_call(
      * gate (PC_OMC set = "other machine" / ND-100) from a genuine NDIX cross-domain
      * syscall gate (PC_IND, no PC_OMC -> target_domain 0 = kernel). Env ND500X_INDDBG. */
     {
-        static int inddbg = -1;
+        static _Atomic int inddbg = -1;
         if (inddbg < 0) inddbg = nd500_settings()->inddbg;
         if (inddbg && (segment == SINTRAN_SEGMENT || target_segment == SINTRAN_SEGMENT)) {
             fprintf(stderr, "[INDDBG] seg=%u off=0x%X CED=%u cap=0x%04X PC_IND=%d PC_OMC=%d tgt_dom=%u tgt_seg=%u\n",

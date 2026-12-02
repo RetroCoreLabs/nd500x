@@ -274,7 +274,7 @@ uint32_t nd500_segment_map_bounded_data(void* cpu_ptr, void* machine_ptr,
     Nd500Cpu* cpu = (Nd500Cpu*)cpu_ptr;
     Nd500Machine* m = (Nd500Machine*)machine_ptr;
 
-    static int bmdbg = -1;
+    static _Atomic int bmdbg = -1;
     if (bmdbg < 0) bmdbg = nd500_settings()->allocdbg;
     if (bmdbg)
         fprintf(stderr, "[BMDBG] psn=%d data_pages=%u reserve=%u free_pages=%u mem_pages=%u\n",
@@ -638,7 +638,7 @@ static int alloc_backed_segment(void* cpu_ptr, void* machine_ptr, uint8_t domain
 
     /* Opt-in layout dump (ND500X_SEG_DUMP) to hunt physical overlap between GSWSP segments. */
     {
-        static int dbg = -1;
+        static _Atomic int dbg = -1;
         if (dbg < 0) dbg = nd500_settings()->seg_dump;
         if (dbg) {
             uint32_t vbase = (uint32_t)assigned_segment << 27; /* VA seg field */

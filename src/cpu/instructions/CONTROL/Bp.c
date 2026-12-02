@@ -178,7 +178,7 @@ void nd500_instr_Bp(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * shutdown reads like an emulator fault when it is the guest saying it has
      * crashed. */
     {
-        static int dbg = -1;
+        static _Atomic int dbg = -1;
         if (dbg < 0) dbg = nd500_settings()->bpdbg;
         if (dbg)
             printf("[BP] breakpoint instruction at PC=0x%08X (BPT %s)\n",

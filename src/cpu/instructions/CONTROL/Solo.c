@@ -283,7 +283,7 @@ void nd500_instr_Solo(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         cpu->solo_start_icount = cpu->instruction_count;
 
     {
-        static int dbg = -1;
+        static _Atomic int dbg = -1;
         if (dbg < 0) dbg = nd500_settings()->solodbg;
         if (dbg)
             printf("[SOLO] Process switch disabled at PC=0x%08X (PSD set, icount=%llu)\n",

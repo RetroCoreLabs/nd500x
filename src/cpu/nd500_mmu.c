@@ -59,7 +59,7 @@ extern int ndlib_aout_image_loaded(void);
  * effect. Still WIP: it shifts demand-paging/page-fault handling to the kernel
  * (via the PGF trap + THA), which needs the trap/u-area path to work. Default
  * OFF so the current boot (mounts root) is unchanged. */
-static int g_mmu_guest_tables = -1;
+static _Atomic int g_mmu_guest_tables = -1;
 static int mmu_use_guest_tables(void) {
     if (g_mmu_guest_tables < 0) g_mmu_guest_tables = nd500_settings()->mmu_guest_tables;
     return g_mmu_guest_tables;
@@ -200,7 +200,7 @@ static int mmu_flat_image_physical(Nd500Cpu* cpu, int domain, uint32_t virtual_a
 #define DEMAND_SEG_MIN_SEGMENT   1       /* 0=alias (identity-backed image); 1..30 demand-backed; 31=SINTRAN window */
 #define DEMAND_SEG_MAX_SEGMENT   30    /* incl. 29=_Kstack/u-area, 30=UDATA; 31=SINTRAN window stays special */
 #define DEMAND_SEG_INIT_BYTES    (128u*1024u)  /* grows on demand beyond this */
-static int mmu_demand_segments = -1;    /* -1 = read env once; default ON */
+static _Atomic int mmu_demand_segments = -1;    /* -1 = read env once; default ON */
 
 // Separate I&D (Instruction & Data) MMU enable flags live in Nd500MmuState:
 // the ND-500 has independent MMU control for instruction and data accesses, and
@@ -486,7 +486,7 @@ static uint32_t nd500_mmu_walk_pst(Nd500Cpu* cpu,
                 psn, virtual_addr);
         {   /* branch tag (env ND500X_PGFDBG): identify WHICH mmu branch raised
              * the silent second _Udata fault (no PTWDBG-L2/PST47 line). */
-            static int pgfd = -1;
+            static _Atomic int pgfd = -1;
             if (pgfd < 0) pgfd = nd500_settings()->pgfdbg;
             if (pgfd) fprintf(stderr, "[PGFSITE] PST-ZERO dom=%d seg=%d psn=%d va=0x%08X use_guest=%d\n",
                               domain, segment, psn, virtual_addr, use_guest);
@@ -851,7 +851,7 @@ static uint32_t nd500_mmu_walk_pst(Nd500Cpu* cpu,
      * a read must not let a later write through, so the lookup re-walks in
      * that case and the trap is raised properly. */
     if (cpu->tlb != NULL && cpu->tlb->on && tlb_cacheable) {
-        g_tlb_misses++;
+        if (cpu->tlb->stat) __atomic_fetch_add(&g_tlb_misses, 1u, __ATOMIC_RELAXED);
         TlbEntry* te = &cpu->tlb->entries[tlb_idx];
         te->tag      = tlb_key;
         te->pfn      = physical_pfn;
@@ -931,7 +931,7 @@ uint32_t nd500_mmu_translate_domain(Nd500Cpu* cpu, uint32_t virtual_addr, int is
             /* Page Used / Written In Page must still be set on a cache hit -
              * the swapper reads them back through RPGU/RWIP and a translation
              * that came from the cache is still an access to that page. */
-            g_tlb_hits++;
+            if (cpu->tlb->stat) __atomic_fetch_add(&g_tlb_hits, 1u, __ATOMIC_RELAXED);
             nd500_page_bits_mark(cpu->machine, hit_phys, is_write);
             return hit_phys;
         }

@@ -419,7 +419,7 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * (incl. NC codegen) never sets it. So deliver the fault address/info only under
      * guest-tables mode and keep the classic N=50 heading otherwise. (trap_cross_
      * domain alone is NOT sufficient: NC also takes cross-domain traps.) */
-    static int ndix_regime = -1;
+    static _Atomic int ndix_regime = -1;
     if (ndix_regime < 0) ndix_regime = nd500_settings()->mmu_guest_tables;
     if (ndix_regime) {
         nd500_write_memory_32(cpu, trap_frame_base + 12,

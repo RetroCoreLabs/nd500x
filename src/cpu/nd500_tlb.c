@@ -18,7 +18,8 @@
 #include <stdio.h>
 #include "nd500_settings.h"   /* emulator knobs, as plain fields */
 
-extern unsigned long long g_tlb_hits, g_tlb_misses, g_tlb_flushes;
+/* Counted in every cache together, and only with ND500X_TLBSTAT. */
+unsigned long long g_tlb_hits, g_tlb_misses, g_tlb_flushes;
 
 /* Defined at the bottom of this file but called from tlb_init_once() above it.
  * GCC 11 let the implicit declaration slide with a warning; GCC 14 and later
@@ -79,7 +80,7 @@ void nd500_tlb_unregister(Nd500Tlb *tlb) {
 
 void nd500_tlb_flush_one(Nd500Tlb *tlb) {
     if (tlb == NULL || !tlb->init) return;
-    g_tlb_flushes++;
+    if (tlb->stat) __atomic_fetch_add(&g_tlb_flushes, 1u, __ATOMIC_RELAXED);
     for (uint32_t i = 0; i < ND500_TLB_SIZE; i++)
         tlb->entries[i].tag = ND500_TLB_EMPTY;
 }
@@ -105,6 +106,7 @@ void nd500_tlb_init_once(Nd500Tlb *tlb) {
     for (uint32_t i = 0; i < ND500_TLB_SIZE; i++)
         tlb->entries[i].tag = ND500_TLB_EMPTY;
     tlb->on = nd500_settings()->tlb_enabled;
+    tlb->stat = nd500_settings()->tlbstat;
     tlb_recount_active();
     nd500_mmu_tlb_stat_install();
     if (!tlb->on)
@@ -114,7 +116,6 @@ void nd500_tlb_init_once(Nd500Tlb *tlb) {
 /* ND500X_TLBSTAT=1: hit/miss/flush counts at exit. A translation cache that
  * is flushed constantly is worse than none, so this is the number that
  * decides whether the design works, not a guess about it. */
-unsigned long long g_tlb_hits, g_tlb_misses, g_tlb_flushes;
 static void tlb_report(void) {
     if (!nd500_settings()->tlbstat) return;
     unsigned long long tot = g_tlb_hits + g_tlb_misses;
@@ -122,4 +123,7 @@ static void tlb_report(void) {
             g_tlb_hits, g_tlb_misses,
             tot ? 100.0 * (double)g_tlb_hits / (double)tot : 0.0, g_tlb_flushes);
 }
-void nd500_mmu_tlb_stat_install(void) { atexit(tlb_report); }
+void nd500_mmu_tlb_stat_install(void) {
+    static int done = 0;
+    if (!__atomic_exchange_n(&done, 1, __ATOMIC_RELAXED)) atexit(tlb_report);
+}

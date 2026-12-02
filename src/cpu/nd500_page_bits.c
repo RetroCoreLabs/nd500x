@@ -34,20 +34,16 @@ typedef struct {
     uint32_t* word[2];      /* indexed by Nd500PageTable; 32 pages per word */
     uint32_t* queried;      /* pages RPGU/RWIP have asked about at least once */
     uint32_t  words;
+
+    /* Query bookkeeping. "Every query answers 1" has two very different causes:
+     * the sweep only ever visited each page once (so 1 is the honest answer for a
+     * freshly cleared page), or it visited pages twice and something re-marked
+     * them in between. Distinct-vs-total separates those without guessing. */
+    unsigned long query_total, query_repeat, query_distinct;
+
+    /* Lowest and highest page ever marked, per table. */
+    uint32_t marked_lo[2], marked_hi[2];
 } PageBits;
-
-/* Query bookkeeping. "Every query answers 1" has two very different causes:
- * the sweep only ever visited each page once (so 1 is the honest answer for a
- * freshly cleared page), or it visited pages twice and something re-marked
- * them in between. Distinct-vs-total separates those without guessing. */
-static unsigned long g_query_total = 0;
-static unsigned long g_query_repeat = 0;
-static unsigned long g_query_distinct = 0;
-
-/* Lowest and highest page ever marked, per table (defined early so the query
- * log in nd500_page_bits_read_bit can print the range). */
-static uint32_t g_marked_lo[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu };
-static uint32_t g_marked_hi[2] = { 0, 0 };
 
 /* ND500X_PGUDBG prints the summary at process exit. It is armed here rather
  * than only at nd500_machine_free() because the --ndix and --debug paths leave
@@ -136,6 +132,7 @@ static PageBits* pb_get(Nd500Machine* m) {
     if (!pb->queried) { free(pb->word[0]); free(pb->word[1]); free(pb); return NULL; }
     pb->page_count = pages;
     pb->words = words;
+    pb->marked_lo[0] = pb->marked_lo[1] = 0xFFFFFFFFu;
     m->page_bits = pb;
     pb_arm_report(m);
     return pb;
@@ -152,7 +149,7 @@ void nd500_page_bits_mark(Nd500Machine* m, uint32_t phys_addr, int is_write) {
      * PC that caused it. "Who re-sets this bit after ZPGU cleared it" cannot be
      * answered any other way - the counters only say that it happened. */
     {
-        static long watch = -2;
+        static _Atomic long watch = -2;
         static unsigned shown = 0;
         if (watch == -2) watch = nd500_settings()->pguwatch;
         if (watch >= 0 && (uint32_t)watch == page && shown < 40u) {
@@ -165,14 +162,14 @@ void nd500_page_bits_mark(Nd500Machine* m, uint32_t phys_addr, int is_write) {
     }
 
     pb->word[ND500_PAGE_TABLE_PGU][page >> 5] |= 1u << (page & 31u);
-    if (g_marked_lo[ND500_PAGE_TABLE_PGU] == 0xFFFFFFFFu ||
-        page < g_marked_lo[ND500_PAGE_TABLE_PGU]) g_marked_lo[ND500_PAGE_TABLE_PGU] = page;
-    if (page > g_marked_hi[ND500_PAGE_TABLE_PGU]) g_marked_hi[ND500_PAGE_TABLE_PGU] = page;
+    if (pb->marked_lo[ND500_PAGE_TABLE_PGU] == 0xFFFFFFFFu ||
+        page < pb->marked_lo[ND500_PAGE_TABLE_PGU]) pb->marked_lo[ND500_PAGE_TABLE_PGU] = page;
+    if (page > pb->marked_hi[ND500_PAGE_TABLE_PGU]) pb->marked_hi[ND500_PAGE_TABLE_PGU] = page;
     if (is_write) {
         pb->word[ND500_PAGE_TABLE_WIP][page >> 5] |= 1u << (page & 31u);
-        if (g_marked_lo[ND500_PAGE_TABLE_WIP] == 0xFFFFFFFFu ||
-            page < g_marked_lo[ND500_PAGE_TABLE_WIP]) g_marked_lo[ND500_PAGE_TABLE_WIP] = page;
-        if (page > g_marked_hi[ND500_PAGE_TABLE_WIP]) g_marked_hi[ND500_PAGE_TABLE_WIP] = page;
+        if (pb->marked_lo[ND500_PAGE_TABLE_WIP] == 0xFFFFFFFFu ||
+            page < pb->marked_lo[ND500_PAGE_TABLE_WIP]) pb->marked_lo[ND500_PAGE_TABLE_WIP] = page;
+        if (page > pb->marked_hi[ND500_PAGE_TABLE_WIP]) pb->marked_hi[ND500_PAGE_TABLE_WIP] = page;
     }
 }
 
@@ -188,12 +185,12 @@ uint32_t nd500_page_bits_read_bit(Nd500Machine* m, Nd500PageTable table, uint32_
                  : ((pb->word[table][page >> 5] >> (page & 31u)) & 1u);
 
     if (page < pb->page_count && pb->queried) {
-        g_query_total++;
+        pb->query_total++;
         if ((pb->queried[page >> 5] >> (page & 31u)) & 1u) {
-            g_query_repeat++;
+            pb->query_repeat++;
         } else {
             pb->queried[page >> 5] |= 1u << (page & 31u);
-            g_query_distinct++;
+            pb->query_distinct++;
         }
     }
 
@@ -203,14 +200,14 @@ uint32_t nd500_page_bits_read_bit(Nd500Machine* m, Nd500PageTable table, uint32_
      * is the only way to tell those apart, and the answer decides whether the
      * tables are wired to the right page-number space at all. */
     {
-        static int dbg = -1;
+        static _Atomic int dbg = -1;
         static unsigned long shown = 0;
         if (dbg < 0) dbg = nd500_settings()->pgudbg;
         if (dbg && shown < 24u) {
             shown++;
             fprintf(stderr, "[PGUQ] %s page=%u (raw 0x%X) -> %u  [marked range %u..%u]\n",
                     table == ND500_PAGE_TABLE_PGU ? "RPGU" : "RWIP",
-                    page, raw, out, g_marked_lo[table], g_marked_hi[table]);
+                    page, raw, out, pb->marked_lo[table], pb->marked_hi[table]);
         }
     }
     return out;
@@ -268,7 +265,7 @@ static const char* const g_op_name[ND500_PAGE_OP_COUNT] = {
 };
 
 void nd500_page_bits_count(Nd500PageOp op) {
-    if ((int)op >= 0 && (int)op < ND500_PAGE_OP_COUNT) g_op_count[op]++;
+    if ((int)op >= 0 && (int)op < ND500_PAGE_OP_COUNT) __atomic_fetch_add(&g_op_count[op], 1u, __ATOMIC_RELAXED);
 }
 
 void nd500_page_bits_report(Nd500Machine* m) {
@@ -288,7 +285,7 @@ void nd500_page_bits_report(Nd500Machine* m) {
         fprintf(stderr, " %s=%lu", g_op_name[i], g_op_count[i]);
     }
     fprintf(stderr, "\n[PGU] queries: %lu total, %lu distinct pages, %lu repeats\n",
-            g_query_total, g_query_distinct, g_query_repeat);
+            pb ? pb->query_total : 0ul, pb ? pb->query_distinct : 0ul, pb ? pb->query_repeat : 0ul);
     fprintf(stderr, "[PGU] pages marked: PGU=%lu WIP=%lu of %lu frames\n",
             set[ND500_PAGE_TABLE_PGU], set[ND500_PAGE_TABLE_WIP],
             pb ? (unsigned long)pb->page_count : 0ul);

@@ -359,7 +359,7 @@ void nd500_bus_write8(Nd500Machine* m, uint32_t addr, uint8_t val) {
          * class of translation bugs (a bogus PTE sends a kernel store past
          * memory_size and the data just vanishes - reads then return 0).
          * Log the first few drops (env ND500X_DROPDBG). */
-        static int dropd = -1;
+        static _Atomic int dropd = -1;
         if (dropd < 0) dropd = nd500_settings()->dropdbg;
         if (dropd) {
             static unsigned n = 0;
@@ -382,7 +382,7 @@ void nd500_bus_write8(Nd500Machine* m, uint32_t addr, uint8_t val) {
      * creates proc1/init; if NOTHING writes here, proc1 was never created (the
      * NDIX-boot 0x844 idle regression: proc1 never scheduled). Env-gated. */
     {
-        static int dit1 = -1;
+        static _Atomic int dit1 = -1;
         if (dit1 < 0) dit1 = nd500_settings()->dit1dbg;
         if (dit1 && addr >= 0x90100u && addr < 0x90200u && val != 0) {
             static unsigned n = 0;
@@ -397,7 +397,7 @@ void nd500_bus_write8(Nd500Machine* m, uint32_t addr, uint8_t val) {
      * the guest kernel installs the data-page-0 ("/etc/init") and stack PTEs that
      * the seg-30/_Udata (0xF0000000) and seg-1 (0x08000014) walks read as empty. */
     {
-        static int l2w = -1;
+        static _Atomic int l2w = -1;
         if (l2w < 0) l2w = nd500_settings()->l2watch;
         if (l2w && ((addr >= 0x489000u && addr < 0x489020u) || (addr >= 0x48A000u && addr < 0x48A020u))) {
             /* Zero-clears are noise (the 2KB page wipe): sample the first few.
@@ -427,7 +427,7 @@ void nd500_bus_write8(Nd500Machine* m, uint32_t addr, uint8_t val) {
      * word/halfword funnel, fecall DMA) - finds where init's dcode
      * ("/etc/init") physically lands during the boot. */
     {
-        static int dcd = -1;
+        static _Atomic int dcd = -1;
         if (dcd < 0) dcd = nd500_settings()->dcodedbg;
         if (dcd) {
             static uint32_t match_addr = 0; static int match_len = 0;
@@ -451,7 +451,7 @@ void nd500_bus_write8(Nd500Machine* m, uint32_t addr, uint8_t val) {
      * this exact physical byte, so a non-CPU (emulator-internal) writer can be
      * identified and resolved with addr2line. */
     {
-        static long catch_addr = -2;
+        static _Atomic long catch_addr = -2;
         if (catch_addr == -2) catch_addr = nd500_settings()->ptecatch;
         if (catch_addr >= 0 && addr == (uint32_t)catch_addr) {
             long delta = (char*)__builtin_return_address(0) - (char*)&nd500_bus_write8;

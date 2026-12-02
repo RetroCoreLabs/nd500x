@@ -167,7 +167,7 @@
  * (end-of-list walk with a large level count, e.g. LED) - unconditional
  * prints flooded program output. */
 static int chain_dbg(void) {
-    static int latch = -1;
+    static _Atomic int latch = -1;
     if (latch < 0) latch = nd500_settings()->chaindbg;
     return latch;
 }

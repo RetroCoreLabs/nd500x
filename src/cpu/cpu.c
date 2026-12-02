@@ -416,7 +416,7 @@ bool nd500_cpu_step(Nd500Cpu* cpu) {
      * `chan==0 || rp->p_stat!=SRUN || rp->p_rlink`. Dump the real bytes so we can
      * tell WHICH of the three conditions fired, without guessing frame layout. */
     {
-        static int slpdbg = -1;
+        static _Atomic int slpdbg = -1;
         if (slpdbg < 0) slpdbg = nd500_settings()->slpdbg;
         if (slpdbg && cpu->PC == 0x00011F75u) {
             uint32_t pu = nd500_mmu_peek(cpu, 0xE8000008u); /* &u.u_procp (seg 29) */
@@ -445,7 +445,7 @@ bool nd500_cpu_step(Nd500Cpu* cpu) {
      * memory's ENTT fault-address fix must deliver the REAL vaddr (0x08000014 /
      * 0xF0000000), not the bogus 0x32 (=arg-count N). Args are on the stack at B+. */
     {
-        static int pidbg = -1;
+        static _Atomic int pidbg = -1;
         if (pidbg < 0) pidbg = nd500_settings()->pageindbg;
         if (pidbg && cpu->PC == 0x0002FD24u) {
             for (uint32_t off = 0x14; off <= 0x28; off += 4) {
@@ -546,7 +546,7 @@ bool nd500_cpu_step(Nd500Cpu* cpu) {
              * demand-paged text page can legitimately read as zero for a
              * moment while its disk read is in flight - halting there hides
              * whether the page arrives. */
-            static int nz = -1;
+            static _Atomic int nz = -1;
             if (nz < 0) nz = nd500_settings()->no_invalid00;
             if (nz) {
                 static unsigned zc = 0;
@@ -615,7 +615,7 @@ invalid00_done: ;
         nd500_fecall_tick(cpu);
     }
     if (nd500_settings()->piadbg) {
-        static int prev_pia = -1;
+        static _Atomic int prev_pia = -1;
         static uint32_t prev_pc = 0;
         int pia = (cpu->ST1 >> 1) & 1;   /* PIA = ST1 bit 1 */
         if (prev_pia == 1 && pia == 0)
@@ -898,7 +898,7 @@ invalid00_done: ;
      * actually reaches. Addresses from the parsed vmunix symbol table (only
      * locore + properly relocated symbols; verified against _splx@0x83A). */
     {
-        static int iod = -1;
+        static _Atomic int iod = -1;
         if (iod < 0) iod = nd500_settings()->iocdbg;
         if (iod && cpu->CED == 0) {
             const char* n =
@@ -924,7 +924,7 @@ invalid00_done: ;
      * falls through to the ENOTTY default. Window covers the embedded
      * TIOCGETD/TIOCGETP constants at 0x1AB61/0x1AB90. */
     {
-        static int td2 = -1;
+        static _Atomic int td2 = -1;
         if (td2 < 0) td2 = nd500_settings()->ttydbg;
         if (td2 && cpu->CED == 0 && old_pc >= 0x1AB30u && old_pc <= 0x1ABE0u) {
             static unsigned q = 0;
@@ -950,7 +950,7 @@ invalid00_done: ;
          * kernel frame; syscall() reads it) plus the frame, so a failing call can
          * be named instead of guessed. Bounded. */
         {
-            static int scn = -1;
+            static _Atomic int scn = -1;
             if (scn < 0) scn = nd500_settings()->syscno;
             if (scn && old_pc == 0x38f7a) {
                 static unsigned n = 0;
@@ -965,7 +965,7 @@ invalid00_done: ;
          * in the fu*-routine window [0x640,0x6C0] - shows whether the faulting
          * fubyte at ~0x678 is re-executed after the _Udata pagein. */
         {
-            static int exed = -1;
+            static _Atomic int exed = -1;
             if (exed < 0) exed = nd500_settings()->exedbg;
             if (exed && old_pc >= 0x640 && old_pc < 0x6E0) {
                 static uint64_t xn = 0;
@@ -1010,7 +1010,7 @@ invalid00_done: ;
      * RET at PC=0x29 (manual 4.2.5.2: domain-return gate is CAD!=CED && CAD!=0).
      * ------------------------------------------------------------------- */
     {
-        static int caddbg = -1;
+        static _Atomic int caddbg = -1;
         static uint32_t last_cad = 0xFFFFFFFFu;
         if (caddbg < 0) caddbg = nd500_settings()->caddbg;
         if (caddbg && cpu->CAD != last_cad) {
@@ -1042,7 +1042,7 @@ invalid00_done: ;
      * crash and exposes the NEXT blocker. Disabled unless the env var is set.
      * ------------------------------------------------------------------- */
     if (old_pc == 0x08024834u) {
-        static int guard_mode = -1; /* -1 unread, 0 off, 1 on */
+        static _Atomic int guard_mode = -1; /* -1 unread, 0 off, 1 on */
         if (guard_mode < 0) guard_mode = nd500_settings()->nc_typetag_guard;
         /* h1 (cpu->I[0]) now holds mem16[recordA], big-endian, so its high
          * byte is the record's tag byte at offset 0. A type-3 object has
@@ -1808,7 +1808,7 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
      * below _Ktrap (0xE8000736) is what makes locore trapex panic "kernel stack
      * underflow detected during trap" on return. Log the trap that causes it. */
     if ((trapBit & TRAP_INTERRUPT_MASK) && cpu->CED == 0 && cpu->B < 0xE8000736u) {
-        static int ksudbg = -1;
+        static _Atomic int ksudbg = -1;
         if (ksudbg < 0) ksudbg = nd500_settings()->ksudbg;
         if (ksudbg)
             fprintf(stderr, "[KSUDBG] kernel trap bit=%d trapPC=0x%08X B=0x%08X L=0x%08X R=0x%08X TOS=0x%08X CAD=%u data=0x%08X\n",
@@ -1818,7 +1818,7 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
     /* Trap tracing, off by default - it was firing on every ignorable trap (AZ,
      * stack-overflow, ...) and polluting normal program output. Enable with
      * ND500X_TRAPLOG=1 when debugging traps. */
-    static int traplog = -1;
+    static _Atomic int traplog = -1;
     if (traplog < 0) traplog = nd500_settings()->traplog;
     if (traplog) {
         fprintf(stderr, "[DEBUG] raise_trap: trapBit=0x%llX trapPC=0x%08X dataAddr=0x%08X INTERRUPT=%d instr_count=%llu\n",
@@ -1898,7 +1898,7 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
         (cpu->ST1 & ND500_FLAG_PSD)) {
         cpu->ST1 |= (uint32_t)TRAP_DE;
         {
-            static int dbg = -1;
+            static _Atomic int dbg = -1;
             if (dbg < 0) dbg = nd500_settings()->solodbg;
             if (dbg)
                 fprintf(stderr, "[SOLO] DE: non-ignorable trap 0x%llX at PC=0x%08X "
@@ -1926,7 +1926,7 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
          * or when a fault occurs while ALREADY inside a handler (a double fault - our single-level
          * saved-trap state cannot nest, and a nested non-ignorable trap is a genuine hard error).
          * Opt out with ND500X_NO_TRAP_DISPATCH=1 to restore the old always-halt behavior. */
-        static int td = -1;
+        static _Atomic int td = -1;
         if (td < 0) td = nd500_settings()->trap_dispatch;
         /* THE LOCAL TRAP ENABLE GATE. Ported from RetroCore CpuND500.Trap.cs
          * RaiseTrap ("THE LOCAL-TRAP-ENABLE GATE"), which reads it out of the
@@ -1979,7 +1979,7 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
              * outcome as an empty slot: fall through to the sink. */
             uint32_t hp = nd500_mmu_peek_space(cpu, cpu->THA + tn * 4, (uint8_t)cpu->CED, 0);
             uint32_t haddr = (hp == 0xFFFFFFFFu) ? 0u : nd500_bus_read32(cpu->machine, hp);
-            { static int thd = -1;
+            { static _Atomic int thd = -1;
               if (thd < 0) thd = nd500_settings()->thadbg;
               if (thd) fprintf(stderr, "[THADBG] trap %d trapPC=0x%08X data=0x%08X CED=%u CAD=%u THA=0x%08X slot@0x%08X haddr=0x%08X xdom=%d\n",
                                tn, trapPC, dataAddr, cpu->CED, cpu->CAD, cpu->THA, hp, haddr, cpu->trap_cross_domain); }
@@ -2122,7 +2122,7 @@ void check_solo_timeout(Nd500Cpu* cpu, uint32_t trappingPC) {
         return;
 
     {
-        static int dbg = -1;
+        static _Atomic int dbg = -1;
         if (dbg < 0) dbg = nd500_settings()->solodbg;
         if (dbg)
             fprintf(stderr, "[SOLO] DT: process switch disabled for %llu cycles "
@@ -2500,7 +2500,7 @@ void trap_floating_underflow(Nd500Cpu* cpu, uint32_t pc) {
 /* Backing check for the ND500X_TRAPLOG macro in cpu_protos.h. Calling getenv()
  * on a per-instruction path would be absurd, so cache the answer on first use. */
 int nd500x_traplog(void) {
-    static int state = -1;
+    static _Atomic int state = -1;
     if (state < 0) state = nd500_settings()->traplog;
     return state;
 }

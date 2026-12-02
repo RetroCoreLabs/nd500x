@@ -38,7 +38,7 @@ static void nd_uwatch(Nd500Cpu* cpu, uint32_t vaddr, uint32_t paddr, uint32_t va
         { 0x18186000u, "swaputl"  },
         { 0x18188000u, "pushutl"  },
     };
-    static int on = -1;
+    static _Atomic int on = -1;
     if (on < 0) on = nd500_settings()->uwatch;
     if (!on) return;
     /* A store whose bytes cross a 2KB page boundary is translated ONCE, for
@@ -216,7 +216,7 @@ void nd500_write_memory_8(Nd500Cpu* cpu, uint32_t vaddr, uint8_t value) {
      * Reveals WHICH virtual address the name buffer really is and where it
      * translates physically (the post-exec namei-ENOENT hunt). */
     {
-        static int sld = -1;
+        static _Atomic int sld = -1;
         if (sld < 0) sld = nd500_settings()->slashdbg;
         if (sld && cpu->CED == 0 && value == 0x2F) {
             static unsigned n = 0;
@@ -323,7 +323,7 @@ uint32_t nd500_read_memory_32(Nd500Cpu* cpu, uint32_t vaddr) {
      * is at user B+20=0x08000014 -> _Udata window 0xF8000014. Log reads in that window
      * (CED==0) to see whether fuword resolves init's args (code should be 0x3B=59). */
     {
-        static int udbg = -1;
+        static _Atomic int udbg = -1;
         if (udbg < 0) udbg = nd500_settings()->udatadbg;
         if (udbg && cpu->CED == 0 && vaddr >= 0xF0000000u)
             fprintf(stderr, "[UDATA] read vaddr=0x%08X paddr=0x%08X value=0x%08X (fuword) B=0x%08X\n", vaddr, paddr, value, cpu->B);
@@ -555,7 +555,7 @@ void nd500_write_memory_8_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t value, u
                 vaddr, paddr, domain, value);
     /* Kernel path-copy tracer (env ND500X_SLASHDBG) - see write_memory_8. */
     {
-        static int sld = -1;
+        static _Atomic int sld = -1;
         if (sld < 0) sld = nd500_settings()->slashdbg;
         if (sld && domain == 0 && value == 0x2F) {
             static unsigned n = 0;
@@ -567,7 +567,7 @@ void nd500_write_memory_8_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t value, u
     /* _Udata window WRITE trace (env ND500X_UDATADBG): where does the kernel's
      * copyout of init's dcode ("/etc/init") land physically? */
     {
-        static int udbg = -1;
+        static _Atomic int udbg = -1;
         if (udbg < 0) udbg = nd500_settings()->udatadbg;
         if (udbg && vaddr >= 0xF0000000u && vaddr < 0xF8000000u) {
             static uint64_t n = 0;
@@ -662,7 +662,7 @@ uint32_t nd500_read_memory_32_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t doma
      * execve path read user memory through seg 30/31 via THIS domain variant
      * (the non-domain read_memory_32 probe never fires). */
     {
-        static int udbg = -1;
+        static _Atomic int udbg = -1;
         if (udbg < 0) udbg = nd500_settings()->udatadbg;
         if (udbg && domain == 0 && vaddr >= 0xF0000000u) {
             static uint64_t n = 0;
@@ -699,7 +699,7 @@ void nd500_write_memory_32_domain(Nd500Cpu* cpu, uint32_t vaddr, uint32_t value,
     { nd500_ptewatch_wr(cpu->PC, vaddr, paddr, value, 32); }
     /* _Udata window WRITE trace (env ND500X_UDATADBG) - see write_8_domain. */
     {
-        static int udbg = -1;
+        static _Atomic int udbg = -1;
         if (udbg < 0) udbg = nd500_settings()->udatadbg;
         if (udbg && vaddr >= 0xF0000000u && vaddr < 0xF8000000u) {
             static uint64_t n = 0;

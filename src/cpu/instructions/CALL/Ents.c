@@ -194,7 +194,7 @@ void nd500_instr_Ents(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * that keeps climbing pinpoints the call sites whose frames leak. Env-gated. */
     {
         static uint32_t hwm = 0;
-        static int stkdbg = -1;
+        static _Atomic int stkdbg = -1;
         if (stkdbg < 0) stkdbg = nd500_settings()->stkdbg;
         if (stkdbg && new_b > hwm) {
             hwm = new_b;

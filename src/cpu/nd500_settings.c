@@ -27,7 +27,7 @@
 #include <string.h>
 
 static Nd500Settings s_settings;
-static int           s_ready = 0;
+static int           s_ready = 0;   /* 0 not read, 1 being read by a thread, 2 read */
 
 /* "set and not 0" - the test almost every old getenv site used. */
 static int env_flag(const char* name) {
@@ -269,8 +269,16 @@ void nd500_settings_load_env(void) {
 }
 
 Nd500Settings* nd500_settings(void) {
-    if (!s_ready) {
-        s_ready = 1;
+    int state = __atomic_load_n(&s_ready, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(state != 2, 0)) {
+        /* The first caller reads them; a thread that comes meanwhile waits, so nobody sees
+         * settings that are half read. */
+        state = 0;
+        if (!__atomic_compare_exchange_n(&s_ready, &state, 1, 0, __ATOMIC_ACQUIRE,
+                                         __ATOMIC_ACQUIRE)) {
+            while (__atomic_load_n(&s_ready, __ATOMIC_ACQUIRE) != 2) { }
+            return &s_settings;
+        }
         nd500_settings_defaults(&s_settings);
         /* Read the environment ONCE, here, so every existing script,
          * run-ndix.sh invocation and unit test behaves exactly as before.
@@ -278,6 +286,7 @@ Nd500Settings* nd500_settings(void) {
          * changing a variable after the emulator has started.) A host that
          * wants nothing ambient calls nd500_settings_defaults() afterwards. */
         nd500_settings_load_env();
+        __atomic_store_n(&s_ready, 2, __ATOMIC_RELEASE);
     }
     return &s_settings;
 }

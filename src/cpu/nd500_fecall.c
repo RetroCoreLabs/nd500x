@@ -390,7 +390,7 @@ static void fe_idev(Nd500Cpu* cpu, uint32_t gen, Pkt* cpk, Pkt* rpk) {
      * bails early (xg.c:137) and never issues the DCTL_WAIT / sleep(&xwbuf) that
      * currently deadlocks the boot - to see whether the cross-message subsystem
      * is required to reach mountfs / the root disk read. */
-    static int noxmsg = -1;
+    static _Atomic int noxmsg = -1;
     if (noxmsg < 0) noxmsg = nd500_settings()->noxmsg;
     if (noxmsg && gen == GEN_XMSG) {
         pkt_wr16(rpk, ID_RPK_COMPLETION, 1);   /* error -> xgattach returns early */
@@ -566,7 +566,7 @@ static void fe_rcon(Nd500Cpu* cpu, uint32_t physaddr_word, Pkt* rpk) {
 }
 
 static int fedbg(void) {
-    static int v = -1;
+    static _Atomic int v = -1;
     if (v < 0) v = nd500_settings()->fedbg;
     return v;
 }
@@ -938,7 +938,7 @@ static pthread_mutex_t g_conq_mtx = PTHREAD_MUTEX_INITIALIZER;
  * ND500X_RAW_BS=1 turns the translation off, for a program that genuinely wants
  * ^H as data - vi bound to ^H for cursor-left being the obvious one. */
 static int fe_translate_bs(void) {
-    static int on = -1;
+    static _Atomic int on = -1;
     if (on < 0) on = nd500_settings()->translate_bs;
     return on;
 }
@@ -1259,7 +1259,7 @@ static void fe_tty_out(int unit, const unsigned char* buf, int len) {
  * to pass all eight bits through if you ever need binary console output.
  */
 static int fe_console_8bit(void) {
-    static int on = -1;
+    static _Atomic int on = -1;
     if (on < 0) on = nd500_settings()->console_8bit;
     return on;
 }
@@ -1323,7 +1323,9 @@ static void tick_report(void) {
             g_tick_seen ? 100.0*(double)g_tick_gated/(double)g_tick_seen : 0.0);
 }
 void nd500_fecall_tick(Nd500Cpu* cpu) {
-    { static int reg = 0; if (!reg) { reg = 1; atexit(tick_report); } }
+    { static int reg = 0;
+      if (!__atomic_load_n(&reg, __ATOMIC_RELAXED) && !__atomic_exchange_n(&reg, 1, __ATOMIC_RELAXED))
+          atexit(tick_report); }
     if (!cpu) return;
     /* Do nothing at all until the guest has negotiated MON 600 with FE_INIT.
      *
@@ -1350,7 +1352,7 @@ void nd500_fecall_tick(Nd500Cpu* cpu) {
      * user process runs. This one can. */
     {
         extern unsigned long long g_tick_due_any, g_tick_user;
-        static int st2 = -1;
+        static _Atomic int st2 = -1;
         if (st2 < 0) st2 = nd500_settings()->tickstat;
         if (st2 && cpu->instruction_count && (cpu->instruction_count % FE_CLOCK_PERIOD) == 0) {
             g_tick_due_any++;
@@ -1366,7 +1368,7 @@ void nd500_fecall_tick(Nd500Cpu* cpu) {
         }
     }
     /* Periodic clock can be disabled for isolation (ND500X_NOFECLOCK=1). */
-    static int noclk = -1;
+    static _Atomic int noclk = -1;
     if (noclk < 0) noclk = nd500_settings()->nofeclock;
     int clock_due = !noclk && cpu->instruction_count && (cpu->instruction_count % FE_CLOCK_PERIOD) == 0;
 
@@ -1411,7 +1413,7 @@ void nd500_fecall_tick(Nd500Cpu* cpu) {
      * for them the hazard above is real whatever domain happens to be running.
      * ND500X_NOUSERCLOCK=1 restores the old behaviour. */
     if (cpu->CED != 0) {
-        static int nouclk = -1;
+        static _Atomic int nouclk = -1;
         if (nouclk < 0) nouclk = nd500_settings()->nouserclock;
         if (nouclk || !g_clock_pending) return;
         /* Same CALL/ENT* interlock as the kernel path below. */
@@ -1453,7 +1455,7 @@ void nd500_fecall_tick(Nd500Cpu* cpu) {
      * spinning `yes` looks like from the console. Measure it, do not assume. */
     {
         extern unsigned long long g_tick_gated, g_tick_seen;
-        static int st = -1;
+        static _Atomic int st = -1;
         if (st < 0) st = nd500_settings()->tickstat;
         if (st && cpu->instruction_count && (cpu->instruction_count % FE_CLOCK_PERIOD) == 0) {
             g_tick_seen++;
@@ -1539,7 +1541,7 @@ void nd500_fecall_tick(Nd500Cpu* cpu) {
 
         /* SIINTR delivery trace (env ND500X_SIDBG). */
         if (q_gen == GEN_SIINTR) {
-            static int sidbg = -1;
+            static _Atomic int sidbg = -1;
             if (sidbg < 0) sidbg = nd500_settings()->sidbg;
             if (sidbg)
                 fprintf(stderr, "[SIDBG] deliver interrupt gen=8 sub=%u rpk=0x%08X ipl=%u (IPL_SI=3) PC=0x%08X CED=%u\n",
@@ -1610,7 +1612,7 @@ int nd500_fecall(Nd500Cpu* cpu, uint32_t arg_count, const uint32_t* arg_addresse
      *                       i.e. no payload - the request IS the signal
      * Anything else on generic 8 is unexpected and worth seeing. */
     if (gen == GEN_SIINTR) {
-        static int sidbg = -1;
+        static _Atomic int sidbg = -1;
         if (sidbg < 0) sidbg = nd500_settings()->sidbg;
         if (sidbg) {
             uint32_t qual = (request >> 16) & 0xFFFF;

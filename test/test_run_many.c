@@ -23,6 +23,8 @@
 
 #include "nd500_mon_glue.h"
 #include "nd500_run.h"
+#include "../src/cpu/cpu_protos.h"
+#include "../src/cpu/nd500_settings.h"
 #include "../src/ndlib/ndlib.h"
 #include <ndmon/mon.h>
 #include <ndmon/mon_config.h>
@@ -390,6 +392,38 @@ static MonResult own_175B(MonContext *ctx)
 
 /* ---- The cases --------------------------------------------------------------------------- */
 
+/* Nothing has run in this process: two threads ask for the settings and for an instruction at the
+ * same moment. */
+static pthread_barrier_t g_first;
+static void *first_main(void *p)
+{
+    (void)pthread_barrier_wait(&g_first);
+    const int cache = nd500_settings()->tlb_enabled;
+    const int same = strcmp(nd500_instr_mnemonic(0x00C0), "go") == 0;
+    *(int *)p = (cache ? 1 : 0) | (same ? 2 : 0);
+    return NULL;
+}
+static void case_first(void)
+{
+    pthread_t t[2];
+    int got[2] = {0, 0};
+    (void)pthread_barrier_init(&g_first, NULL, 2);
+    for (int i = 0; i < 2; i++)
+    {
+        if (pthread_create(&t[i], NULL, first_main, &got[i]) != 0)
+        {
+            exit(1);
+        }
+    }
+    for (int i = 0; i < 2; i++)
+    {
+        pthread_join(t[i], NULL);
+        check((got[i] & 1) != 0, "the settings are read (translation cache on)");
+        check((got[i] & 2) != 0, "the instruction table is filled (go)");
+    }
+    (void)pthread_barrier_destroy(&g_first);
+}
+
 /* Each program alone, then both at the same moment: both end as alone, after as many
  * instructions. */
 static void case_two(void)
@@ -486,6 +520,7 @@ static const struct
     const char *name;
     void (*run)(void);
 } cases[] = {
+    {"first", case_first},
     {"files", case_files},
     {"two", case_two},
 };

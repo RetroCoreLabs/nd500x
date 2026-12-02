@@ -184,7 +184,7 @@ void nd500_instr_Pctsb(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      */
 
     {
-        static int dbg = -1;
+        static _Atomic int dbg = -1;
         if (dbg < 0) dbg = nd500_settings()->tsbdbg;
         if (dbg)
             printf("[PCTSB] Program TLB clear (emulator no-op) at PC=0x%08X\n", fi->address);

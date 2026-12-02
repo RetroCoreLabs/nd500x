@@ -77,7 +77,7 @@ static inline uint8_t mmu_read8(Nd500Cpu* cpu, uint32_t vaddr, int is_write, int
 #define NC_WWATCH_LO 0x1802A1B0u
 #define NC_WWATCH_HI 0x1802A1D0u
 static inline void nc_wwatch(Nd500Cpu* cpu, uint32_t vaddr, int width, uint32_t val) {
-    static int mode = -1;
+    static _Atomic int mode = -1;
     if (mode < 0) mode = nd500_settings()->nc_wwatch;
     if (!mode) return;
     if (vaddr >= NC_WWATCH_LO && vaddr < NC_WWATCH_HI) {
@@ -107,7 +107,7 @@ static inline void mmu_write8(Nd500Cpu* cpu, uint32_t vaddr, uint8_t val) {
     { nd500_ptewatch_wr(cpu->PC, vaddr, paddr, val, 8); }
     /* Kernel path-copy tracer (env ND500X_SLASHDBG) - see write_memory_8. */
     {
-        static int sld = -1;
+        static _Atomic int sld = -1;
         if (sld < 0) sld = nd500_settings()->slashdbg;
         if (sld && cpu->CED == 0 && val == 0x2F) {
             static unsigned n = 0;
@@ -147,7 +147,7 @@ static inline uint16_t mmu_read16(Nd500Cpu* cpu, uint32_t vaddr, int is_write, i
      * plus strcmp per entry - on every kernel-domain read of the _Udata
      * window, which NDIX does constantly. */
     {
-        static int udbg = -1;
+        static _Atomic int udbg = -1;
         if (udbg < 0) udbg = nd500_settings()->udatadbg;
         if (udbg && cpu->CED == 0 && vaddr >= 0xF0000000u)
             printf("[UDATA16] PC=0x%08X CED=0 read16 vaddr=0x%08X paddr=0x%08X\n",
@@ -192,7 +192,7 @@ static inline uint32_t mmu_read32(Nd500Cpu* cpu, uint32_t vaddr, int is_write, i
 
     /* Latched - see mmu_read16 above. */
     {
-        static int udbg = -1;
+        static _Atomic int udbg = -1;
         if (udbg < 0) udbg = nd500_settings()->udatadbg;
         if (udbg && cpu->CED == 0 && vaddr >= 0xF0000000u)
             printf("[UDATA32] PC=0x%08X CED=0 read32 vaddr=0x%08X paddr=0x%08X\n",
@@ -318,36 +318,45 @@ static InstrMeta g_fallback_unknown = {0xFFFF, "???", 0, 0};
  * in the variant field, so this preserves the previous behaviour byte for
  * byte. */
 static const InstrMeta* g_meta_index[65536];
-static int g_meta_index_built;
+static int g_meta_index_built;   /* 0 no, 1 a thread builds it, 2 ready */
 
 static void build_meta_index(void) {
+    /* Map generated table to our simple view */
+    InstrMeta* t = (InstrMeta*)calloc(g_nd500_instrs_count, sizeof(InstrMeta));
+    if (!t) {
+        nd500_instr_load_default();
+    } else {
+        for (size_t i = 0; i < g_nd500_instrs_count; ++i) {
+            t[i].opcode = g_nd500_instrs[i].opcode;
+            snprintf(t[i].mnemonic, sizeof(t[i].mnemonic), "%s", g_nd500_instrs[i].mnemonic);
+            t[i].operands = g_nd500_instrs[i].operands;
+            t[i].prefixes_mask = g_nd500_instrs[i].prefixes_mask;
+            t[i].variant = g_nd500_instrs[i].variant;
+            t[i].has_variable_operands = g_nd500_instrs[i].has_variable_operands;
+            for (int j = 0; j < 4; j++) t[i].op_templates[j] = g_nd500_instrs[i].op_templates[j];
+        }
+        g_table = t;
+        g_table_count = g_nd500_instrs_count;
+    }
     for (size_t i = 0; i < g_table_count; ++i) {
         uint16_t op = g_table[i].opcode;
         if (!g_meta_index[op]) g_meta_index[op] = &g_table[i];
     }
-    g_meta_index_built = 1;
+}
+
+/* The first thread builds the index; one that comes meanwhile waits for it. */
+static void meta_index_once(void) {
+    int state = 0;
+    if (__atomic_compare_exchange_n(&g_meta_index_built, &state, 1, 0, __ATOMIC_ACQUIRE,
+                                    __ATOMIC_ACQUIRE)) {
+        build_meta_index();
+        __atomic_store_n(&g_meta_index_built, 2, __ATOMIC_RELEASE);
+    }
+    while (__atomic_load_n(&g_meta_index_built, __ATOMIC_ACQUIRE) != 2) { }
 }
 
 static const InstrMeta* lookup(uint16_t opcode) {
-    if (!g_table) {
-        /* Map generated table to our simple view */
-        g_table_count = g_nd500_instrs_count;
-        g_table = (InstrMeta*)calloc(g_table_count, sizeof(InstrMeta));
-        if (!g_table) {
-            nd500_instr_load_default();
-            return &g_table[0];
-        }
-        for (size_t i = 0; i < g_table_count; ++i) {
-            g_table[i].opcode = g_nd500_instrs[i].opcode;
-            snprintf(g_table[i].mnemonic, sizeof(g_table[i].mnemonic), "%s", g_nd500_instrs[i].mnemonic);
-            g_table[i].operands = g_nd500_instrs[i].operands;
-            g_table[i].prefixes_mask = g_nd500_instrs[i].prefixes_mask;
-            g_table[i].variant = g_nd500_instrs[i].variant;
-            g_table[i].has_variable_operands = g_nd500_instrs[i].has_variable_operands;
-            for (int j = 0; j < 4; j++) g_table[i].op_templates[j] = g_nd500_instrs[i].op_templates[j];
-        }
-    }
-    if (!g_meta_index_built) build_meta_index();
+    if (__atomic_load_n(&g_meta_index_built, __ATOMIC_ACQUIRE) != 2) meta_index_once();
 
     const InstrMeta* m = g_meta_index[opcode];
     return m ? m : &g_fallback_unknown;
