@@ -19,6 +19,7 @@
  */
 
 #include "nd500_mmu.h"
+#include "nd500_page_bits.h"
 #include "nd500_phys_alloc.h"
 #include "cpu_protos.h"
 #include "../machine/machine_protos.h"
@@ -129,6 +130,12 @@ static uint32_t growable_map_page(Nd500Machine* m, GrowableSegment* g,
     if (data_pfn == 0) {
         data_pfn = alloc_page(m);
         if (data_pfn == 0) return 0;
+        /* A page just given to the segment holds what the file (or zero) says, nothing the
+         * program wrote: its Written In Page bit is cleared, as the swapper does with ZWIP
+         * after it has read a page in from disk (ND-05.009.4 16.18). The frame may have
+         * been written by an earlier owner. The preload of a file's bytes below goes to
+         * physical memory, not through the MMU, so it sets no WIP bit. */
+        nd500_page_bits_clear_bit(m, ND500_PAGE_TABLE_WIP, data_pfn);
         write_pte(m, l2_table_base, l2_index, data_pfn, prot);
     }
     return data_pfn;
@@ -353,14 +360,23 @@ int nd500_segment_register_growable_alias(uint8_t domain, uint32_t alias_segment
  * came out as 6,312,168 bytes containing just 8 non-zero bytes, and would not
  * run because even its start-address field at header offset 0xD8 was zero.
  *
- * Only pages that are actually mapped are written; a demand-grown segment's
- * untouched pages stay holes, so the file keeps the sparse shape the program
- * built. The file is extended to cover the highest mapped page.
+ * Only pages the program WROTE INTO are written: those whose Written In Page bit
+ * is set (ND-05.009.4 16.17: the hardware sets it when a page is written into, and
+ * the swapper reads it with RWIP to decide what must go to disk). A page that is
+ * only mapped - the one page an empty file gets at 412B, a page read and not
+ * written - leaves the file as it is. Before, every mapped page was written:
+ * COBOL-85-K01 connects its listing as a segment, writes every line to the FILE
+ * with 504B and never writes the segment, and at CLOSE the segment's zeroed page
+ * went over the first 2048 bytes of the listing (nd-lang BUGS.md P15). A demand-
+ * grown segment's untouched pages stay holes, so the file keeps the sparse shape
+ * the program built. A written page is written whole, at its file offset, and its
+ * WIP bit is cleared after it (the page on disk now holds it; that the swapper
+ * clears it after the write is an inference, 16.18 names only the read-in case).
  *
- * Returns 1 if the segment was flushed, 0 if there was nothing to flush (not a
- * tracked segment, or mapped read-only), negative on a write error. Callers must
- * distinguish 1 from 0 before reporting a write-back - saying "written back" for
- * a read-only mapping is a false report.
+ * Returns 1 if at least one page was written, 0 if there was nothing to write
+ * (not a tracked segment, mapped read-only, or no page written into), negative on
+ * a write error. Callers must distinguish 1 from 0 before reporting a write-back -
+ * saying "written back" when nothing was written is a false report.
  */
 int nd500_segment_writeback(void* cpu_ptr, uint8_t domain, uint32_t segment,
                             const char* host_path)
@@ -372,13 +388,10 @@ int nd500_segment_writeback(void* cpu_ptr, uint8_t domain, uint32_t segment,
     GrowableSegment* g = growable_find(domain, segment);
     if (!g || !g->writable) return 0;   /* not ours, or read-only: nothing to flush */
 
-    FILE* fp = fopen(host_path, "r+b");
-    if (!fp) {
-        fp = fopen(host_path, "w+b");
-        if (!fp) return -1;
-    }
+    FILE* fp = NULL;
+    int wrote = 0;
 
-    /* Walk the two-level tables and write every mapped page at its file offset. */
+    /* Walk the two-level tables and write every page written into at its file offset. */
     for (uint32_t l1 = 0; l1 <= L1_INDEX_MASK; l1++) {
         uint32_t l2_pfn = read_pte_pfn(m, g->l1_table_base, l1);
         if (l2_pfn == 0) continue;                  /* whole 1 MB range unmapped */
@@ -387,6 +400,16 @@ int nd500_segment_writeback(void* cpu_ptr, uint8_t domain, uint32_t segment,
         for (uint32_t l2 = 0; l2 <= L2_INDEX_MASK; l2++) {
             uint32_t pfn = read_pte_pfn(m, l2_base, l2);
             if (pfn == 0) continue;                 /* page never touched */
+            if (!nd500_page_bits_read_bit(m, ND500_PAGE_TABLE_WIP, pfn)) {
+                continue;                           /* mapped, never written into */
+            }
+            if (!fp) {
+                fp = fopen(host_path, "r+b");
+                if (!fp) {
+                    fp = fopen(host_path, "w+b");
+                    if (!fp) return -1;
+                }
+            }
 
             uint32_t page_index = (l1 << 9) | l2;
             long     offset = (long)page_index * NBPG;
@@ -401,12 +424,15 @@ int nd500_segment_writeback(void* cpu_ptr, uint8_t domain, uint32_t segment,
                 fclose(fp);
                 return -1;
             }
+            nd500_page_bits_clear_bit(m, ND500_PAGE_TABLE_WIP, pfn);
+            wrote = 1;
         }
     }
 
+    if (!fp) return 0;
     fflush(fp);
     fclose(fp);
-    return 1;
+    return wrote;
 }
 
 /**
