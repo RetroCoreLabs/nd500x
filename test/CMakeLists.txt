@@ -363,7 +363,7 @@ set(RUN_MON_THREAD_WRAPS
     mon_config_get_auto_scratch_64 mon_config_set_domain mon_console_poll_user_break
     mon_console_wait_for_input mon_dispatch mon_file_table_get mon_file_table_get_console
     mon_file_table_init mon_file_table_reset mon_file_table_set_console mon_get_long_name
-    mon_get_name mon_get_octal mon_is_escape_break mon_logv mon_open_scratch_file
+    mon_get_name mon_get_octal mon_is_escape_break mon_logv mon_ensure_scratch_file
     mon_program_load mon_session_serve mon_set_command_buffer)
 add_executable(test_run_mon_thread test_run_mon_thread.c)
 find_package(Threads REQUIRED)

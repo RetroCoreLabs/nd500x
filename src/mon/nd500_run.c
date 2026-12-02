@@ -209,14 +209,10 @@ static int run_mon_begin(void* arg) {
      * reopens it. It is opened once at MON init, so only the FIRST program had
      * it; a SECOND program in the same session (a 2nd compile, or the linker
      * after NC) then failed at startup with SINTRAN error 132B (no file opened
-     * with this number). Reopen it here if it is gone so every program starts
-     * with a fresh scratch, exactly as the first one did. */
-    if (mon_config_get_auto_scratch_64()) {
-        OpenFileEntry* scr = mon_file_table_get(64 /* file 100 octal */);
-        if (!scr || !scr->in_use) {
-            mon_open_scratch_file("(SCRATCH)SCRATCH64", "DATA");
-        }
-    }
+     * with this number). Reopen it here if it is gone. It is the terminal's own
+     * scratch file (SCRATCHnn), kept with its pages between the programs of a
+     * log-in as SINTRAN III keeps it (ndmonlib mon_open_terminal_scratch_file). */
+    (void)mon_ensure_scratch_file();
     (void)mon_session_serve(served_before);
     return 0;
 }

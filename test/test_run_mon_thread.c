@@ -99,8 +99,8 @@ bool __real_mon_is_escape_break(uint32_t dev, uint8_t c);
 bool __wrap_mon_is_escape_break(uint32_t dev, uint8_t c) { seen("mon_is_escape_break"); return __real_mon_is_escape_break(dev, c); }
 void __real_mon_logv(MonLogLevel l, const char* fmt, va_list ap);
 void __wrap_mon_logv(MonLogLevel l, const char* fmt, va_list ap) { seen("mon_logv"); __real_mon_logv(l, fmt, ap); }
-int  __real_mon_open_scratch_file(const char* n, const char* t);
-int  __wrap_mon_open_scratch_file(const char* n, const char* t) { seen("mon_open_scratch_file"); return __real_mon_open_scratch_file(n, t); }
+int  __real_mon_ensure_scratch_file(void);
+int  __wrap_mon_ensure_scratch_file(void) { seen("mon_ensure_scratch_file"); return __real_mon_ensure_scratch_file(); }
 void __real_mon_program_load(MonCpuKind k, const char* n, uint32_t s);
 void __wrap_mon_program_load(MonCpuKind k, const char* n, uint32_t s) { seen("mon_program_load"); __real_mon_program_load(k, n, s); }
 MonSession* __real_mon_session_serve(MonSession* s);

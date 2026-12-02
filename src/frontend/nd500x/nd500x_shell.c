@@ -62,6 +62,7 @@
 #include <ndmon/mon_log.h>
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_config.h>
+#include <ndmon/mon_session.h>   /* mon_session_logout */
 #include <ndmon/mon_terminal_state.h>
 #include <ndmon/mon_terminal_types.h>
 #include <ndmon/mon_command.h>
@@ -609,6 +610,9 @@ static void cmd_login(int argc, char** argv) {
 static void cmd_logout(int argc, char** argv) {
     (void)argc; (void)argv;
     g_logged_in = 0;
+    /* The log-out as SINTRAN III does it to the terminal's scratch file: cleared when this
+     * log-in wrote it (ndmonlib mon_session_logout, measured on lane 2). */
+    mon_session_logout();
     mon_config_set_current_user("SYSTEM");
     mon_vtm_invalidate();
     printf("-- EXIT --\n");
