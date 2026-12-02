@@ -23,7 +23,8 @@
  * source page not present. The first attempt committed I1 = I2 = 20, the
  * restart copied nothing, and the file name "DDBTABLES-E" was never built.
  *
- * SLOCA has the same shape with one result, I1 (test_sloca below).
+ * SLOCA has the same shape with one result, I1 (test_sloca below). SSKIP, SSCAN,
+ * SSPAN, SSPAR, SCHPAR, SCOPA, SCOPT, SMOVN and SFILLN follow (nd-lang BUGS.md P16).
  *
  * Each case runs the instruction twice: once with the page missing (nothing
  * may change), once after the page is mapped (the full result must appear).
@@ -47,6 +48,15 @@ extern void nd500_instr_Sfill(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
 extern void nd500_instr_Smatch(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
 extern void nd500_instr_Scotr(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
 extern void nd500_instr_Sloca(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
+extern void nd500_instr_Sskip(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
+extern void nd500_instr_Sscan(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
+extern void nd500_instr_Sspan(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
+extern void nd500_instr_Sspar(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
+extern void nd500_instr_Schpar(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
+extern void nd500_instr_Scopa(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
+extern void nd500_instr_Scopt(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
+extern void nd500_instr_Smovn(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
+extern void nd500_instr_Sfilln(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
 
 static int tests_passed = 0;
 static int tests_failed = 0;
@@ -81,6 +91,35 @@ static int tests_failed = 0;
 #define PSN_SLOCA     24u
 #define PFN_SLOCA     0xA4u
 
+/* nd-lang BUGS.md P16: nine more string instructions, one faulting segment each. */
+#define SEG_SSKIP     10
+#define PSN_SSKIP     25u
+#define PFN_SSKIP     0xA5u
+#define SEG_SSCAN     11
+#define PSN_SSCAN     26u
+#define PFN_SSCAN     0xA6u
+#define SEG_SSPAN     12
+#define PSN_SSPAN     27u
+#define PFN_SSPAN     0xA7u
+#define SEG_SSPAR     13
+#define PSN_SSPAR     28u
+#define PFN_SSPAR     0xA8u
+#define SEG_SCHPAR    14
+#define PSN_SCHPAR    29u
+#define PFN_SCHPAR    0xA9u
+#define SEG_SCOPA     15
+#define PSN_SCOPA     31u
+#define PFN_SCOPA     0xAAu
+#define SEG_SCOPT     16
+#define PSN_SCOPT     32u
+#define PFN_SCOPT     0xABu
+#define SEG_SMOVN     17
+#define PSN_SMOVN     33u
+#define PFN_SMOVN     0xACu
+#define SEG_SFILLN    18
+#define PSN_SFILLN    34u
+#define PFN_SFILLN    0xADu
+
 #define TRAPN_PGF     38u    /* 46B */
 
 /* Offsets inside the mapped segment's single page. */
@@ -90,6 +129,7 @@ static int tests_failed = 0;
 #define OFF_SUBSTR    0x180u
 #define OFF_SOURCE1   0x1C0u
 #define OFF_TABLE     0x400u   /* 256-byte translation table */
+#define OFF_TABLE2    0x500u   /* second table: 0xFF everywhere but 'X' (SSPAN) */
 
 #define OFF_IN_FAULT  0x042u   /* where the data sits in the faulting segment */
 #define MARKER        0xEEu
@@ -434,6 +474,290 @@ static void test_sloca(Nd500Machine *m, Nd500Cpu *cpu)
     CHECK(cpu->I[0] == 1u && flag_set(cpu, ND500_FLAG_Z), "the restart finds LF at index 1, Z=1");
 }
 
+/* ---- nd-lang BUGS.md P16: SSKIP .. SFILLN ------------------------------- */
+/* ND-05.009.4 section 4, trap timing "During" (page fault): string instructions
+ * are partly executed when they trap and are restarted; an instruction with one
+ * destination has not stored its result, and "if the instruction is to be
+ * restarted, the trap handler should not modify the saved register block". The
+ * emulator has no part-done state (PD bit and microprogram scratch registers), so
+ * the restart runs the instruction again from the I1/I2 it started with; for
+ * that, the first attempt must leave I1, I2 and the status flags as they were.
+ * Each case is set up so that, without the guard, the loop runs on over the
+ * failed reads (they read as 0) and moves I1/I2 or changes the flags. */
+
+typedef void (*instr_fn)(Nd500Cpu *cpu, const Nd500FetchedInstruction *fi);
+
+static void set_const(Nd500OperandDecoded *op, int value)
+{
+    op->mode = ND500_ADDR_CONSTANT_SHORT;   /* 6-bit signed: -32 .. 31 */
+    op->address_code = (uint8_t)((unsigned)value & 0x3Fu);
+}
+
+/* Runs fi with the page missing and checks that nothing was stored. */
+static void fault_phase(Nd500Machine *m, Nd500Cpu *cpu, instr_fn fn,
+                        const Nd500FetchedInstruction *fi, uint32_t set_flags)
+{
+    new_instruction(m, cpu);
+    cpu->ST1 &= ~(uint32_t)(ND500_FLAG_K | ND500_FLAG_Z | ND500_FLAG_S);
+    cpu->ST1 |= set_flags;
+    uint32_t i1 = cpu->I[0];
+    uint32_t i2 = cpu->I[1];
+    uint32_t st1_before = cpu->ST1;
+    fn(cpu, fi);
+    printf("  faulted: sink_calls=%d trap=%u I1=%u I2=%u ST1=0x%08X (before 0x%08X)\n",
+           sink_calls, (unsigned)sink_last_trap, (unsigned)cpu->I[0], (unsigned)cpu->I[1],
+           (unsigned)cpu->ST1, (unsigned)st1_before);
+    CHECK(sink_calls == 1 && sink_last_trap == TRAPN_PGF, "the fault is reported once, trap 46B");
+    CHECK(cpu->I[0] == i1 && cpu->I[1] == i2, "I1 and I2 are left as they were");
+    CHECK(cpu->ST1 == st1_before, "the status flags are left alone");
+}
+
+/* Maps the page and runs fi again: the restart. */
+static void restart_phase(Nd500Machine *m, Nd500Cpu *cpu, instr_fn fn,
+                          const Nd500FetchedInstruction *fi, uint32_t psn, uint32_t pfn)
+{
+    set_pst(m, psn, PS_AZI, pfn);
+    new_instruction(m, cpu);
+    fn(cpu, fi);
+    printf("  restart: sink_calls=%d I1=%u I2=%u K=%d Z=%d S=%d\n", sink_calls,
+           (unsigned)cpu->I[0], (unsigned)cpu->I[1], (int)flag_set(cpu, ND500_FLAG_K),
+           (int)flag_set(cpu, ND500_FLAG_Z), (int)flag_set(cpu, ND500_FLAG_S));
+    CHECK(sink_calls == 0, "the restart does not fault");
+}
+
+static void identity_table(Nd500Machine *m)
+{
+    for (uint32_t i = 0; i < 256u; i++)
+    {
+        nd500_bus_write8(m, phys(PFN_MAPPED, OFF_TABLE) + i, (uint8_t)i);
+    }
+}
+
+/* SSKIP (14.14): skips bytes equal to <test>. Test 0: the failed reads (0) all
+ * match and, without the guard, I1 ends at the element count. */
+static void test_sskip(Nd500Machine *m, Nd500Cpu *cpu)
+{
+    const uint32_t count = 6u;
+    Nd500FetchedInstruction fi;
+
+    printf("SSKIP: source page not present\n");
+    put_descriptor(m, OFF_DESC_A, count, seg_addr(SEG_SSKIP, OFF_IN_FAULT));
+    make_fi(&fi, 2);
+    fi.operands[0].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_A);
+    set_const(&fi.operands[1], 0);
+    cpu->I[0] = 0;
+    cpu->I[1] = 0;
+    fault_phase(m, cpu, nd500_instr_Sskip, &fi, ND500_FLAG_K);
+
+    put_bytes(m, phys(PFN_SSKIP, OFF_IN_FAULT), "\0\0\0ABC", count);
+    restart_phase(m, cpu, nd500_instr_Sskip, &fi, PSN_SSKIP, PFN_SSKIP);
+    CHECK(cpu->I[0] == 3u, "the restart stops at the first byte that is not 0, index 3");
+}
+
+/* SSCAN (14.16): scans while tr(byte) AND mask = 0. Identity table, mask 0E0H:
+ * the failed reads give 0 and, without the guard, I1 ends at the count. */
+static void test_sscan(Nd500Machine *m, Nd500Cpu *cpu)
+{
+    const uint32_t count = 5u;
+    Nd500FetchedInstruction fi;
+
+    printf("SSCAN: source page not present\n");
+    identity_table(m);
+    put_descriptor(m, OFF_DESC_A, count, seg_addr(SEG_SSCAN, OFF_IN_FAULT));
+    make_fi(&fi, 3);
+    fi.operands[0].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_A);
+    set_const(&fi.operands[1], -32);   /* 0E0H */
+    fi.operands[2].effective_address = seg_addr(SEG_MAPPED, OFF_TABLE);
+    cpu->I[0] = 0;
+    cpu->I[1] = 0;
+    fault_phase(m, cpu, nd500_instr_Sscan, &fi, ND500_FLAG_K | ND500_FLAG_S);
+
+    put_bytes(m, phys(PFN_SSCAN, OFF_IN_FAULT), "\x01\x02\x80\x03\x04", count);
+    restart_phase(m, cpu, nd500_instr_Sscan, &fi, PSN_SSCAN, PFN_SSCAN);
+    CHECK(cpu->I[0] == 2u && !flag_set(cpu, ND500_FLAG_Z),
+          "the restart finds 80H at index 2, Z=0");
+}
+
+/* SSPAN (14.17): spans while tr(byte) AND mask is not 0. The table gives 0FFH for
+ * every byte but 'X', so the failed reads (0) span and, without the guard, I1 ends
+ * at the count. */
+static void test_sspan(Nd500Machine *m, Nd500Cpu *cpu)
+{
+    const uint32_t count = 5u;
+    Nd500FetchedInstruction fi;
+
+    printf("SSPAN: source page not present\n");
+    fill_bytes(m, phys(PFN_MAPPED, OFF_TABLE2), 0xFFu, 256u);
+    nd500_bus_write8(m, phys(PFN_MAPPED, OFF_TABLE2) + (uint32_t)'X', 0u);
+    put_descriptor(m, OFF_DESC_A, count, seg_addr(SEG_SSPAN, OFF_IN_FAULT));
+    make_fi(&fi, 3);
+    fi.operands[0].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_A);
+    set_const(&fi.operands[1], -1);    /* 0FFH */
+    fi.operands[2].effective_address = seg_addr(SEG_MAPPED, OFF_TABLE2);
+    cpu->I[0] = 0;
+    cpu->I[1] = 0;
+    fault_phase(m, cpu, nd500_instr_Sspan, &fi, ND500_FLAG_K);
+
+    put_bytes(m, phys(PFN_SSPAN, OFF_IN_FAULT), "abXcd", count);
+    restart_phase(m, cpu, nd500_instr_Sspan, &fi, PSN_SSPAN, PFN_SSPAN);
+    CHECK(cpu->I[0] == 2u && flag_set(cpu, ND500_FLAG_Z), "the restart stops at 'X', index 2, Z=1");
+}
+
+/* SSPAR (14.19): sets bit 7 of every byte from I1 to the end, K=1. */
+static void test_sspar(Nd500Machine *m, Nd500Cpu *cpu)
+{
+    const uint32_t count = 3u;
+    Nd500FetchedInstruction fi;
+
+    printf("SSPAR: string page not present\n");
+    put_descriptor(m, OFF_DESC_A, count, seg_addr(SEG_SSPAR, OFF_IN_FAULT));
+    make_fi(&fi, 2);
+    fi.operands[0].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_A);
+    set_const(&fi.operands[1], 2);     /* even parity */
+    cpu->I[0] = 0;
+    cpu->I[1] = 0;
+    fault_phase(m, cpu, nd500_instr_Sspar, &fi, ND500_FLAG_Z);
+
+    put_bytes(m, phys(PFN_SSPAR, OFF_IN_FAULT), "ABC", count);
+    restart_phase(m, cpu, nd500_instr_Sspar, &fi, PSN_SSPAR, PFN_SSPAR);
+    /* 'A' 41H and 'B' 42H have two 1-bits (bit 7 stays 0), 'C' 43H three (0C3H). */
+    CHECK(bytes_equal(m, phys(PFN_SSPAR, OFF_IN_FAULT), "AB\xC3", count),
+          "the restart sets even parity in all 3 bytes");
+    CHECK(cpu->I[0] == count && flag_set(cpu, ND500_FLAG_K), "I1 ends at 3, K=1");
+}
+
+/* SCHPAR (14.20): mode 0, bit 7 must be clear. The failed reads (0) pass and,
+ * without the guard, I1 ends at the count. */
+static void test_schpar(Nd500Machine *m, Nd500Cpu *cpu)
+{
+    const uint32_t count = 4u;
+    Nd500FetchedInstruction fi;
+
+    printf("SCHPAR: string page not present\n");
+    put_descriptor(m, OFF_DESC_A, count, seg_addr(SEG_SCHPAR, OFF_IN_FAULT));
+    make_fi(&fi, 2);
+    fi.operands[0].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_A);
+    set_const(&fi.operands[1], 0);
+    cpu->I[0] = 0;
+    cpu->I[1] = 0;
+    fault_phase(m, cpu, nd500_instr_Schpar, &fi, ND500_FLAG_Z | ND500_FLAG_K);
+
+    put_bytes(m, phys(PFN_SCHPAR, OFF_IN_FAULT), "AB\xC1" "D", count);
+    restart_phase(m, cpu, nd500_instr_Schpar, &fi, PSN_SCHPAR, PFN_SCHPAR);
+    CHECK(cpu->I[0] == 2u && flag_set(cpu, ND500_FLAG_Z),
+          "the restart stops at the byte with bit 7 set, index 2, Z=1");
+}
+
+/* SCOPA (14.12): source-1 three zero bytes (mapped), source-2 in the missing
+ * page. The failed reads (0) compare equal and, without the guard, I1 and I2
+ * end at 3 with Z=1. */
+static void test_scopa(Nd500Machine *m, Nd500Cpu *cpu)
+{
+    const uint32_t count = 3u;
+    Nd500FetchedInstruction fi;
+
+    printf("SCOPA: second string's page not present\n");
+    fill_bytes(m, phys(PFN_MAPPED, OFF_SOURCE1), 0u, count);
+    put_descriptor(m, OFF_DESC_A, count, seg_addr(SEG_MAPPED, OFF_SOURCE1));
+    put_descriptor(m, OFF_DESC_B, count, seg_addr(SEG_SCOPA, OFF_IN_FAULT));
+    make_fi(&fi, 3);
+    fi.operands[0].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_A);
+    fi.operands[1].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_B);
+    set_const(&fi.operands[2], 31);    /* pad 37B; a 6-bit constant is -32 .. 31 */
+    cpu->I[0] = 0;
+    cpu->I[1] = 0;
+    fault_phase(m, cpu, nd500_instr_Scopa, &fi, ND500_FLAG_K);
+
+    put_bytes(m, phys(PFN_SCOPA, OFF_IN_FAULT), "\0\0X", count);
+    restart_phase(m, cpu, nd500_instr_Scopa, &fi, PSN_SCOPA, PFN_SCOPA);
+    CHECK(cpu->I[0] == 2u && cpu->I[1] == 2u, "the restart stops at the differing bytes, index 2");
+    CHECK(flag_set(cpu, ND500_FLAG_K) && !flag_set(cpu, ND500_FLAG_Z) && flag_set(cpu, ND500_FLAG_S),
+          "smaller byte in source-1: K=1 Z=0 S=1");
+}
+
+/* SCOPT (14.13): as SCOPA, through the identity table. */
+static void test_scopt(Nd500Machine *m, Nd500Cpu *cpu)
+{
+    const uint32_t count = 3u;
+    Nd500FetchedInstruction fi;
+
+    printf("SCOPT: second string's page not present\n");
+    identity_table(m);
+    fill_bytes(m, phys(PFN_MAPPED, OFF_SOURCE1), 0u, count);
+    put_descriptor(m, OFF_DESC_A, count, seg_addr(SEG_MAPPED, OFF_SOURCE1));
+    put_descriptor(m, OFF_DESC_B, count, seg_addr(SEG_SCOPT, OFF_IN_FAULT));
+    make_fi(&fi, 4);
+    fi.operands[0].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_A);
+    fi.operands[1].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_B);
+    fi.operands[2].effective_address = seg_addr(SEG_MAPPED, OFF_TABLE);
+    set_const(&fi.operands[3], 31);
+    cpu->I[0] = 0;
+    cpu->I[1] = 0;
+    fault_phase(m, cpu, nd500_instr_Scopt, &fi, ND500_FLAG_K);
+
+    put_bytes(m, phys(PFN_SCOPT, OFF_IN_FAULT), "\0\0X", count);
+    restart_phase(m, cpu, nd500_instr_Scopt, &fi, PSN_SCOPT, PFN_SCOPT);
+    CHECK(cpu->I[0] == 2u && cpu->I[1] == 2u, "the restart stops at the differing bytes, index 2");
+    CHECK(flag_set(cpu, ND500_FLAG_K) && !flag_set(cpu, ND500_FLAG_Z) && flag_set(cpu, ND500_FLAG_S),
+          "smaller byte in source-1: K=1 Z=0 S=1");
+}
+
+/* SMOVN (14.7): 5 of 8 bytes from the missing page to a mapped destination.
+ * Without the guard the failed reads are stored as zeros in the destination
+ * and I1, I2 end at 5. */
+static void test_smovn(Nd500Machine *m, Nd500Cpu *cpu)
+{
+    const uint32_t count = 8u;
+    Nd500FetchedInstruction fi;
+
+    printf("SMOVN: source page not present\n");
+    put_descriptor(m, OFF_DESC_A, count, seg_addr(SEG_SMOVN, OFF_IN_FAULT));
+    put_descriptor(m, OFF_DESC_B, count, seg_addr(SEG_MAPPED, OFF_DEST));
+    fill_bytes(m, phys(PFN_MAPPED, OFF_DEST), MARKER, count);
+    make_fi(&fi, 3);
+    fi.operands[0].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_A);
+    fi.operands[1].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_B);
+    set_const(&fi.operands[2], 5);
+    cpu->I[0] = 0;
+    cpu->I[1] = 0;
+    fault_phase(m, cpu, nd500_instr_Smovn, &fi, ND500_FLAG_K);
+    CHECK(bytes_all(m, phys(PFN_MAPPED, OFF_DEST), MARKER, count), "the destination is untouched");
+
+    put_bytes(m, phys(PFN_SMOVN, OFF_IN_FAULT), "HELLOxyz", count);
+    restart_phase(m, cpu, nd500_instr_Smovn, &fi, PSN_SMOVN, PFN_SMOVN);
+    CHECK(bytes_equal(m, phys(PFN_MAPPED, OFF_DEST), "HELLO", 5u) &&
+              bytes_all(m, phys(PFN_MAPPED, OFF_DEST) + 5u, MARKER, 3u),
+          "the restart moves exactly 5 bytes");
+    CHECK(cpu->I[0] == 5u && cpu->I[1] == 5u, "I1 and I2 end at 5");
+    CHECK(!flag_set(cpu, ND500_FLAG_K) && flag_set(cpu, ND500_FLAG_Z), "m items moved: K=0 Z=1");
+}
+
+/* SFILLN (14.9): fill 5 of 12 bytes in the missing page. Without the guard I2
+ * ends at 5 and the flags are set as for "m elements filled". */
+static void test_sfilln(Nd500Machine *m, Nd500Cpu *cpu)
+{
+    const uint32_t count = 12u;
+    const uint8_t fill = 0x41u;
+    Nd500FetchedInstruction fi;
+
+    printf("SFILLN: destination page not present\n");
+    put_descriptor(m, OFF_DESC_A, count, seg_addr(SEG_SFILLN, OFF_IN_FAULT));
+    make_fi(&fi, 2);
+    fi.operands[0].effective_address = seg_addr(SEG_MAPPED, OFF_DESC_A);
+    set_const(&fi.operands[1], 5);
+    cpu->I[0] = fill;      /* by1 sfilln: register 1 holds the fill value */
+    cpu->I[1] = 0;
+    fault_phase(m, cpu, nd500_instr_Sfilln, &fi, ND500_FLAG_K | ND500_FLAG_S);
+
+    fill_bytes(m, phys(PFN_SFILLN, OFF_IN_FAULT), MARKER, count);
+    restart_phase(m, cpu, nd500_instr_Sfilln, &fi, PSN_SFILLN, PFN_SFILLN);
+    CHECK(bytes_all(m, phys(PFN_SFILLN, OFF_IN_FAULT), fill, 5u) &&
+              bytes_all(m, phys(PFN_SFILLN, OFF_IN_FAULT) + 5u, MARKER, 7u),
+          "the restart fills exactly 5 bytes");
+    CHECK(cpu->I[1] == 5u, "I2 ends at 5");
+    CHECK(!flag_set(cpu, ND500_FLAG_K) && flag_set(cpu, ND500_FLAG_Z), "m elements filled: K=0 Z=1");
+}
+
 int main(void)
 {
     Nd500Machine m;
@@ -466,6 +790,17 @@ int main(void)
     set_pst(&m, PSN_SMATCH, PS_AZI, 0u);
     set_pst(&m, PSN_SCOTR, PS_AZI, 0u);
     set_pst(&m, PSN_SLOCA, PS_AZI, 0u);
+    {
+        static const int segs[] = {SEG_SSKIP, SEG_SSCAN, SEG_SSPAN, SEG_SSPAR, SEG_SCHPAR,
+                                   SEG_SCOPA, SEG_SCOPT, SEG_SMOVN, SEG_SFILLN};
+        static const uint32_t psns[] = {PSN_SSKIP, PSN_SSCAN, PSN_SSPAN, PSN_SSPAR, PSN_SCHPAR,
+                                        PSN_SCOPA, PSN_SCOPT, PSN_SMOVN, PSN_SFILLN};
+        for (size_t i = 0; i < sizeof(segs) / sizeof(segs[0]); i++)
+        {
+            set_data_cap(&m, segs[i], DC_WRP | psns[i]);
+            set_pst(&m, psns[i], PS_AZI, 0u);   /* zero entry: page fault */
+        }
+    }
 
     /* Allocate the CPU's own table storage, the way the other MMU tests do. */
     nd500_mmu_set_pst_entry(&cpu, 100, PS_AZI, 0x1234);
@@ -480,6 +815,15 @@ int main(void)
     test_smatch(&m, &cpu);
     test_scotr(&m, &cpu);
     test_sloca(&m, &cpu);
+    test_sskip(&m, &cpu);
+    test_sscan(&m, &cpu);
+    test_sspan(&m, &cpu);
+    test_sspar(&m, &cpu);
+    test_schpar(&m, &cpu);
+    test_scopa(&m, &cpu);
+    test_scopt(&m, &cpu);
+    test_smovn(&m, &cpu);
+    test_sfilln(&m, &cpu);
 
     (void)nd500_cpu_set_trap_sink(&cpu, NULL, NULL);
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);

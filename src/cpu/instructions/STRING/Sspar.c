@@ -73,6 +73,17 @@ void nd500_instr_Sspar(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     while (index < str_desc.element_count) {
         uint32_t addr = str_desc.base_address + index;
         uint8_t byte = nd500_read_memory_8(cpu, addr);
+        /* A page fault on the read (or, below, the write) aborts the instruction:
+         * I1 and K stay as they were and the restart after the page-in sets parity
+         * again from the same I1. ND-05.009.4 section 4, trap timing "During" (page
+         * fault): SSPAR has two destinations, the string and I1, whose values the
+         * manual calls unpredictable; leaving I1 alone is what makes the restart
+         * cover every byte (rewriting a byte already done gives the same byte).
+         * Without this the loop ran on over failed accesses and stored I1 at the
+         * end of the string, and the restart did nothing (nd-lang BUGS.md P16). */
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
         uint8_t low7 = (uint8_t)(byte & 0x7F);
 
         /* number of 1-bits in the low 7 bits */
@@ -88,6 +99,9 @@ void nd500_instr_Sspar(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         }
 
         nd500_write_memory_8(cpu, addr, (uint8_t)(low7 | bit7));
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
         index++;
     }
 

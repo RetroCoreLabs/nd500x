@@ -82,6 +82,15 @@ void nd500_instr_Sspan(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     while (src_index < source_desc.element_count) {
         uint8_t element = nd500_read_memory_8(cpu, source_desc.base_address + src_index);
         uint8_t translated = nd500_read_memory_8(cpu, table_addr + element);
+        /* A page fault on the element or table read aborts the instruction with
+         * nothing stored: I1 and the status flags stay as they were, and the
+         * restart after the page-in spans again from the same I1. ND-05.009.4
+         * section 4, trap timing "During" (page fault): an instruction with one
+         * destination operand has not stored a result; SSPAN's one result is I1
+         * (nd-lang BUGS.md P16). */
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
         if ((translated & mask) == 0) {
             stopped_on_zero = true;
             break;

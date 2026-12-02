@@ -95,6 +95,17 @@ void nd500_instr_Scopt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         uint8_t a = nd500_read_memory_8(cpu, table_addr + raw1);
         uint8_t b = nd500_read_memory_8(cpu, table_addr + raw2);
 
+        /* A page fault on any of the four reads aborts the instruction: I1, I2
+         * and the status flags stay as they were, and the restart after the
+         * page-in compares again from the same I1 and I2. ND-05.009.4 section 4,
+         * trap timing "During" (page fault): SCOPT has two destinations, I1 and
+         * I2, whose values the manual calls unpredictable; leaving both alone is
+         * what the restart needs. Without this the failed reads (0) were compared
+         * as data (nd-lang BUGS.md P16). */
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
+
         if (a != b) {
             strings_equal = false;
             string1_less = (a < b);

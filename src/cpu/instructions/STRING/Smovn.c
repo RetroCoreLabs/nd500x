@@ -101,15 +101,37 @@ void nd500_instr_Smovn(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
                                 ? 1u : 8u * nd500_get_element_size(fi->data_type);
     uint64_t src_start = (uint64_t)source_desc.base_address * 8u + (uint64_t)src_index * element_bits;
     uint64_t dest_start = (uint64_t)dest_desc.base_address * 8u + (uint64_t)dest_index * element_bits;
+    /* A page fault on an element read or write aborts the instruction: I1, I2
+     * and the status flags stay as they were, and the restart after the page-in
+     * moves again from the same I1 and I2. ND-05.009.4 section 4, trap timing
+     * "During" (page fault): SMOVN has three destinations (the string, I1, I2),
+     * whose values the manual calls unpredictable. The read is checked before
+     * its write, so a failed read is never stored as data. Without this the loop
+     * stored zeros for the failed reads and I1/I2 at the end of the move, and the
+     * restart moved nothing (nd-lang BUGS.md P16). The emulator has no part-done
+     * state, so a restart moves every element again; for a reverse (overlapping)
+     * move that is not the same as continuing - see nd-lang BUGS.md. */
     if (dest_start > src_start) {
         for (uint32_t k = n; k > 0; k--) {
             uint64_t v = nd500_string_read_element(cpu, &source_desc, src_index + k - 1, fi->data_type);
+            if (nd500_trap_occurred() || cpu->instr_aborted) {
+                return;
+            }
             nd500_string_write_element(cpu, &dest_desc, dest_index + k - 1, v, fi->data_type);
+            if (nd500_trap_occurred() || cpu->instr_aborted) {
+                return;
+            }
         }
     } else {
         for (uint32_t k = 0; k < n; k++) {
             uint64_t v = nd500_string_read_element(cpu, &source_desc, src_index + k, fi->data_type);
+            if (nd500_trap_occurred() || cpu->instr_aborted) {
+                return;
+            }
             nd500_string_write_element(cpu, &dest_desc, dest_index + k, v, fi->data_type);
+            if (nd500_trap_occurred() || cpu->instr_aborted) {
+                return;
+            }
         }
     }
     src_index += n;

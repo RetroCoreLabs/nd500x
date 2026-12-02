@@ -82,6 +82,17 @@ void nd500_instr_Sskip(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         uint32_t addr = source_desc.base_address + src_index;
         uint8_t element = nd500_read_memory_8(cpu, addr);
 
+        /* A page fault on the element read aborts the instruction with nothing
+         * stored: I1 and the status flags stay as they were, and the restart after
+         * the page-in skips again from the same I1. ND-05.009.4 section 4, trap
+         * timing "During" (page fault): an instruction with one destination operand
+         * has not stored a result; SSKIP's one result is I1. Without this a failed
+         * read (0) matched a <test> of 0 and I1 ran on to the end of the string
+         * (nd-lang BUGS.md P16). */
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
+
         if (element != (test_value & 0xFF)) {
             found_different = true;
             break;

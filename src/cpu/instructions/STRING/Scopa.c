@@ -85,6 +85,17 @@ void nd500_instr_Scopa(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         uint8_t element2 = (index2 < desc2.element_count)
             ? nd500_read_memory_8(cpu, desc2.base_address + index2) : pad;
 
+        /* A page fault on either read aborts the instruction: I1, I2 and the
+         * status flags stay as they were, and the restart after the page-in
+         * compares again from the same I1 and I2. ND-05.009.4 section 4, trap
+         * timing "During" (page fault): SCOPA has two destinations, I1 and I2,
+         * whose values the manual calls unpredictable; leaving both alone is what
+         * the restart needs. Without this the failed reads (0) were compared as
+         * data (nd-lang BUGS.md P16). */
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
+
         if (element1 != element2) {
             strings_equal = false;
             string1_less = (element1 < element2);

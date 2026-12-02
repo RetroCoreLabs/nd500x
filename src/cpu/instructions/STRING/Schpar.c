@@ -102,8 +102,9 @@ void nd500_instr_Schpar(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Get starting index from I1 */
     uint32_t index = cpu->I[0];
 
-    /* Clear Z flag initially */
-    nd500_clear_flag(cpu, ND500_FLAG_Z);
+    /* The manual's "0 -> Z" at the start is not done here: every ending below
+     * sets Z itself, and clearing it before the loop would change the flags of
+     * an attempt that page-faults (see the guard in the loop). */
 
     /* Check if starting index is outside string */
     /* ND-05.009.4 14.1 and 14.20: outside string K=0 Z=0, I1 unmodified, DR.
@@ -118,6 +119,16 @@ void nd500_instr_Schpar(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     while (index < string_desc.element_count) {
         uint32_t addr = string_desc.base_address + index;
         uint8_t byte_val = nd500_read_memory_8(cpu, addr);
+        /* A page fault on the read aborts the instruction with nothing stored: I1
+         * and the status flags stay as they were, and the restart after the
+         * page-in checks again from the same I1. ND-05.009.4 section 4, trap
+         * timing "During" (page fault): an instruction with one destination
+         * operand has not stored a result; SCHPAR's one result is I1. Without this
+         * a failed read (0) passed or failed the check as data (nd-lang BUGS.md
+         * P16). */
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
         uint8_t bit7 = (byte_val >> 7) & 1;
 
         switch (mode) {

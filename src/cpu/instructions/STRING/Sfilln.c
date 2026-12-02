@@ -74,10 +74,9 @@ void nd500_instr_Sfilln(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     uint64_t fill_value = nd500_read_register_by_type(cpu, fi->target_register, fi->data_type);
     uint32_t dest_index = cpu->I[1];
 
-    /* S, C and O are data status bits the list does not name: reset (6.5.1). */
-    nd500_string_clear_unused_flags(cpu);
-
     if (dest_index >= dest_desc.element_count) {
+        /* S, C and O are data status bits the list does not name: reset (6.5.1). */
+        nd500_string_clear_unused_flags(cpu);
         nd500_set_flag(cpu, ND500_FLAG_K);
         nd500_clear_flag(cpu, ND500_FLAG_Z);
         trap_descriptor_range(cpu, fi->address);
@@ -87,10 +86,24 @@ void nd500_instr_Sfilln(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     uint32_t i = 0;
     while (dest_index < dest_desc.element_count && i < count) {
         nd500_string_write_element(cpu, &dest_desc, dest_index, fill_value, fi->data_type);
+        /* A page fault on the element write aborts the instruction: I2 and the
+         * status flags stay as they were, and the restart after the page-in fills
+         * again from the same I2 (refilling an element gives the same value).
+         * ND-05.009.4 section 4, trap timing "During" (page fault): SFILLN has two
+         * destinations, the string and I2, whose values the manual calls
+         * unpredictable. Without this the loop ran on over dropped stores and I2
+         * was stored at the end, so the restart filled nothing (nd-lang BUGS.md
+         * P16). S, C and O are therefore cleared only once the fill is done. */
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
         dest_index++;
         i++;
     }
     cpu->I[1] = dest_index;
+
+    /* S, C and O are data status bits the list does not name: reset (6.5.1). */
+    nd500_string_clear_unused_flags(cpu);
 
     /* m filled: K=0 Z=1 (B30 SFILNBY @007101 ALU,FZRO ST,SAVA then @007102
      * K,ZRO); dest full: K=1 Z=0 (@007074 A,BM00 ST,SAVA -> DEST_RANGE).
