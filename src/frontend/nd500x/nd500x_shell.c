@@ -1370,7 +1370,9 @@ static char* shell_readline(const char* prompt) {
         }
     }
 #ifdef HAVE_READLINE
-    rl_event_hook = shell_rl_hangup;
+    /* On a terminal only: with the hook readline never sees the end of a pipe or a file (it asks
+     * how many bytes wait, gets 0, and asks again). */
+    rl_event_hook = nd_tty_stdin_is_terminal() ? shell_rl_hangup : NULL;
     if (shell_take_ahead_start(g_rl_start, sizeof g_rl_start) > 0)
         rl_startup_hook = shell_rl_insert_start;
     char* line = readline(prompt);

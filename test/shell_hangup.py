@@ -95,6 +95,16 @@ def main():
                 if not ok:
                     bad = 1
                     print(out[-600:].decode("latin-1"))
+        # Input that is no terminal and ends (a pipe, a file): the shell ends after the last line.
+        for what, lines in (("a command", b"LIST-USERS\n"), ("nothing", b"")):
+            try:
+                rc = subprocess.run([sys.argv[1], "--monitor", "--config", os.path.join(root, "nd500x.ini")], cwd=root,
+                                    input=lines, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode
+            except subprocess.TimeoutExpired:
+                rc = "still running"
+            print("%s: piped input ends after %s: exit status %s" % ("PASS" if rc == 0 else "FAIL", what, rc))
+            if rc != 0:
+                bad = 1
     finally:
         shutil.rmtree(root)
     return bad
