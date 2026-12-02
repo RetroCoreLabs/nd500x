@@ -77,8 +77,14 @@ void __real_mon_config_set_domain(const MonDomainInfo* i);
 void __wrap_mon_config_set_domain(const MonDomainInfo* i) { seen("mon_config_set_domain"); __real_mon_config_set_domain(i); }
 int __real_mon_console_poll_user_break(void);
 int __wrap_mon_console_poll_user_break(void) { seen("mon_console_poll_user_break"); return __real_mon_console_poll_user_break(); }
-int __real_mon_console_wait_for_input(void);
-int __wrap_mon_console_wait_for_input(void) { seen("mon_console_wait_for_input"); return __real_mon_console_wait_for_input(); }
+void __real_mon_console_wait_begin(MonInputWait* w);
+void __wrap_mon_console_wait_begin(MonInputWait* w) { seen("mon_console_wait_begin"); __real_mon_console_wait_begin(w); }
+MonSession* __real_mon_session(void);
+MonSession* __wrap_mon_session(void) { seen("mon_session"); return __real_mon_session(); }
+size_t __real_mon_tin_count(void);
+size_t __wrap_mon_tin_count(void) { seen("mon_tin_count"); return __real_mon_tin_count(); }
+int __real_mon_tin_pop_raw(void);
+int __wrap_mon_tin_pop_raw(void) { seen("mon_tin_pop_raw"); return __real_mon_tin_pop_raw(); }
 MonResult __real_mon_dispatch(MonContext* c);
 MonResult __wrap_mon_dispatch(MonContext* c) { seen("mon_dispatch"); return __real_mon_dispatch(c); }
 OpenFileEntry* __real_mon_file_table_get(int n);
@@ -111,6 +117,7 @@ void __wrap_mon_set_command_buffer(const char* s) { seen("mon_set_command_buffer
 /* ---- The host's MON thread: runs one job at a time, as sintranx's kernel thread does ---- */
 
 typedef struct MonThread {
+    pthread_mutex_t post;    /* held by the caller of one job: two callers take turns */
     pthread_mutex_t lock;
     pthread_cond_t  cond;
     int (*fn)(void* arg);
@@ -142,6 +149,7 @@ static void* mon_thread_main(void* p) {
 /* Nd500RunRequest.mon_enter: run fn(arg) on the MON thread and wait for it. */
 static int host_mon_enter(void* host, int (*fn)(void* arg), void* arg) {
     MonThread* t = (MonThread*)host;
+    pthread_mutex_lock(&t->post);
     pthread_mutex_lock(&t->lock);
     t->fn = fn;
     t->arg = arg;
@@ -150,6 +158,7 @@ static int host_mon_enter(void* host, int (*fn)(void* arg), void* arg) {
     while (t->busy) pthread_cond_wait(&t->cond, &t->lock);
     int r = t->result;
     pthread_mutex_unlock(&t->lock);
+    pthread_mutex_unlock(&t->post);
     return r;
 }
 
@@ -193,38 +202,56 @@ static void write_file(const char* dir, const char* n, const uint8_t* bytes, siz
     fclose(f);
 }
 
-/* DESCRIPTION-FILE:DESC with domains LEAVE and UNKNOWN, each one program segment 1 whose
+/* MON 1B InByte: two arguments, the device's word and the word the byte goes to, each an
+ * absolute address (operand code c4), here in data segment 1 at 0 and 4. */
+#define CALL_1B 0xC3, 0xF8, 0x00, 0x00, 0x01, 0x02, 0xC4, 0x08, 0x00, 0x00, 0x00, 0xC4, 0x08, 0x00, 0x00, 0x04
+#define CALL_0B 0xC3, 0xF8, 0x00, 0x00, 0x00, 0x00
+
+typedef struct TestDomain {
+    const char* name;
+    uint8_t     code[64];
+    uint32_t    code_size;
+    uint8_t     data[8];
+} TestDomain;
+
+/* LEAVE: MON 0B. UNKNOWN: MON 145B. READ1: 1B from device 1 (the terminal), 0B. READ0: 1B twice
+ * from device 0 (the first gets the empty command line's CR, the second waits for a typed line). */
+static const TestDomain domains[] = {
+    { "LEAVE",   { CALL_0B }, 6, { 0 } },
+    { "UNKNOWN", { 0xC3, 0xF8, 0x00, 0x00, 0x65, 0x00 }, 6, { 0 } },
+    { "READ1",   { CALL_1B, CALL_0B }, 22, { 0, 0, 0, 1 } },
+    { "READ0",   { CALL_1B, CALL_1B, CALL_0B }, 38, { 0, 0, 0, 0 } },
+};
+#define DOMAINS ((int)(sizeof domains / sizeof domains[0]))
+
+/* DESCRIPTION-FILE:DESC with the domains above, each one program segment 1 whose
  * code is in <name>.PSEG, as test_old_domain.c lays them out. */
 static void make_domains(const char* dir, char* descp, size_t n) {
     memset(desc, 0, sizeof desc);
-    const uint32_t E[2] = { 0x4000, 0x40C0 };
-    const char* names[2] = { "LEAVE", "UNKNOWN" };
-    for (int i = 0; i < 2; i++) {
-        uint32_t at = E[i];
-        name_at(at + 4, names[i]);
+    for (int i = 0; i < DOMAINS; i++) {
+        uint32_t at = 0x4000u + 0xC0u * (uint32_t)i;
+        name_at(at + 4, domains[i].name);
         put16(at + 58, 0xD804);
         put16(at + 86, (uint16_t)((1 << 11) | (1 << 6)));
-        put32(at + 92, 6u - 1u);   /* PSEG bytes */
-        put32(at + 100, 4u - 1u);  /* DSEG bytes */
+        put32(at + 92, domains[i].code_size - 1u);               /* PSEG bytes */
+        put32(at + 100, (uint32_t)sizeof domains[i].data - 1u);  /* DSEG bytes */
         uint32_t pos = 56u * (uint32_t)i + 256u * ((uint32_t)i / 32u + 1u);
         put32(pos + 0, at);
-        name_at(pos + 4, names[i]);
+        name_at(pos + 4, domains[i].name);
         put16(pos + 28, 1u << 14);
         put32(pos + 30, 0x08000000u);
         put32(pos + 48, 0x02);
         put32(pos + 52, 0x02);
+        char f[64];
+        snprintf(f, sizeof f, "%s.PSEG", domains[i].name);
+        write_file(dir, f, domains[i].code, domains[i].code_size);
+        snprintf(f, sizeof f, "%s.DSEG", domains[i].name);
+        write_file(dir, f, domains[i].data, sizeof domains[i].data);
     }
     snprintf(descp, n, "%s/DESCRIPTION-FILE.DESC", dir);
     FILE* f = fopen(descp, "wb");
     fwrite(desc, 1, sizeof desc, f);
     fclose(f);
-    static const uint8_t leave[6]   = { 0xC3, 0xF8, 0x00, 0x00, 0x00, 0x00 };
-    static const uint8_t unknown[6] = { 0xC3, 0xF8, 0x00, 0x00, 0x65, 0x00 };
-    static const uint8_t data[4]    = { 0, 0, 0, 0 };
-    write_file(dir, "LEAVE.PSEG", leave, sizeof leave);
-    write_file(dir, "LEAVE.DSEG", data, sizeof data);
-    write_file(dir, "UNKNOWN.PSEG", unknown, sizeof unknown);
-    write_file(dir, "UNKNOWN.DSEG", data, sizeof data);
 }
 
 /* ---- One run --------------------------------------------------------------------------- */
@@ -241,6 +268,11 @@ static int read_program_job(void* arg) {
     return 0;
 }
 
+/* The session, its terminal and the stop flag of the next run (NULL: none). */
+static MonSession*   g_run_session;
+static ConsoleIO*    g_run_console;
+static volatile int* g_run_stop;
+
 static Nd500RunEnd run_one(const char* descp, const char* name, HostMode mode, Nd500RunResult* res,
                            MonProgram* program) {
     char why[400];
@@ -254,6 +286,7 @@ static Nd500RunEnd run_one(const char* descp, const char* name, HostMode mode, N
     Nd500MonGlue glue;
     memset(&glue, 0, sizeof glue);
     glue.collect_stop = 1;
+    glue.session = g_run_session;
     HostHandler handler = { &g_thread, &glue };
 
     Nd500RunRequest req;
@@ -263,6 +296,9 @@ static Nd500RunEnd run_one(const char* descp, const char* name, HostMode mode, N
     req.args = "";
     req.domain = &info;
     req.max_steps = 100000;
+    req.session = g_run_session;
+    req.console = g_run_console;
+    req.stop_flag = g_run_stop;
     if (mode != DIRECT) {
         req.mon_enter = (mode == HANDLER_ONLY) ? NULL : host_mon_enter;
         req.mon_host = &g_thread;
@@ -291,6 +327,211 @@ static Nd500RunEnd run_one(const char* descp, const char* name, HostMode mode, N
     return end;
 }
 
+/* ---- A terminal whose keys come from another thread, as a window's do -------------------- */
+
+typedef struct Keys {
+    pthread_mutex_t lock;
+    pthread_cond_t  cond;
+    char   key[64];
+    size_t n, pos;
+    int    closed;      /* no key can come any more */
+    int    woken;       /* the host ends the run: the wait returns */
+    int    waiting;     /* how many waits are going on */
+    int    waits;       /* how many have begun */
+} Keys;
+
+static Keys g_keys;
+
+static int keys_read(void* c) {
+    Keys* k = (Keys*)c;
+    pthread_mutex_lock(&k->lock);
+    int r = k->pos < k->n ? (unsigned char)k->key[k->pos++] : -1;
+    pthread_mutex_unlock(&k->lock);
+    return r;
+}
+static int keys_peek(void* c) {
+    Keys* k = (Keys*)c;
+    pthread_mutex_lock(&k->lock);
+    int r = k->pos < k->n ? (unsigned char)k->key[k->pos] : -1;
+    pthread_mutex_unlock(&k->lock);
+    return r;
+}
+static bool keys_available(void* c) { return keys_peek(c) >= 0; }
+static bool keys_gone(void* c) { (void)c; return false; }
+static bool keys_typed(void* c) { (void)c; return true; }
+static size_t keys_waiting(void* c, uint8_t* out, size_t max) {
+    Keys* k = (Keys*)c;
+    pthread_mutex_lock(&k->lock);
+    size_t n = k->n - k->pos;
+    for (size_t i = 0; i < n && i < max; i++) out[i] = (uint8_t)k->key[k->pos + i];
+    pthread_mutex_unlock(&k->lock);
+    return n;
+}
+static int keys_wait_past(Keys* k, int new_only) {
+    pthread_mutex_lock(&k->lock);
+    size_t seen_n = new_only ? k->n : k->pos;
+    k->waiting++;
+    k->waits++;
+    pthread_cond_broadcast(&k->cond);
+    while (k->n <= seen_n && !k->closed && !k->woken) pthread_cond_wait(&k->cond, &k->lock);
+    k->waiting--;
+    int r = k->n > seen_n;
+    pthread_mutex_unlock(&k->lock);
+    return r;
+}
+static int keys_wait(void* c) { return keys_wait_past((Keys*)c, 0); }
+/* Bytes typed between the look and this wait would be missed by a real wait for new bytes that
+ * starts counting here; the test types only after it has seen the wait begin. */
+static int keys_wait_new(void* c) { return keys_wait_past((Keys*)c, 1); }
+static void keys_write(void* c, int ch) { (void)c; (void)ch; }
+
+static ConsoleIO g_keys_console = { .context = &g_keys, .read_char = keys_read, .write_char = keys_write,
+    .char_available = keys_available, .peek_char = keys_peek, .peek_waiting = keys_waiting,
+    .is_typed = keys_typed, .line_gone = keys_gone, .wait_for_input = keys_wait,
+    .wait_for_new_input = keys_wait_new };
+
+static void keys_type(const char* t) {
+    pthread_mutex_lock(&g_keys.lock);
+    for (; *t; t++) g_keys.key[g_keys.n++] = *t;
+    pthread_cond_broadcast(&g_keys.cond);
+    pthread_mutex_unlock(&g_keys.lock);
+}
+
+static void nap(void) { usleep(10000); }
+
+/* Wait at most 5 s for wait number `nth` to have begun and go on. */
+static int keys_wait_begun(int nth) {
+    for (int i = 0; i < 500; i++) {
+        pthread_mutex_lock(&g_keys.lock);
+        int ok = g_keys.waiting && g_keys.waits >= nth;
+        pthread_mutex_unlock(&g_keys.lock);
+        if (ok) return 1;
+        nap();
+    }
+    return 0;
+}
+
+/* A program on a thread of its own. */
+typedef struct Runner {
+    const char*    descp;
+    const char*    name;
+    Nd500RunResult res;
+    Nd500RunEnd    end;
+    int            done;
+    uint32_t       w1;
+} Runner;
+
+static void* runner_main(void* p) {
+    Runner* r = (Runner*)p;
+    MonProgram prog;
+    r->end = run_one(r->descp, r->name, ON_MON_THREAD, &r->res, &prog);
+    r->w1 = g_cpu.I[0];
+    __atomic_store_n(&r->done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static int wait_done(const int* flag) {   /* at most 5 s */
+    for (int i = 0; i < 500; i++) {
+        if (__atomic_load_n(flag, __ATOMIC_ACQUIRE)) return 1;
+        nap();
+    }
+    return 0;
+}
+
+/* Another session's call, on a thread of its own so that a MON thread that is blocked shows as
+ * a call that is not done. */
+static MonSession g_other;
+static int g_other_done;
+
+static int other_session_job(void* arg) {
+    (void)arg;
+    MonSession* before = mon_session_serve(&g_other);
+    mon_set_command_buffer("X");
+    (void)mon_session_serve(before);
+    return 0;
+}
+static void* other_main(void* p) {
+    (void)p;
+    (void)host_mon_enter(&g_thread, other_session_job, NULL);
+    __atomic_store_n(&g_other_done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static int make_session_job(void* arg) {
+    mon_session_init((MonSession*)arg);
+    return 0;
+}
+
+typedef enum InputCase { KEY_COMES, HOST_ABORTS } InputCase;
+
+static void input_case(const char* descp, const char* domain, InputCase what_comes) {
+    static MonSession session;
+    volatile int stop = 0;
+    char what[200];
+    printf("-- %s waits for input, %s\n", domain, what_comes == KEY_COMES ? "a key comes" : "the host ends the run");
+    memset(g_keys.key, 0, sizeof g_keys.key);
+    g_keys.n = g_keys.pos = 0;
+    g_keys.closed = g_keys.woken = g_keys.waiting = g_keys.waits = 0;
+    (void)host_mon_enter(&g_thread, make_session_job, &session);
+    (void)host_mon_enter(&g_thread, make_session_job, &g_other);
+    g_run_session = &session;
+    g_run_console = &g_keys_console;
+    g_run_stop = &stop;
+
+    Runner r;
+    memset(&r, 0, sizeof r);
+    r.descp = descp;
+    r.name = domain;
+    pthread_t tid, other;
+    pthread_create(&tid, NULL, runner_main, &r);
+    int nth = 1;
+    check(keys_wait_begun(nth), "the program waits for input");
+
+    g_other_done = 0;
+    pthread_create(&other, NULL, other_main, NULL);
+    check(wait_done(&g_other_done), "another session's call goes through meanwhile");
+
+    if (what_comes == KEY_COMES) {
+        keys_type("A");
+        if (strcmp(domain, "READ0") == 0) {   /* a line: the program waits on for its RETURN */
+            check(keys_wait_begun(++nth), "after the A the program waits for the rest");
+            keys_type("\r");
+        }
+    } else {
+        __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
+        pthread_mutex_lock(&g_keys.lock);
+        g_keys.woken = 1;
+        pthread_cond_broadcast(&g_keys.cond);
+        pthread_mutex_unlock(&g_keys.lock);
+    }
+    int done = wait_done(&r.done);
+    check(done, "the run ends within 5 s");
+    if (!done) {                              /* let a run that did not end go, for the join */
+        __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
+        pthread_mutex_lock(&g_keys.lock);
+        g_keys.closed = 1;
+        pthread_cond_broadcast(&g_keys.cond);
+        pthread_mutex_unlock(&g_keys.lock);
+    }
+    pthread_join(tid, NULL);
+    pthread_join(other, NULL);
+    if (what_comes == KEY_COMES) {
+        snprintf(what, sizeof what, "ended by MON 0B (got %d, %.80s)", (int)r.end, r.res.text);
+        check(r.end == ND500_RUN_ENDED, what);
+        snprintf(what, sizeof what, "the call gave the A (W1 %03X)", (unsigned)r.w1);
+        check((r.w1 & 0x7Fu) == 'A', what);
+    } else {
+        snprintf(what, sizeof what, "the run is ABORTED (got %d)", (int)r.end);
+        check(r.end == ND500_RUN_ABORTED, what);
+    }
+    snprintf(what, sizeof what, "no ndmonlib call on the CPU thread (%d, first %s)", g_cpu_calls,
+             g_first_bad[0] ? g_first_bad : "-");
+    check(g_cpu_calls == 0, what);
+    g_run_session = NULL;
+    g_run_console = NULL;
+    g_run_stop = NULL;
+}
+
 int main(void) {
     char root[] = "/tmp/nd500x-runmon-XXXXXX";
     if (!mkdtemp(root)) { perror("mkdtemp"); return 1; }
@@ -310,6 +551,7 @@ int main(void) {
     memset(&start_glue, 0, sizeof start_glue);
     nd500_run_machine_start(&g_machine, &g_cpu, &start_glue, 0);
 
+    pthread_mutex_init(&g_thread.post, NULL);
     pthread_mutex_init(&g_thread.lock, NULL);
     pthread_cond_init(&g_thread.cond, NULL);
     pthread_t mon_tid;
@@ -372,6 +614,16 @@ int main(void) {
         check(end == ND500_RUN_ENDED, "MON 0B LEAVE gives ND500_RUN_ENDED");
         check(g_cpu_calls > 0, "ndmonlib calls on the CPU thread are seen when mon_enter is NULL");
     }
+
+    /* A program that waits for input: the wait is on the program's own thread, the MON thread
+     * serves other sessions meanwhile. READ1 waits inside 1B on the terminal, READ0 for a line
+     * of the command buffer. */
+    pthread_mutex_init(&g_keys.lock, NULL);
+    pthread_cond_init(&g_keys.cond, NULL);
+    input_case(descp, "READ1", KEY_COMES);
+    input_case(descp, "READ0", KEY_COMES);
+    input_case(descp, "READ1", HOST_ABORTS);
+    input_case(descp, "READ0", HOST_ABORTS);
 
     pthread_mutex_lock(&g_thread.lock);
     g_thread.quit = 1;

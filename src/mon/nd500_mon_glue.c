@@ -269,8 +269,13 @@ int nd500_mon_glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
     ctx.arg_count = arg_count;
     ctx.session = glue ? glue->session : NULL; /* NULL: the console session */
 
-    /* Copy argument addresses */
+    /* Copy argument addresses, and log the arguments at DEBUG level. Logged here, not in the
+     * CALL instruction, so that every ndmonlib call for a monitor call is made on the thread
+     * this handler runs on (docs/RUN-PROGRAM-LIBRARY.md). */
     for (uint32_t i = 0; i < arg_count && i < MON_MAX_ARGS; i++) {
+        const char* arg_mon = mon_get_name(mon_number);
+        nd500_mon_log_debug("MON %oB (%s) arg[%u]: mode=%d, ea=0x%08X", mon_number,
+                arg_mon ? arg_mon : "?", i, (int)cpu->extra_operands[i].mode, arg_addresses[i]);
         ctx.arg_addresses[i] = arg_addresses[i];
     }
 

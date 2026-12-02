@@ -110,6 +110,8 @@ slot (ndmonlib `docs/BUGS.md` M8). A private root made for one run needs a copy 
 linker opens at startup: `LINKER-B01.DOM/.HELP/.INIT`, the `DDBTABLES-*.VTM`
 terminal tables, `UE-ERMSG-EN-C06.ERR`, and the libraries `CAT-LIB.NRF` and
 `NC-LIB.NRF` under the un-revisioned names an unqualified open asks for.
+`NC-LIB.NRF` is the November 1989 library (the bytes of `NC-LIB-A06-10274.NRF`);
+the January 1989 one is `NC-LIB-A06.NRF`.
 `populate-system.sh` builds it, uppercasing every name on the way in because
 `src/libmon/mon_path.c` upshifts and the tree sits on a case-sensitive
 filesystem.

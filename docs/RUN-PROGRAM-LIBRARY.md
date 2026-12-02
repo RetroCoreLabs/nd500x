@@ -80,8 +80,9 @@ terminal's CPU on that terminal's thread. Two kinds of ndmonlib call happen duri
   the first instruction (`mon_session_serve`, `mon_program_load`, `mon_set_command_buffer`,
   `mon_config_set_domain`, `mon_file_table_set_console`, `mon_config_get_auto_scratch_64`,
   `mon_file_table_get`, `mon_open_scratch_file`), every 16K instructions
-  (`mon_console_poll_user_break`), and at an input wait (`mon_console_wait_for_input`,
-  `mon_file_table_get_console`, `mon_is_escape_break`, `mon_set_command_buffer`). Release makes
+  (`mon_console_poll_user_break`), and at an input wait (`mon_console_wait_begin`,
+  `mon_file_table_get_console`, `mon_tin_pop_raw`, `mon_tin_count`, `mon_is_escape_break`,
+  `mon_set_command_buffer`). Release makes
   one (`mon_config_set_domain(NULL)`).
 
 **The choice: one hook in the request,** `mon_enter`:
@@ -89,8 +90,8 @@ terminal's CPU on that terminal's thread. Two kinds of ndmonlib call happen duri
     int (*mon_enter)(void* mon_host, int (*fn)(void* arg), void* arg);
     void* mon_host;
 
-The library's own calls are grouped in four steps (begin, poll for ESCAPE, input wait,
-release), and each step runs as `mon_enter(mon_host, step, &args)`. The host runs `step(args)`
+The library's own calls are grouped in steps (begin, poll for ESCAPE, note the input wait,
+take what came of a device-0 line, release), and each step runs as `mon_enter(mon_host, step, &args)`. The host runs `step(args)`
 on its own thread and returns what it returned. NULL calls the step directly, so the shell and
 every host that does not set it run the same code as before, in the same order. Each step
 serves the run's session for its own calls and puts the one before back, so no session stays
@@ -100,9 +101,30 @@ Why this and not splitting the steps into calls the host makes itself: the poll 
 wait happen inside the run loop, so a split would need the loop to stop and return to the host
 there and be started again; the host would then have to copy the loop's logic, and the shell
 and sintranx would run different code. With the hook the loop stays one piece and the only
-thing a host adds is "run this on my thread". The input wait may block for a long time (until
-the user types a line); a host whose MON thread must not block has to deal with that in its
-`mon_enter`. That is not solved here.
+thing a host adds is "run this on my thread". No step waits for input (next section).
+
+**The input wait is on the program's thread (2026-12-02, sintranx S6).** The calls that wait
+for input are 1B, 21B, 50B (a name from the terminal), 310B, 503B and 511B. ndmonlib does not
+commit them (`wait_requested`), and the run loop does the rest:
+
+1. `mon_enter`: `mon_console_wait_begin` notes the console's wait (`MonInputWait`).
+2. On the CPU's thread, with nothing held: `mon_console_wait_block` calls the console's
+   `wait_for_input` (or `wait_for_new_input`). Other sessions' calls go through meanwhile.
+3. `stop_flag` set: the run ends, ABORTED. The wait gave 0: INPUT_ENDED.
+4. The CALLG is made again and takes the byte, through `mon_handler` as every call. For device 0
+   a `mon_enter` step takes what has come of the line and echoes it, and 1 to 3 repeat until its
+   RETURN.
+
+The call's own state is never read or changed on the CPU's thread. With `mon_enter` set, begin
+sets `MonSession.reads_wait_outside`: 503B and 511B then wait for a whole line the same way, in
+place of reading the console byte by byte inside the call. Without it (the shell) nothing
+changed for them.
+
+What the host must do: the console's wait functions may be called on the program's thread while
+its other functions are called on the MON thread; and to end a run, set `stop_flag` and make the
+console's wait return (an abort that only sets a flag does not wake it). There is no new field
+in the request. The arguments of a monitor call are logged (DEBUG) by `nd500_mon_glue_call`, not
+by the CALL instruction, so that they are logged on the MON thread.
 
 **How a run ended, with a host handler.** `mon_glue` names the `Nd500MonGlue` the host's
 handler uses. The end of the run reads `program_ended` and `stop_text` from it, as it reads its

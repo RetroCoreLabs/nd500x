@@ -49,7 +49,9 @@ typedef struct Nd500RunRequest {
     struct MonSession* session;       /* the session it runs in (NULL: the console session) */
     ConsoleIO*    console;            /* its terminal (NULL: the console the session has now) */
     uint64_t      max_steps;          /* 0: no limit */
-    volatile int* stop_flag;          /* set non-zero from any thread: the run ends (ABORTED) */
+    volatile int* stop_flag;          /* set non-zero from any thread: the run ends (ABORTED).
+                                       * A program that waits for input is woken by its console:
+                                       * set the flag, then make the console's wait return. */
     /* A breakpoint or watchpoint stop (a debugger is attached): return 1 to go on, 0 to end
      * the run. NULL: the run ends there. Called with the CPU lock held once. */
     int  (*debugger_stop)(void* host);
@@ -65,8 +67,9 @@ typedef struct Nd500RunRequest {
     Nd500MonGlue*   mon_glue;
     /* Every ndmonlib call the library makes itself (not the CPU's monitor calls, which go to
      * mon_handler) is made as mon_enter(mon_host, fn, arg): the host runs fn(arg) on the
-     * thread that owns the SINTRAN state and returns what fn returned. fn may block (the input
-     * wait). NULL: fn(arg) is called on the caller's thread. docs/RUN-PROGRAM-LIBRARY.md. */
+     * thread that owns the SINTRAN state and returns what fn returned. fn never waits for input:
+     * the wait (the console's wait_for_input) is made on the thread that runs the program, between
+     * two steps. NULL: fn(arg) is called on the caller's thread. docs/RUN-PROGRAM-LIBRARY.md. */
     int (*mon_enter)(void* mon_host, int (*fn)(void* arg), void* arg);
     void* mon_host;
     /* The name the program is noted under in ndmonlib (MonProgram.name, mon_program_load).

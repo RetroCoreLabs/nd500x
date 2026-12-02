@@ -87,25 +87,10 @@ void nd500_instr_Call(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    /* For MON calls, log argument details at DEBUG level */
-    /* The routine index is the low 27 bits of the target address (ND-500
-     * Reference Manual 4.2.5). Masking to 9 bits would silently alias any MON
-     * number >= 512 onto a different call; use the same width the dispatcher in
-     * nd500_check_indirect_call() uses. */
-    int is_mon_call = ((subroutine_addr >> 27) == 31);
-    uint32_t mon_number = is_mon_call ? (subroutine_addr & 0x07FFFFFF) : 0;
-
+    /* A MON call's arguments are logged at DEBUG level by its handler (nd500_mon_glue_call). */
     /* Process arguments from cpu->extra_operands (decoded by cpu_instr.c) */
     for (uint16_t i = 0; i < arg_count && i < TRAP_SEQ_MAXARG; i++) {
         const Nd500OperandDecoded* arg_operand = &cpu->extra_operands[i];
-
-        /* Debug: trace argument operands for MON calls */
-        if (is_mon_call) {
-            const char* mon_name = nd500_mon_name(mon_number);
-            nd500_mon_log_debug("MON %oB (%s) arg[%u]: mode=%d, ea=0x%08X",
-                    mon_number, mon_name ? mon_name : "?",
-                    i, arg_operand->mode, arg_operand->effective_address);
-        }
 
         /* CALL arguments MUST be memory operands (not constants or registers) */
         /* We pass the ADDRESS of the argument, not the VALUE */

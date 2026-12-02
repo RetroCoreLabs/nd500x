@@ -25,6 +25,7 @@
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_session.h>
 #include <ndmon/mon_terminal_state.h>
+#include <mon_terminal_input.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -176,60 +177,72 @@ int nd500_run_place(const Nd500RunRequest* req, Nd500Placed* placed) {
  * fallthrough to console reads inside INBT itself: that would steal bytes
  * from programs that interleave device-0 polls with device-1/DVINST reads
  * (the ND linker) and from MODE script streams.
- * Returns 1 when a line was fed, 0 on EOF (nothing can ever arrive), and -1
- * on an ESCAPE user break (the caller aborts the program back to '@'). */
-static int feed_command_line(void) {
+ * The line is read in steps, each one taking what has come and never waiting for a key; the
+ * waits between them are made by the run loop on the CPU's own thread (run_wait_input). The
+ * line so far is kept in the step's arguments. A byte the terminal driver step has taken in
+ * already (typed while the program computed) comes first and was echoed then.
+ * Returns FEED_LINE when a line was fed, FEED_ENDED on EOF (nothing can ever arrive),
+ * FEED_ESCAPE on an ESCAPE user break (the caller aborts the program back to '@'), FEED_MORE
+ * when the line has no RETURN yet. `got`: the wait before this step gave input (0: none can
+ * come any more). */
+enum { FEED_ENDED = 0, FEED_LINE = 1, FEED_MORE = 2, FEED_ESCAPE = -1 };
+
+typedef struct CommandLine {
+    char   text[256];
+    size_t n;
+    int    any;    /* a byte of the line has been taken */
+} CommandLine;
+
+static int feed_command_line(CommandLine* l, int got) {
     ConsoleIO* con = mon_file_table_get_console();
-    if (!con || !con->read_char) return 0;
-    char line[256];
-    size_t n = 0;
-    if (!mon_console_wait_for_input()) return 0;
-    for (;;) {
-        int c = con->read_char(con->context);
+    if (!con || !con->read_char) return FEED_ENDED;
+    if (!got && !l->any) return FEED_ENDED;
+    while (got) {
+        const int held = mon_tin_pop_raw();
+        const int c = (held >= 0) ? held : con->read_char(con->context);
         if (c < 0) {                       /* EOF mid-line */
-            if (n == 0) return 0;
+            if (l->n == 0) return FEED_ENDED;
             break;                         /* deliver what we have */
         }
-        /* ESCAPE user break: while blocked here the run loop's async break
+        /* ESCAPE user break: while the program waits here the run loop's async break
          * poll is not running, so the check must happen on the byte itself -
          * otherwise ESC was swallowed as ordinary line input and a program
          * reading device 0 (CODE-COVERAGE, PLANC) could not be aborted.
          * Honors 71B DESCF / 72B EESCF via mon_is_escape_break. */
-        if (mon_is_escape_break(1, (uint8_t)c)) return -1;
+        if (held < 0 && mon_is_escape_break(1, (uint8_t)c)) return FEED_ESCAPE;
+        l->any = 1;
         if (c == '\r' || c == '\n') break;
-        if (n < sizeof(line) - 1) line[n++] = (char)c;
-        if (con->write_char) con->write_char(con->context, c);   /* echo */
-        if (con->char_available && !con->char_available(con->context)) {
-            if (!mon_console_wait_for_input()) break;
-        }
+        if (l->n < sizeof(l->text) - 1) l->text[l->n++] = (char)c;
+        if (held < 0 && con->write_char) con->write_char(con->context, c);   /* echo */
+        if (mon_tin_count() == 0 && con->char_available && !con->char_available(con->context))
+            return FEED_MORE;
     }
-    line[n] = '\0';
+    l->text[l->n] = '\0';
     if (con->write_char) {                 /* echo the line terminator */
         con->write_char(con->context, '\r');
         con->write_char(con->context, '\n');
     }
-    mon_set_command_buffer(line);          /* resets read pos; INBT retry reads it */
-    return 1;
-}
-
-/* Resume decision for a STOP_WAIT_INPUT suspend: device 0 refills the command
- * buffer from the console; any other device just blocks for console input
- * (the retried read consumes it directly). 1 resume, 0 input ended, -1 ESCAPE. */
-static int wait_input_resume(uint32_t device) {
-    if (device == 0) return feed_command_line();
-    return mon_console_wait_for_input() ? 1 : 0;
+    mon_set_command_buffer(l->text);       /* resets read pos; INBT retry reads it */
+    return FEED_LINE;
 }
 
 /* ---- The library's own ndmonlib calls, each one made through mon_enter -----------------
- * Every ndmonlib call this file makes is in one of the four steps below, and each step is
+ * Every ndmonlib call this file makes is in one of the steps below, and each step is
  * run as req->mon_enter(req->mon_host, step, &args): a host that keeps the SINTRAN state on
  * one thread of its own (sintranx) runs it there. Each step serves the run's session for
  * its own calls and puts back the session served before, so nothing is left served between
  * steps. The CPU's monitor calls are not here: they go to the CPU's mon_handler. */
 
+/* The host's stop flag, which any thread may set. */
+static int stop_asked(const Nd500RunRequest* req) {
+    return req->stop_flag && __atomic_load_n(req->stop_flag, __ATOMIC_ACQUIRE);
+}
+
 typedef struct RunMonArgs {
     const Nd500RunRequest* req;
-    uint32_t device;      /* run_mon_wait_input: the device the program waits on */
+    MonInputWait wait;    /* run_mon_wait_begin: what the program's thread waits for */
+    CommandLine  line;    /* run_mon_feed: the device-0 line so far */
+    int          got;     /* run_mon_feed: what the wait gave */
 } RunMonArgs;
 
 static int run_mon(const Nd500RunRequest* req, int (*fn)(void* arg), RunMonArgs* a) {
@@ -254,6 +267,9 @@ static int run_mon_begin(void* arg) {
     mon_set_command_buffer(req->args ? req->args : "");
     mon_config_set_domain(req->domain);
     if (req->console) mon_file_table_set_console(req->console);
+    /* A host that runs these steps on a thread of its own must not have that thread wait for a
+     * key inside a monitor call (503B, 511B): the run loop waits. */
+    mon_session()->reads_wait_outside = (req->mon_enter != NULL);
 
     /* Re-establish the always-open scratch (file 100 = SCRATCH64) before EACH
      * program. A program's MON 0B LEAVE runs close_all_for_exit -> file-table
@@ -278,14 +294,41 @@ static int run_mon_poll_break(void* arg) {
     return brk;
 }
 
-/* The program waits for input (STOP_WAIT_INPUT): blocks until a byte or a line comes.
- * 1 resume, 0 input ended, -1 ESCAPE (wait_input_resume). */
-static int run_mon_wait_input(void* arg) {
+/* The program waits for input (STOP_WAIT_INPUT): note what to wait for. Never waits. */
+static int run_mon_wait_begin(void* arg) {
     RunMonArgs* a = (RunMonArgs*)arg;
     MonSession* served_before = mon_session_serve(a->req->session);
-    int resume = wait_input_resume(a->device);
+    mon_console_wait_begin(&a->wait);
     (void)mon_session_serve(served_before);
-    return resume;
+    return 0;
+}
+
+/* Device 0, after a wait: take what has come of the line (feed_command_line). When the line is
+ * not whole, also note what to wait for next. */
+static int run_mon_feed(void* arg) {
+    RunMonArgs* a = (RunMonArgs*)arg;
+    MonSession* served_before = mon_session_serve(a->req->session);
+    int r = feed_command_line(&a->line, a->got);
+    if (r == FEED_MORE) mon_console_wait_begin(&a->wait);
+    (void)mon_session_serve(served_before);
+    return r;
+}
+
+/* Resume decision for a STOP_WAIT_INPUT suspend, on the CPU's thread: device 0 refills the
+ * command buffer from the console; for any other device the retried read takes the byte itself.
+ * The wait is made here, outside mon_enter, so the host's SINTRAN thread serves other programs
+ * meanwhile; the host ends it by setting stop_flag and making the console's wait return.
+ * 1 resume, 0 input ended, -1 ESCAPE or the stop flag. */
+static int run_wait_input(const Nd500RunRequest* req, RunMonArgs* a, uint32_t device) {
+    memset(&a->line, 0, sizeof a->line);
+    (void)run_mon(req, run_mon_wait_begin, a);
+    for (;;) {
+        a->got = mon_console_wait_block(&a->wait);
+        if (stop_asked(req)) return -1;
+        if (device != 0) return a->got ? 1 : 0;
+        const int r = run_mon(req, run_mon_feed, a);
+        if (r != FEED_MORE) return r;
+    }
 }
 
 /* After the run: no domain is active in the session any more. */
@@ -293,6 +336,7 @@ static int run_mon_release(void* arg) {
     const Nd500RunRequest* req = ((RunMonArgs*)arg)->req;
     MonSession* served_before = mon_session_serve(req->session);
     mon_config_set_domain(NULL);
+    mon_session()->reads_wait_outside = false;
     (void)mon_session_serve(served_before);
     return 0;
 }
@@ -347,7 +391,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
         steps++;
         if ((steps & 0xFFF) == 0) {
             nd500_cpu_lock_yield();
-            if (req->stop_flag && *req->stop_flag) {
+            if (stop_asked(req)) {
                 m->run_flag = 0;
                 m->stop_reason = STOP_USER_REQUESTED;
                 end = ND500_RUN_ABORTED; decided = 1;
@@ -372,8 +416,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
          * only on the failure branch would let the program fall out and exit. */
         if (m->stop_reason == STOP_WAIT_INPUT) {
             int held = nd500_cpu_lock_suspend();
-            mon_args.device = m->stop_data;
-            int resume = run_mon(req, run_mon_wait_input, &mon_args);
+            int resume = run_wait_input(req, &mon_args, m->stop_data);
             nd500_cpu_lock_resume(held);
             if (resume > 0) {
                 m->stop_reason = STOP_NONE;
