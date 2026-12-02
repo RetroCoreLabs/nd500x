@@ -552,7 +552,14 @@ static int cmd_mem(Nd500Machine* m, CmdContext* ctx, char* args) {
             uint32_t paddr = vaddr;
             /* Use MMU translation if enabled */
             if (m->mmu_enabled && m->cpu) {
-                paddr = nd500_mmu_translate(m->cpu, vaddr, 0, 0);
+                paddr = nd500_mmu_peek_space(m->cpu, vaddr, (uint8_t)m->cpu->CED, 0);
+                if (paddr == 0xFFFFFFFFu) {
+                    if (count) dump_line(ctx, line_addr, bytes, count);
+                    char at[24];
+                    show_num(at, sizeof at, vaddr);
+                    output(ctx, "%12s: no page at this address", at);
+                    return 0;
+                }
             }
             bytes[j] = nd500_bus_read8(m, paddr);
             count++;
@@ -580,7 +587,14 @@ static int cmd_mem_prog(Nd500Machine* m, CmdContext* ctx, char* args) {
             uint32_t paddr = vaddr;
             /* Use MMU translation with is_instruction=1 for program space */
             if (m->mmu_enabled && m->cpu) {
-                paddr = nd500_mmu_translate(m->cpu, vaddr, 0, 1);
+                paddr = nd500_mmu_peek_space(m->cpu, vaddr, (uint8_t)m->cpu->CED, 1);
+                if (paddr == 0xFFFFFFFFu) {
+                    if (count) dump_line(ctx, line_addr, bytes, count);
+                    char at[24];
+                    show_num(at, sizeof at, vaddr);
+                    output(ctx, "%12s: no page at this address", at);
+                    return 0;
+                }
             }
             bytes[j] = nd500_bus_read8(m, paddr);
             count++;
@@ -2816,19 +2830,15 @@ static int cmd_phyladr(Nd500Machine* m, CmdContext* ctx, char* args) {
     output(ctx, "");
 
     /* Perform translation */
-    uint32_t paddr = nd500_mmu_translate(m->cpu, vaddr, is_write, is_instruction);
+    int writable = 0;
+    uint32_t paddr = nd500_mmu_peek_access(m->cpu, vaddr, (uint8_t)m->cpu->CED, is_instruction, &writable);
 
-    /* Detect translation failure:
-     * - paddr == 0 when vaddr != 0 is an obvious failure
-     * - paddr == vaddr when MMU is enabled strongly suggests failure (trap was raised)
-     *   because with separate I/D spaces, virtual shouldn't equal physical
-     */
-    int translation_failed = (paddr == 0 && vaddr != 0) ||
-                             (paddr == vaddr && nd500_machine_mmu_is_enabled(m));
+    /* The tables are only looked at: no trap is raised in the program. */
+    int translation_failed = paddr == 0xFFFFFFFFu || (is_write && !writable);
 
     if (translation_failed) {
-        output(ctx, "Translation FAILED (trap raised)");
-        output(ctx, "  Returned address: %s (virtual address unchanged)", rx(paddr));
+        output(ctx, "Translation FAILED (the program would trap)");
+        output(ctx, "  Address with no such access: %s ", rx(vaddr));
         output(ctx, "  Possible causes:");
         output(ctx, "  - Invalid capability (null)");
         output(ctx, "  - Protection violation (write to read-only)");
@@ -3866,24 +3876,20 @@ static int cmd_domain(Nd500Machine* m, CmdContext* ctx, char* args) {
  *   ...
  *   TOS+12+n*4  FLOG[n]  Freelist head for 2^n word blocks
  * =========================================================================== */
-static uint32_t read_virtual_word(Nd500Machine* m, uint32_t vaddr) {
-    /* Read a 32-bit word via data MMU */
-    uint32_t paddr;
-    if (nd500_mmu_is_data_enabled(m->cpu) && (vaddr & (uint32_t)(NBPG - 1)) + 4u > (uint32_t)NBPG) {
-        /* The word lies in two pages: each byte has its own frame. */
-        uint32_t value = 0;
-        for (uint32_t i = 0; i < 4; i++) {
-            paddr = nd500_mmu_translate(m->cpu, vaddr + i, 0, 0);
-            value = (value << 8) | (uint32_t)nd500_bus_read8(m, paddr);
+static uint32_t read_virtual_word(Nd500Machine* m, uint32_t vaddr, int* ok) {
+    /* Read a 32-bit word through the data tables, byte by byte (a word may lie in two pages).
+     * The tables are only looked at: no trap in the program. No page: *ok is set to 0. */
+    uint32_t value = 0;
+    for (uint32_t i = 0; i < 4; i++) {
+        uint8_t b = 0;
+        const uint32_t pa = nd500_mmu_peek_space(m->cpu, vaddr + i, (uint8_t)m->cpu->CED, 0);
+        if (pa == 0xFFFFFFFFu || nd500_dbg_mem_read_raw(m, pa, 1, &b, 1) != 1) {
+            *ok = 0;
+            return 0;
         }
-        return value;
+        value = (value << 8) | b;
     }
-    if (nd500_mmu_is_data_enabled(m->cpu)) {
-        paddr = nd500_mmu_translate(m->cpu, vaddr, 0, 0);  /* data read */
-    } else {
-        paddr = vaddr;
-    }
-    return nd500_bus_read32(m, paddr);
+    return value;
 }
 
 static int cmd_heap(Nd500Machine* m, CmdContext* ctx, char* args) {
@@ -3900,9 +3906,15 @@ static int cmd_heap(Nd500Machine* m, CmdContext* ctx, char* args) {
     }
 
     /* Read heap header fields using data MMU */
-    uint32_t maxl = read_virtual_word(m, tos + 0);
-    uint32_t stah = read_virtual_word(m, tos + 4);
-    uint32_t endh = read_virtual_word(m, tos + 8);
+    int ok = 1;
+    uint32_t maxl = read_virtual_word(m, tos + 0, &ok);
+    uint32_t stah = read_virtual_word(m, tos + 4, &ok);
+    uint32_t endh = read_virtual_word(m, tos + 8, &ok);
+
+    if (!ok) {
+        output(ctx, "No page at the heap variables, TOS=0x%08X", tos);
+        return 0;
+    }
 
     /* Limit maxl to reasonable value */
     uint32_t maxl_display = (maxl > 31) ? 31 : maxl;
@@ -3922,7 +3934,12 @@ static int cmd_heap(Nd500Machine* m, CmdContext* ctx, char* args) {
     int any_free = 0;
     for (uint32_t i = 0; i <= maxl_display; i++) {
         uint32_t flog_offset = 12 + (i * 4);
-        uint32_t flog_val = read_virtual_word(m, tos + flog_offset);
+        uint32_t flog_val = read_virtual_word(m, tos + flog_offset, &ok);
+
+        if (!ok) {
+            output(ctx, "  +%u: no page at this address", flog_offset);
+            return 0;
+        }
 
         /* Calculate block size for this freelist */
         uint32_t block_words = (1u << i);
@@ -3932,10 +3949,12 @@ static int cmd_heap(Nd500Machine* m, CmdContext* ctx, char* args) {
             /* Count blocks in this freelist (limit to avoid infinite loops) */
             int count = 0;
             uint32_t ptr = flog_val;
-            while (ptr != 0 && count < 100) {
+            while (ptr != 0 && count < 100 && ok) {
                 count++;
-                ptr = read_virtual_word(m, ptr);
+                ptr = read_virtual_word(m, ptr, &ok);
             }
+            if (!ok) output(ctx, "  FLOG[%u]: the list leads to an address with no page", i);
+            ok = 1;
             output(ctx, "  +%u FLOG[%2u] = 0x%08X  (2^%u = %5u words = %6u bytes, %d block%s)",
                    flog_offset, i, flog_val, i, block_words, block_bytes,
                    count, (count == 1) ? "" : "s");
@@ -3974,11 +3993,17 @@ static int cmd_stackframe(Nd500Machine* m, CmdContext* ctx, char* args) {
     }
 
     /* Read stack frame fields using data MMU */
-    uint32_t prevb = read_virtual_word(m, b + 0);
-    uint32_t reta = read_virtual_word(m, b + 4);
-    uint32_t sp = read_virtual_word(m, b + 8);
-    uint32_t aux = read_virtual_word(m, b + 12);
-    uint32_t n = read_virtual_word(m, b + 16);
+    int ok = 1;
+    uint32_t prevb = read_virtual_word(m, b + 0, &ok);
+    uint32_t reta = read_virtual_word(m, b + 4, &ok);
+    uint32_t sp = read_virtual_word(m, b + 8, &ok);
+    uint32_t aux = read_virtual_word(m, b + 12, &ok);
+    uint32_t n = read_virtual_word(m, b + 16, &ok);
+
+    if (!ok) {
+        output(ctx, "No page at the stack frame, B=%s", rx(b));
+        return 0;
+    }
 
     output(ctx, "Stack Frame at B=%s:", rx(b));
     output(ctx, "  +%-4s PREVB = %-13s (previous frame)", rx(0), rx(prevb));
@@ -3991,7 +4016,11 @@ static int cmd_stackframe(Nd500Machine* m, CmdContext* ctx, char* args) {
     uint32_t max_args = (n > 32) ? 32 : n;
     for (uint32_t i = 0; i < max_args; i++) {
         uint32_t arg_offset = 20 + (i * 4);
-        uint32_t arg_val = read_virtual_word(m, b + arg_offset);
+        uint32_t arg_val = read_virtual_word(m, b + arg_offset, &ok);
+        if (!ok) {
+            output(ctx, "  +%-4s ARG%u: no page at this address", rx(arg_offset), i + 1);
+            return 0;
+        }
         output(ctx, "  +%-4s ARG%u  = %s", rx(arg_offset), i + 1, rx(arg_val));
     }
     if (n > 32) {

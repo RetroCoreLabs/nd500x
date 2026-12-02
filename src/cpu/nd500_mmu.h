@@ -371,6 +371,11 @@ uint32_t nd500_mmu_peek_domain(Nd500Cpu* cpu, uint32_t virtual_addr,
  * enable flag. Trap-free and state-free, like the other two. */
 uint32_t nd500_mmu_peek_space(Nd500Cpu* cpu, uint32_t virtual_addr, uint8_t domain,
                               int is_instruction);
+
+/* nd500_mmu_peek_space, and whether a write there would be permitted (*writable, may be NULL):
+ * DC_WRP in the capability and no protection in the page table entry. */
+uint32_t nd500_mmu_peek_access(Nd500Cpu* cpu, uint32_t virtual_addr, uint8_t domain,
+                               int is_instruction, int* writable);
 uint32_t nd500_mmu_phyladr(Nd500Cpu* cpu, uint32_t virtual_addr);
 
 /* PST Accessors */

@@ -16,6 +16,7 @@
 #include "../src/machine/machine_protos.h"
 #include "../src/machine/breakpoints.h"
 #include "../src/cpu/cpu_protos.h"
+#include "../src/cpu/nd500_mmu.h"
 #include "../src/cpu/instruction_helpers.h"
 #include "../src/cpu/float_exact.h"
 #include "../src/debugger/debugger.h"
@@ -782,6 +783,109 @@ static void test_disassemble(void) {
 	free(ctx->instructions);
 }
 
+/* -- Addresses with no page: the debugger looks, the program does not trap -------------------- */
+
+/* Nothing a debugger asks for may change the CPU: no trap, no handler entered, no fault noted. */
+#define UNCHANGED(what) do { \
+	CHECK(memcmp(&before, &g_cpu, sizeof before) == 0, what ": the CPU is unchanged"); \
+	CHECK(!nd500_trap_occurred() && g_m.stop_reason == STOP_NONE, what ": no trap, no stop"); \
+	nd500_trap_clear(); \
+	g_m.stop_reason = STOP_NONE; \
+	g_cpu = before; \
+} while (0)
+
+static void test_unmapped(void) {
+	ReadMemoryCommandContext* rctx = &g_srv->current_command.context.read_memory;
+	WriteMemoryCommandContext* wctx = &g_srv->current_command.context.write_memory;
+	DisassembleCommandContext* dctx = &g_srv->current_command.context.disassemble;
+	SetDataBreakpointsCommandContext* bctx = &g_srv->current_command.context.set_data_breakpoints;
+	char b64[] = "SEVMTE8=";
+
+	/* Segment 1: data and program, one 2 KB page at physical 8000 hex. Segment 0: nothing. */
+	nd500_mmu_set_pst_entry(&g_cpu, 5, PS_AZI, 0x8000u >> PGSHIFT);
+	nd500_mmu_set_data_capability(&g_cpu, (uint8_t)g_cpu.CED, 1, DC_WRP | 5);
+	nd500_mmu_set_program_capability(&g_cpu, (uint8_t)g_cpu.CED, 1, 5);
+	nd500_mmu_enable(&g_cpu);
+	memcpy(g_m.memory + 0x8000, "HELLO", 5);
+	memcpy(g_m.memory, "ZERO", 4);
+	nd500_trap_clear();
+	g_m.stop_reason = STOP_NONE;
+	const uint32_t seg1 = 1u << SGSHIFT;
+	const Nd500Cpu before = g_cpu;
+
+	memset(rctx, 0, sizeof *rctx);
+	rctx->memory_reference = seg1;
+	rctx->count = 5;
+	CHECK(call_cb(DAP_CMD_READ_MEMORY) == 0 && rctx->unreadable_bytes == 0 &&
+	      strcmp(rctx->base64_data, "SEVMTE8=") == 0, "a mapped address is read");
+	free(rctx->base64_data);
+	UNCHANGED("read, mapped");
+
+	memset(rctx, 0, sizeof *rctx);
+	rctx->memory_reference = 0x14;
+	rctx->count = 4;
+	CHECK(call_cb(DAP_CMD_READ_MEMORY) == 0 && rctx->unreadable_bytes == 4 &&
+	      rctx->base64_data && rctx->base64_data[0] == '\0', "read, unmapped: 4 unreadable, no data");
+	free(rctx->base64_data);
+	UNCHANGED("read, unmapped");
+
+	memset(rctx, 0, sizeof *rctx);
+	rctx->memory_reference = seg1 + 0x7FE;   /* the last two bytes of the page */
+	rctx->count = 6;
+	CHECK(call_cb(DAP_CMD_READ_MEMORY) == 0 && rctx->unreadable_bytes == 4 &&
+	      rctx->base64_data && strlen(rctx->base64_data) == 4, "read over the end: 2 bytes, 4 unreadable");
+	free(rctx->base64_data);
+	UNCHANGED("read over the end");
+
+	memset(wctx, 0, sizeof *wctx);
+	wctx->memory_reference = 0x14;
+	wctx->data = b64;
+	CHECK(call_cb(DAP_CMD_WRITE_MEMORY) != 0 && wctx->bytes_written == 0, "write, unmapped: refused");
+	UNCHANGED("write, unmapped");
+
+	memset(wctx, 0, sizeof *wctx);
+	wctx->memory_reference = seg1 + 0x7FE;
+	wctx->data = b64;
+	CHECK(call_cb(DAP_CMD_WRITE_MEMORY) != 0 && g_m.memory[0x87FE] == 0, "write over the end: nothing stored");
+	UNCHANGED("write over the end");
+
+	memset(wctx, 0, sizeof *wctx);
+	wctx->memory_reference = seg1 + 0x7FE;
+	wctx->data = b64;
+	wctx->allow_partial = true;
+	CHECK(call_cb(DAP_CMD_WRITE_MEMORY) == 0 && wctx->bytes_written == 2, "write over the end, partial: 2");
+	UNCHANGED("partial write");
+
+	memset(dctx, 0, sizeof *dctx);
+	dctx->memory_reference = 0x14;
+	dctx->instruction_count = 1;
+	CHECK(call_cb(DAP_CMD_DISASSEMBLE) == 0 && strstr(dctx->instructions[0].instruction, "unreadable") != NULL,
+	      "disassembly, unmapped: unreadable");
+	free(dctx->instructions[0].address);
+	free(dctx->instructions[0].instruction);
+	free(dctx->instructions[0].symbol);
+	free(dctx->instructions);
+	UNCHANGED("disassembly, unmapped");
+
+	char id[] = "V:0x00000014:4";
+	char access[] = "write";
+	char* ids[1] = { id };
+	char* accesses[1] = { access };
+	DAPBreakpoint bp[1];
+	memset(bp, 0, sizeof bp);
+	memset(bctx, 0, sizeof *bctx);
+	bctx->breakpoint_count = 1;
+	bctx->data_ids = ids;
+	bctx->access_types = accesses;
+	bctx->breakpoints = bp;
+	CHECK(call_cb(DAP_CMD_SET_DATA_BREAKPOINTS) == 0 && !bp[0].verified && bp[0].message,
+	      "watchpoint, unmapped: not verified");
+	free(bp[0].message);
+	UNCHANGED("watchpoint, unmapped");
+
+	nd500_mmu_disable(&g_cpu);
+}
+
 int main(void) {
 	printf("DAP adapter unit tests\n");
 
@@ -821,6 +925,7 @@ int main(void) {
 	test_stack_trace_source_line();
 	test_stack_trace_planc_line_range();
 	test_disassemble();
+	test_unmapped();
 
 	printf("%d checks, %d failures\n", g_tests_run, g_tests_failed);
 	return g_tests_failed == 0 ? 0 : 1;

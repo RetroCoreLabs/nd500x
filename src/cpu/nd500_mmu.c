@@ -1390,6 +1390,13 @@ uint32_t nd500_mmu_peek_domain(Nd500Cpu* cpu, uint32_t virtual_addr,
 
 uint32_t nd500_mmu_peek_space(Nd500Cpu* cpu, uint32_t virtual_addr, uint8_t domain,
                               int is_instruction) {
+    return nd500_mmu_peek_access(cpu, virtual_addr, domain, is_instruction, NULL);
+}
+
+uint32_t nd500_mmu_peek_access(Nd500Cpu* cpu, uint32_t virtual_addr, uint8_t domain,
+                               int is_instruction, int* writable) {
+    int may_write = !is_instruction;
+    if (writable) *writable = may_write;
     if (!cpu) return 0xFFFFFFFFu;
     /* The switch that governs THIS space - the two are independent on the ND-500
      * and a peek that tested the data flag for a program address reported an
@@ -1437,6 +1444,7 @@ uint32_t nd500_mmu_peek_space(Nd500Cpu* cpu, uint32_t virtual_addr, uint8_t doma
         return 0xFFFFFFFFu;
     }
 
+    if (!(capability & DC_WRP)) may_write = 0;
     int psn = capability & PC_PSN;
     if (psn >= MAX_PST) return 0xFFFFFFFFu;
 
@@ -1467,6 +1475,7 @@ uint32_t nd500_mmu_peek_space(Nd500Cpu* cpu, uint32_t virtual_addr, uint8_t doma
             uint32_t pte_addr = (pst_entry.physical_pfn << PGSHIFT) + (l2_index * 4);
             PageTableEntry pte = nd500_mmu_read_pte(cpu, pte_addr);
             if (!pte.valid) return 0xFFFFFFFFu;
+            if (pte.protection != 0) may_write = 0;
             physical_pfn = pte.physical_pfn;
             break;
         }
@@ -1477,12 +1486,14 @@ uint32_t nd500_mmu_peek_space(Nd500Cpu* cpu, uint32_t virtual_addr, uint8_t doma
             uint32_t l2_pte_addr = (l1_pte.physical_pfn << PGSHIFT) + (l2_index * 4);
             PageTableEntry l2_pte = nd500_mmu_read_pte(cpu, l2_pte_addr);
             if (!l2_pte.valid) return 0xFFFFFFFFu;
+            if (l2_pte.protection != 0) may_write = 0;
             physical_pfn = l2_pte.physical_pfn;
             break;
         }
         default:
             return 0xFFFFFFFFu;
     }
+    if (writable) *writable = may_write;
     return (physical_pfn << PGSHIFT) | offset;
 }
 

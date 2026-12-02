@@ -422,21 +422,17 @@ static void dap_remove_tracked_wps(BreakpointManager* mgr) {
  * Aligned with nd100x: an explicit phys:/P: prefix means raw physical;
  * everything else is a virtual address translated through the MMU when
  * it is enabled (ispace uses the program page tables, dspace/virtual
- * the data page tables). With the MMU off, virtual == physical. */
-static uint32_t dap_xlate_addr(uint32_t addr, DAPDataBreakpointAddressSpace aspace) {
-    if (aspace == DAP_DATA_BP_ADDR_PHYSICAL) return addr;
-    if (!g_machine || !g_machine->cpu) return addr;
-    if (!nd500_mmu_is_enabled(g_machine->cpu)) return addr;
-    int is_instruction = (aspace == DAP_DATA_BP_ADDR_ISPACE) ? 1 : 0;
-    /* Translation may raise a CPU trap on protection/mapping errors.
-     * A debugger access must never leave a trap pending for the CPU
-     * thread to trip over, so clear any trap this call produced. */
-    int trap_before = nd500_trap_occurred();
-    uint32_t paddr = nd500_mmu_translate(g_machine->cpu, addr, 0, is_instruction);
-    if (!trap_before && nd500_trap_occurred()) {
-        nd500_trap_clear();
-    }
-    return paddr;
+ * the data page tables). With the MMU off, virtual == physical.
+ * 1 when the address has a page, 0 when it has none. */
+static int dap_xlate_addr(uint32_t addr, DAPDataBreakpointAddressSpace aspace, uint32_t* paddr) {
+    *paddr = addr;
+    if (aspace == DAP_DATA_BP_ADDR_PHYSICAL) return 1;
+    if (!g_machine || !g_machine->cpu) return 1;
+    /* Looks at the tables only: nd500_mmu_translate would raise the trap in the live program,
+     * which enters its trap handler at once (nd-lang BUGS.md P22). */
+    *paddr = nd500_mmu_peek_space(g_machine->cpu, addr, (uint8_t)g_machine->cpu->CED,
+                                  aspace == DAP_DATA_BP_ADDR_ISPACE);
+    return *paddr != 0xFFFFFFFFu;
 }
 
 /* Standard base64 decoder (libdap only ships an encoder). */
@@ -471,8 +467,12 @@ static uint32_t dap_format_instruction(uint32_t addr, char* buf, size_t buf_size
     int rc = nd500_decode_at_peek(g_machine, addr, &fi);
     if (rc != 0 || fi.total_len == 0) {
         uint8_t b = 0;
-        nd500_dbg_mem_read_raw(g_machine, addr, 1, &b, 1);
-        snprintf(buf, buf_size, "??? ; 0x%02X", b);
+        uint32_t pa;
+        if (dap_xlate_addr(addr, DAP_DATA_BP_ADDR_ISPACE, &pa) &&
+            nd500_dbg_mem_read_raw(g_machine, pa, 1, &b, 1) == 1)
+            snprintf(buf, buf_size, "??? ; 0x%02X", b);
+        else
+            snprintf(buf, buf_size, "??? ; unreadable");
         return 1;
     }
     char* p = buf;
@@ -558,11 +558,13 @@ static int map_read(uint32_t vaddr, uint32_t n, uint32_t* out) {
     uint8_t b[4] = {0, 0, 0, 0};
     if ((vaddr & 0x7FF) + n > 0x800) {
         for (uint32_t i = 0; i < n; i++) {
-            uint32_t pa = dap_xlate_addr(vaddr + i, DAP_DATA_BP_ADDR_VIRTUAL);
+            uint32_t pa;
+            if (!dap_xlate_addr(vaddr + i, DAP_DATA_BP_ADDR_VIRTUAL, &pa)) return 0;
             if (nd500_dbg_mem_read_raw(g_machine, pa, 1, b + i, 1) != 1) return 0;
         }
     } else {
-        uint32_t pa = dap_xlate_addr(vaddr, DAP_DATA_BP_ADDR_VIRTUAL);
+        uint32_t pa;
+        if (!dap_xlate_addr(vaddr, DAP_DATA_BP_ADDR_VIRTUAL, &pa)) return 0;
         if (nd500_dbg_mem_read_raw(g_machine, pa, n, b, n) != n) return 0;
     }
     uint32_t v = 0;
@@ -1710,7 +1712,12 @@ DAP_CMD_LOCKED(cmd_set_data_breakpoints) {
         /* The watchpoint engine (io.c) observes physical bus addresses:
          * translate virtual watch addresses through the MMU at set time. */
         if (space == 'V') {
-            addr = dap_xlate_addr(addr, DAP_DATA_BP_ADDR_VIRTUAL);
+            uint32_t pa;
+            if (!dap_xlate_addr(addr, DAP_DATA_BP_ADDR_VIRTUAL, &pa)) {
+                bp->message = strdup("No page at this address");
+                continue;
+            }
+            addr = pa;
         }
 
         const char* access = (ctx->access_types && ctx->access_types[i])
@@ -2161,12 +2168,17 @@ DAP_CMD_LOCKED(cmd_read_memory) {
         uint32_t vaddr = addr + (uint32_t)pos;
         uint32_t page_left = 0x800 - (vaddr & 0x7FF);
         uint32_t chunk = (uint32_t)(count - pos) < page_left ? (uint32_t)(count - pos) : page_left;
-        uint32_t paddr = dap_xlate_addr(vaddr, ctx->address_space);
-        got += nd500_dbg_mem_read_raw(g_machine, paddr, chunk, data + pos, chunk);
+        uint32_t paddr;
+        /* The answer ends at the first byte that has no page or no memory (DAP
+         * unreadableBytes: the number after the last byte read). */
+        if (!dap_xlate_addr(vaddr, ctx->address_space, &paddr)) break;
+        size_t n = nd500_dbg_mem_read_raw(g_machine, paddr, chunk, data + pos, chunk);
+        got += n;
+        if (n < chunk) break;
         pos += chunk;
     }
     ctx->unreadable_bytes = count - got;
-    ctx->base64_data = base64_encode(data, count);
+    ctx->base64_data = base64_encode(data, got);
     free(data);
     return ctx->base64_data ? 0 : -1;
 }
@@ -2183,11 +2195,20 @@ DAP_CMD_LOCKED(cmd_write_memory) {
     size_t decoded = dap_base64_decode(ctx->data, buf, in_len ? in_len : 1);
     size_t written = 0;
     size_t pos = 0;
+    /* Nothing is stored when a byte has no page or no memory, unless a part is asked for. */
+    for (size_t at = 0; !ctx->allow_partial && at < decoded; at++) {
+        uint32_t pa;
+        if (!dap_xlate_addr(addr + (uint32_t)at, ctx->address_space, &pa) || pa >= g_machine->memory_size) {
+            free(buf);
+            return -1;
+        }
+    }
     while (pos < decoded) {
         uint32_t vaddr = addr + (uint32_t)pos;
         uint32_t page_left = 0x800 - (vaddr & 0x7FF);
         uint32_t chunk = (uint32_t)(decoded - pos) < page_left ? (uint32_t)(decoded - pos) : page_left;
-        uint32_t paddr = dap_xlate_addr(vaddr, ctx->address_space);
+        uint32_t paddr;
+        if (!dap_xlate_addr(vaddr, ctx->address_space, &paddr)) break;
         written += nd500_dbg_mem_write_raw(g_machine, paddr, buf + pos, chunk);
         pos += chunk;
     }

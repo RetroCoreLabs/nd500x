@@ -40,6 +40,7 @@
 #include <stdbool.h>
 #include "nd500_disasm.h"
 #include "../cpu/cpu_protos.h"
+#include "../cpu/nd500_mmu.h"
 #include "../machine/machine_protos.h"
 #include "../ndlib/ndlib.h"
 
@@ -422,6 +423,15 @@ size_t nd500_format_instruction(char* buf, size_t cap, const Nd500FetchedInstruc
     return pos;
 }
 
+/* One byte of a listing, at a program address. Reads past the bus (no watchpoint stop) and looks
+ * at the tables only (no trap). 0: no page, or no memory. */
+static int listing_byte(Nd500Machine* m, uint32_t vaddr, uint8_t* out) {
+    const uint32_t pa = nd500_mmu_peek_space(m->cpu, vaddr, (uint8_t)m->cpu->CED, 1);
+    if (pa == 0xFFFFFFFFu || pa >= m->memory_size) return 0;
+    *out = m->memory[pa];
+    return 1;
+}
+
 size_t nd500_disasm_format_range(struct Nd500Machine* m,
                                  uint32_t addr,
                                  uint32_t len,
@@ -438,8 +448,11 @@ size_t nd500_disasm_format_range(struct Nd500Machine* m,
         /* nd500_decode_at returns 0 on success, non-zero on failure */
         if (rc != 0 || fi.total_len == 0) {
             /* Fallback: show single byte unknown */
-            uint8_t b = nd500_bus_read8(m, a);
-            pos = buf_append(out, out_cap, pos, "%08X: %02X            ???\n", a, b);
+            uint8_t b;
+            if (listing_byte(m, a, &b))
+                pos = buf_append(out, out_cap, pos, "%08X: %02X            ???\n", a, b);
+            else
+                pos = buf_append(out, out_cap, pos, "%08X: --            ??? unreadable\n", a);
             a += 1;
             continue;
         }
@@ -578,10 +591,12 @@ size_t nd500_disasm_format_range_json(struct Nd500Machine* m,
 
         if (rc != 0 || fi.total_len == 0) {
             /* Fallback: show single byte unknown */
-            uint8_t b = nd500_bus_read8(m, a);
+            uint8_t b;
+            char text[3] = "";
+            if (listing_byte(m, a, &b)) snprintf(text, sizeof text, "%02X", b);
             pos = buf_append(out, out_cap, pos,
-                "{\"address\":\"%08X\",\"bytes\":\"%02X\",\"mnemonic\":\"???\",\"operands\":\"\",\"is_unknown\":true}",
-                a, (unsigned)b);
+                "{\"address\":\"%08X\",\"bytes\":\"%s\",\"mnemonic\":\"???\",\"operands\":\"\",\"is_unknown\":true}",
+                a, text);
             a += 1;
             continue;
         }

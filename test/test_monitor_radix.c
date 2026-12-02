@@ -255,7 +255,7 @@ static void test_listpst_phyladr(void) {
     CHECK(run("phyladr 4000") == 0, "phyladr");
     CHECK(has("Virtual Address: 4000B"), "phyladr 4000 is octal, echoed in octal");
     CHECK(has("L2 Index: 1B "), "page index in octal");
-    CHECK(has("Returned address: 4000B "), "returned address in octal");
+    CHECK(has("Address with no such access: 4000B "), "the address that failed, in octal");
     nd500_dbg_set_radix(0);
     run("phyladr 4000B");
     CHECK(has("Virtual Address: 2048"), "phyladr in decimal");
