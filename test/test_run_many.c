@@ -1,0 +1,492 @@
+/*
+ * test_run_many.c - several ND-500 programs at the same time in one process.
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Ronny Hansen
+ *
+ * See LICENSE in the repository root for the full text.
+ *
+ * Usage: test_run_many [case]   (no case: all of them, in order)
+ *
+ * Each program has a machine, a CPU, a session and a thread of its own; every ndmonlib call is
+ * made on one thread (the MON thread), as in a host such as sintranx (test_run_mon_thread.c).
+ * The programs are old-format domains, as in test_fault_loop.c, whose RETURNS is here too. Also
+ * run under ThreadSanitizer, which must have nothing to say.
+ */
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "nd500_mon_glue.h"
+#include "nd500_run.h"
+#include "../src/ndlib/ndlib.h"
+#include <ndmon/mon.h>
+#include <ndmon/mon_config.h>
+#include <ndmon/mon_file_table.h>
+#include <ndmon/mon_session.h>
+
+static int failures = 0;
+static void check(int ok, const char *what)
+{
+    printf("%s: %s\n", ok ? "PASS" : "FAIL", what);
+    if (!ok)
+    {
+        failures++;
+    }
+}
+
+/* ---- The programs ----------------------------------------------------------------------- */
+
+#define CALL_0B 0xC3, 0xF8, 0x00, 0x00, 0x00, 0x00
+
+/* RETURNS: two protect violations a turn, 50,000 turns, then MON 0B; its handler goes on after the
+ * call that faulted (test_fault_loop.c). */
+static const uint8_t code_returns[] = {0x0E, 0x00, 0xC3, 0x10, 0x00, 0x00, 0x00, 0x00, 0xC3, 0x18,
+                                       0x00, 0x00, 0x00, 0x00, 0x56, 0x01, 0x36, 0xCF, 0x00, 0x00,
+                                       0xC3, 0x50, 0xCA, 0xEC, CALL_0B};
+static const uint8_t handler_returns[] = {0xBC, 0xCE, 0x02, 0x00, 0xCE, 0x04, 0x00,
+                                          0x0C, 0x45, 0x54, 0x06, 0x20, 0x46, 0x83};
+/* COUNT: w1 from 0 to 1,000,000 by 1, then MON 0B. */
+static const uint8_t code_count[] = {0x0D, 0x00, 0x55, 0x01, 0x35, 0xCF, 0x00,
+                                     0x0F, 0x42, 0x40, 0xCA, 0xF8, CALL_0B};
+/* LEAVE: MON 0B. LOOP: go to itself. */
+static const uint8_t code_leave[] = {CALL_0B};
+static const uint8_t code_loop[] = {0xC0, 0x00};
+/* HOLD: MON 175B (the test's own), MON 0B. */
+static const uint8_t code_hold[] = {0xC3, 0xF8, 0x00, 0x00, 0x7D, 0x01, 0xC4,
+                                    0x08, 0x00, 0x00, 0x04, CALL_0B};
+
+typedef struct Prog
+{
+    const char *name;
+    const uint8_t *code;
+    size_t size;
+    const uint8_t *handler;
+    size_t handler_size;
+} Prog;
+static const Prog progs[] = {
+    {"RETURNS", code_returns, sizeof code_returns, handler_returns, sizeof handler_returns},
+    {"COUNT", code_count, sizeof code_count, NULL, 0},
+    {"LEAVE", code_leave, sizeof code_leave, NULL, 0},
+    {"LOOP", code_loop, sizeof code_loop, NULL, 0},
+    {"HOLD", code_hold, sizeof code_hold, NULL, 0},
+};
+#define NPROGS (sizeof progs / sizeof progs[0])
+#define HANDLER_AT 0x100u
+#define THA_AT 0x100u /* in the data segment: the handler table */
+#define PV 36u
+
+static uint8_t desc[0x5000];
+static void put16(uint8_t *b, uint32_t at, uint16_t v)
+{
+    b[at] = (uint8_t)(v >> 8);
+    b[at + 1] = (uint8_t)v;
+}
+static void put32(uint8_t *b, uint32_t at, uint32_t v)
+{
+    put16(b, at, (uint16_t)(v >> 16));
+    put16(b, at + 2, (uint16_t)v);
+}
+static void name_at(uint32_t at, const char *n)
+{
+    memcpy(&desc[at], n, strlen(n));
+    desc[at + strlen(n)] = '\'';
+}
+static void write_file(const char *dir, const char *n, const char *type, const void *p, size_t size)
+{
+    char path[700];
+    (void)snprintf(path, sizeof path, "%s/%s.%s", dir, n, type);
+    FILE *f = fopen(path, "wb");
+    if (!f || fwrite(p, 1, size, f) != size)
+    {
+        perror(path);
+        exit(1);
+    }
+    (void)fclose(f);
+}
+
+static void make_domains(const char *dir, char *descp, size_t n)
+{
+    for (uint32_t i = 0; i < NPROGS; i++)
+    {
+        uint8_t code[0x200] = {0}, data[0x1000] = {0};
+        memcpy(code, progs[i].code, progs[i].size);
+        if (progs[i].handler)
+        {
+            memcpy(&code[HANDLER_AT], progs[i].handler, progs[i].handler_size);
+            put32(data, THA_AT + 4u * PV, 0x08000000u + HANDLER_AT);
+        }
+        write_file(dir, progs[i].name, "PSEG", code, sizeof code);
+        write_file(dir, progs[i].name, "DSEG", data, sizeof data);
+        const uint32_t at = 0x4000u + 0xC0u * i;
+        const uint32_t pos = 56u * i + 256u;
+        name_at(at + 4, progs[i].name);
+        put16(desc, at + 58, 0xD804);
+        put16(desc, at + 86, (uint16_t)((1 << 11) | (1 << 6)));
+        put32(desc, at + 92, sizeof code - 1u);
+        put32(desc, at + 100, sizeof data - 1u);
+        put32(desc, pos + 0, at);
+        name_at(pos + 4, progs[i].name);
+        put16(desc, pos + 28, 1u << 14);
+        put32(desc, pos + 30, 0x08000000u);
+        if (progs[i].handler)
+        {
+            put32(desc, pos + 38, 0x08000000u + THA_AT);
+            put32(desc, pos + 34, 1u << (PV - 9u)); /* own trap enable: 44B */
+        }
+        put32(desc, pos + 48, 0x02);
+        put32(desc, pos + 52, 0x02);
+    }
+    (void)snprintf(descp, n, "%s/DESCRIPTION-FILE.DESC", dir);
+    write_file(dir, "DESCRIPTION-FILE", "DESC", desc, sizeof desc);
+}
+
+/* ---- The host's MON thread: one job at a time -------------------------------------------- */
+
+static struct
+{
+    pthread_mutex_t post, lock;
+    pthread_cond_t cond;
+    int (*fn)(void *arg);
+    void *arg;
+    int result, busy, quit;
+} g_mon = {.post = PTHREAD_MUTEX_INITIALIZER,
+           .lock = PTHREAD_MUTEX_INITIALIZER,
+           .cond = PTHREAD_COND_INITIALIZER};
+
+static void *mon_thread_main(void *p)
+{
+    (void)p;
+    pthread_mutex_lock(&g_mon.lock);
+    for (;;)
+    {
+        while (!g_mon.busy && !g_mon.quit)
+        {
+            pthread_cond_wait(&g_mon.cond, &g_mon.lock);
+        }
+        if (g_mon.quit)
+        {
+            break;
+        }
+        int (*fn)(void *) = g_mon.fn;
+        void *arg = g_mon.arg;
+        pthread_mutex_unlock(&g_mon.lock);
+        const int r = fn(arg);
+        pthread_mutex_lock(&g_mon.lock);
+        g_mon.result = r;
+        g_mon.busy = 0;
+        pthread_cond_broadcast(&g_mon.cond);
+    }
+    pthread_mutex_unlock(&g_mon.lock);
+    return NULL;
+}
+
+static int on_mon(void *host, int (*fn)(void *arg), void *arg)
+{
+    (void)host;
+    pthread_mutex_lock(&g_mon.post);
+    pthread_mutex_lock(&g_mon.lock);
+    g_mon.fn = fn;
+    g_mon.arg = arg;
+    g_mon.busy = 1;
+    pthread_cond_broadcast(&g_mon.cond);
+    while (g_mon.busy)
+    {
+        pthread_cond_wait(&g_mon.cond, &g_mon.lock);
+    }
+    const int r = g_mon.result;
+    pthread_mutex_unlock(&g_mon.lock);
+    pthread_mutex_unlock(&g_mon.post);
+    return r;
+}
+
+/* ---- One program with everything it needs ------------------------------------------------ */
+
+typedef struct Slot
+{
+    Nd500Machine machine;
+    Nd500Cpu cpu;
+    MonSession session;
+    Nd500MonGlue glue;
+    ConsoleIO console;
+    MonDomainInfo info;
+    Nd500RunRequest req;
+    Nd500Placed placed;
+    Nd500RunResult res;
+    Nd500RunEnd end;
+    volatile int stop;
+    pthread_t thread;
+    int done;
+} Slot;
+
+static char g_descp[700];
+
+static int con_read(void *c)
+{
+    (void)c;
+    return -1;
+}
+static bool con_available(void *c)
+{
+    (void)c;
+    return false;
+}
+static int con_wait(void *c)
+{
+    (void)c;
+    return 0;
+}
+static void con_write(void *c, int ch)
+{
+    (void)c;
+    (void)ch;
+}
+
+typedef struct GlueCall
+{
+    Slot *slot;
+    const Nd500MonCall *call;
+    uint32_t *out_resolved;
+} GlueCall;
+
+static int glue_call_job(void *arg)
+{
+    GlueCall *g = (GlueCall *)arg;
+    return nd500_mon_glue_call(&g->slot->glue, &g->slot->cpu, g->call, g->out_resolved);
+}
+
+/* HOLD's 175B waits here, on the program's thread, as a call whose kernel call takes long. */
+static struct
+{
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    int held, let_go;
+} g_hold = {.lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER};
+
+static int slot_handler(void *context, Nd500Cpu *cpu, const Nd500MonCall *call, uint32_t *out)
+{
+    Slot *s = (Slot *)context;
+    (void)cpu;
+    GlueCall g = {s, call, out};
+    if (call->mon_number == 0175)
+    {
+        pthread_mutex_lock(&g_hold.lock);
+        g_hold.held = 1;
+        pthread_cond_broadcast(&g_hold.cond);
+        while (!g_hold.let_go)
+        {
+            pthread_cond_wait(&g_hold.cond, &g_hold.lock);
+        }
+        pthread_mutex_unlock(&g_hold.lock);
+    }
+    return on_mon(NULL, glue_call_job, &g);
+}
+
+static int slot_start_job(void *arg)
+{
+    Slot *s = (Slot *)arg;
+    mon_session_init(&s->session);
+    nd500_run_machine_start(&s->machine, &s->cpu, &s->glue, 0);
+    return 0;
+}
+static int slot_stop_job(void *arg)
+{
+    Slot *s = (Slot *)arg;
+    nd500_run_machine_stop(&s->machine, &s->cpu);
+    return 0;
+}
+
+static Slot *slot_new(void)
+{
+    Slot *s = (Slot *)calloc(1, sizeof *s);
+    if (!s)
+    {
+        exit(1);
+    }
+    s->console = (ConsoleIO){.read_char = con_read,
+                             .write_char = con_write,
+                             .char_available = con_available,
+                             .wait_for_input = con_wait,
+                             .wait_for_new_input = con_wait};
+    s->glue.session = &s->session;
+    s->glue.collect_stop = 1;
+    (void)on_mon(NULL, slot_start_job, s);
+    s->req.machine = &s->machine;
+    s->req.cpu = &s->cpu;
+    s->req.args = "";
+    s->req.session = &s->session;
+    s->req.console = &s->console;
+    s->req.domain = &s->info;
+    s->req.stop_flag = &s->stop;
+    s->req.mon_enter = on_mon;
+    s->req.mon_handler = slot_handler;
+    s->req.mon_context = s;
+    s->req.mon_glue = &s->glue;
+    return s;
+}
+
+static void slot_free(Slot *s)
+{
+    (void)on_mon(NULL, slot_stop_job, s);
+    free(s);
+}
+
+static int slot_place(Slot *s, const char *name)
+{
+    char why[400];
+    if (ndlib_load_old_domain(g_descp, name, why, sizeof why) != 0)
+    {
+        printf("  could not stage %s: %s\n", name, why);
+        return 0;
+    }
+    nd500_run_domain_info("U", name, 1, &s->info);
+    const int r = nd500_run_place(&s->req, &s->placed);
+    ndlib_close_dom();
+    return r == 0;
+}
+
+static void slot_run(Slot *s)
+{
+    s->end = nd500_run_execute(&s->req, &s->res);
+    nd500_run_release(&s->req, &s->placed);
+    __atomic_store_n(&s->done, 1, __ATOMIC_RELEASE);
+}
+static void *slot_main(void *p)
+{
+    slot_run((Slot *)p);
+    return NULL;
+}
+static void slot_thread(Slot *s)
+{
+    s->done = 0;
+    if (pthread_create(&s->thread, NULL, slot_main, s) != 0)
+    {
+        exit(1);
+    }
+}
+
+static int slot_wait_done(Slot *s, int seconds)
+{
+    for (int i = 0; i < seconds * 100; i++)
+    {
+        if (__atomic_load_n(&s->done, __ATOMIC_ACQUIRE))
+        {
+            return 1;
+        }
+        usleep(10000);
+    }
+    return 0;
+}
+
+static MonResult own_175B(MonContext *ctx)
+{
+    mon_set_success(ctx);
+    return MON_SUCCESS;
+}
+
+/* ---- The cases --------------------------------------------------------------------------- */
+
+/* Each program alone, then both at the same moment: both end as alone, after as many
+ * instructions. */
+static void case_two(void)
+{
+    static const char *const names[2] = {"RETURNS", "COUNT"};
+    uint64_t alone[2];
+    char what[300];
+    for (int i = 0; i < 2; i++)
+    {
+        Slot *s = slot_new();
+        check(slot_place(s, names[i]), "the program is placed");
+        slot_run(s);
+        check(s->end == ND500_RUN_ENDED, "alone it ends by MON 0B");
+        alone[i] = s->res.steps;
+        slot_free(s);
+    }
+    Slot *s[2];
+    for (int i = 0; i < 2; i++)
+    {
+        s[i] = slot_new();
+        check(slot_place(s[i], names[i]), "the program is placed");
+    }
+    slot_thread(s[0]);
+    slot_thread(s[1]);
+    for (int i = 0; i < 2; i++)
+    {
+        pthread_join(s[i]->thread, NULL);
+        (void)snprintf(what, sizeof what, "%s: ended by MON 0B (end %d, %.150s)", names[i],
+                       (int)s[i]->end, s[i]->res.text);
+        check(s[i]->end == ND500_RUN_ENDED, what);
+        (void)snprintf(what, sizeof what, "%s: %llu instructions, alone %llu", names[i],
+                       (unsigned long long)s[i]->res.steps, (unsigned long long)alone[i]);
+        check(s[i]->res.steps == alone[i], what);
+        slot_free(s[i]);
+    }
+}
+
+static const struct
+{
+    const char *name;
+    void (*run)(void);
+} cases[] = {
+    {"two", case_two},
+};
+
+static int start_job(void *arg)
+{
+    mon_config_set_sintran_root((const char *)arg);
+    mon_init();
+    mon_register(0175, "175B", "US5", "UserDef5", "the test's own", own_175B, MON_STATUS_VALIDATED, 1);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    char root[] = "/tmp/nd500x-runmany-XXXXXX", dir[600], cwd[600];
+    if (!mkdtemp(root) || !getcwd(cwd, sizeof cwd) || chdir(root) != 0)
+    {
+        perror(root);
+        return 1;
+    }
+    (void)snprintf(dir, sizeof dir, "%s/U", root);
+    (void)mkdir(dir, 0755);
+    make_domains(dir, g_descp, sizeof g_descp);
+    pthread_t mon;
+    if (pthread_create(&mon, NULL, mon_thread_main, NULL) != 0)
+    {
+        return 1;
+    }
+    (void)on_mon(NULL, start_job, root);
+    int known = 0;
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++)
+    {
+        if (argc > 1 && strcmp(argv[1], cases[i].name) != 0)
+        {
+            continue;
+        }
+        known = 1;
+        printf("-- %s\n", cases[i].name);
+        cases[i].run();
+    }
+    check(known, "the case is known");
+    pthread_mutex_lock(&g_mon.lock);
+    g_mon.quit = 1;
+    pthread_cond_broadcast(&g_mon.cond);
+    pthread_mutex_unlock(&g_mon.lock);
+    pthread_join(mon, NULL);
+    if (chdir(cwd) != 0)
+    {
+        perror(cwd);
+    }
+    char cmd[700];
+    (void)snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
+    if (system(cmd) != 0)
+    {
+        fprintf(stderr, "could not remove %s\n", root);
+    }
+    printf("%s\n", failures ? "FAILURES PRESENT" : "All run-many tests passed");
+    return failures ? 1 : 0;
+}

@@ -391,6 +391,17 @@ add_executable(test_run_dump test_run_dump.c)
 target_link_libraries(test_run_dump PRIVATE nd500_run)
 add_test(NAME run_dump COMMAND test_run_dump)
 
+# Several programs at the same time, each on a machine and a thread of its own.
+add_executable(test_run_many test_run_many.c)
+target_link_libraries(test_run_many PRIVATE nd500_run Threads::Threads)
+foreach(_c two)
+    add_test(NAME run_many_${_c} COMMAND test_run_many ${_c})
+endforeach()
+
+# Not a test: what tools/speed-compare.sh runs.
+add_executable(speed_run speed_run.c)
+target_link_libraries(speed_run PRIVATE nd500_run)
+
 add_executable(test_fault_loop test_fault_loop.c)
 target_link_libraries(test_fault_loop PRIVATE nd500_run)
 add_test(NAME fault_loop COMMAND test_fault_loop)
