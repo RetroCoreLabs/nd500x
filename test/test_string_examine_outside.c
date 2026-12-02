@@ -98,6 +98,56 @@ static void run_case(const char *name, const uint8_t *code, uint32_t len,
     nd500_machine_free(&m);
 }
 
+/*
+ * SSKIP's terminating conditions when the scan starts inside the string
+ * (ND-05.009.4 14.14, the only manual that gives SSKIP's status; the
+ * assembler manual ND-60.113.02 lists only the code 176656B):
+ *   byte > <test>: K=0 Z=0 S=0, I1 = differing element
+ *   byte < <test>: K=0 Z=0 S=1, I1 = differing element
+ *   source empty:  K=0 Z=1 S=0, I1 = next element
+ * The source is the bytes 1, 2, 3, 4 at SRC_ADDR. st_in is the status the
+ * instruction starts with, so a bit the ending must clear starts set.
+ * nd-lang BUGS.md P17.
+ */
+static void run_sskip_end(const char *name, uint8_t test, uint32_t count, uint32_t i1,
+                          uint32_t st_in, uint32_t want_i1, bool want_z, bool want_s)
+{
+    Nd500Machine m;
+    Nd500Cpu cpu;
+    const uint8_t code[] = {0xFD, 0xAE, 0x59, test}; /* BY SSKIP B.100, test (short literal) */
+    nd500_machine_init(&m, MEMORY_SIZE);
+    nd500_cpu_init(&cpu, &m);
+    for (uint32_t i = 0u; i < 4u; i++) {
+        nd500_bus_write8(&m, SRC_ADDR + i, (uint8_t)(i + 1u));
+    }
+    put_be32(&m, B_ADDR + 100u, count);
+    put_be32(&m, B_ADDR + 104u, SRC_ADDR);
+    for (uint32_t i = 0u; i < sizeof code; i++) {
+        nd500_bus_write8(&m, CODE_ADDR + i, code[i]);
+    }
+    cpu.PC = CODE_ADDR;
+    cpu.B = B_ADDR;
+    cpu.I[0] = i1;
+    cpu.ST1 = st_in;
+    m.run_flag = 1;
+
+    nd500_cpu_step(&cpu);
+
+    bool k = nd500_test_flag(&cpu, ND500_FLAG_K);
+    bool z = nd500_test_flag(&cpu, ND500_FLAG_Z);
+    bool s = nd500_test_flag(&cpu, ND500_FLAG_S);
+    bool dr = (cpu.ST1 & ST1_DR) != 0u;
+    if (!k && z == want_z && s == want_s && !dr && cpu.I[0] == want_i1) {
+        printf("  [PASS] %s\n", name);
+        tests_passed++;
+    } else {
+        printf("  [FAIL] %s: K=%d Z=%d (want %d) S=%d (want %d) DR=%d I1=%u (want %u)\n",
+               name, k, z, want_z, s, want_s, dr, cpu.I[0], want_i1);
+        tests_failed++;
+    }
+    nd500_machine_free(&m);
+}
+
 int main(void)
 {
     static const uint8_t scomp[] = {0xFD, 0xAC, 0x59, 0x72};        /* BY SCOMP B.100, B.200 */
@@ -125,6 +175,10 @@ int main(void)
     run_case("SMATCH outside substring", smatch, sizeof smatch, 4u, 4u, 0u, true, false);
     run_case("SMATCH outside string", smatch, sizeof smatch, 4u, 0u, 4u, false, false);
     run_case("SCHPAR outside string", schpar, sizeof schpar, 4u, 4u, 0u, false, false);
+    printf("ND500 SSKIP terminating conditions (ND-05.009.4 14.14)\n");
+    run_sskip_end("SSKIP byte > test", 1u, 4u, 0u, ND500_FLAG_Z | ND500_FLAG_S, 1u, false, false);
+    run_sskip_end("SSKIP byte < test", 3u, 4u, 0u, ND500_FLAG_Z, 0u, false, true);
+    run_sskip_end("SSKIP source empty", 1u, 1u, 0u, ND500_FLAG_S, 1u, true, false);
     printf("Passed: %d\nFailed: %d\n", tests_passed, tests_failed);
     return tests_failed > 0 ? 1 : 0;
 }

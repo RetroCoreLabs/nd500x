@@ -34,12 +34,18 @@
  *   equal to the <test> operand until a different element is found
  *   or the end of the string is reached.
  *
- * Terminating conditions:
- *   - outside source: K=0 Z=0 I1 unmodified, DR trap condition
- *   - non-matching element: K=0 Z=1 I1 := non-matching element
- *   - source empty: K=0 Z=0 I1 := next element, S=1
+ *   if S(I1) > <test> then 0 -> S else 1 -> S endif
+ *   The byte elements are unsigned.
  *
- * Reference: ND-500 Reference Manual, Chapter 14.17
+ * Terminating conditions (ND-05.009.4 14.14):
+ *   - outside source: K=0 Z=1 S=0, I1 unmodified, DR trap condition
+ *   - byte > <test>:  K=0 Z=0 S=0, I1 := differing element
+ *   - byte < <test>:  K=0 Z=0 S=1, I1 := differing element
+ *   - source empty:   K=0 Z=1 S=0, I1 := next element
+ *
+ * Reference: ND-500 Reference Manual ND-05.009.4, Chapter 14.14. It is the
+ * only manual that gives SSKIP's status; the assembler manual ND-60.113.02
+ * lists only the code 176656B.
  * Ported from (not authoritative): RetroCore/Emulated.HW/ND/CPU/ND500/Instructions/STRING/Sskip.cs
  */
 void nd500_instr_Sskip(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
@@ -78,6 +84,7 @@ void nd500_instr_Sskip(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* Skip matching elements */
     bool found_different = false;
+    uint8_t different = 0;
     while (src_index < source_desc.element_count) {
         uint32_t addr = source_desc.base_address + src_index;
         uint8_t element = nd500_read_memory_8(cpu, addr);
@@ -95,6 +102,7 @@ void nd500_instr_Sskip(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
         if (element != (test_value & 0xFF)) {
             found_different = true;
+            different = element;
             break;
         }
         src_index++;
@@ -103,13 +111,19 @@ void nd500_instr_Sskip(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Update I1 register */
     cpu->I[0] = src_index;
 
-    /* Set status flags */
+    /* Status, ND-05.009.4 14.14 terminating conditions: a differing byte gives
+     * Z=0 and S from the unsigned compare (S=0 byte > <test>, S=1 byte < <test>);
+     * a source that runs out gives Z=1 S=0 (nd-lang BUGS.md P17). */
     if (found_different) {
-        nd500_set_flag(cpu, ND500_FLAG_Z);  /* Found non-matching */
-        nd500_clear_flag(cpu, ND500_FLAG_S);
-    } else {
         nd500_clear_flag(cpu, ND500_FLAG_Z);
-        nd500_set_flag(cpu, ND500_FLAG_S);  /* End of string */
+        if (different > (uint8_t)(test_value & 0xFF)) {
+            nd500_clear_flag(cpu, ND500_FLAG_S);
+        } else {
+            nd500_set_flag(cpu, ND500_FLAG_S);
+        }
+    } else {
+        nd500_set_flag(cpu, ND500_FLAG_Z);
+        nd500_clear_flag(cpu, ND500_FLAG_S);
     }
     nd500_clear_flag(cpu, ND500_FLAG_K);
     nd500_clear_flag(cpu, ND500_FLAG_C);
