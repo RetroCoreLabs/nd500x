@@ -533,14 +533,15 @@ static void test_mon_12B_setcm(void) {
         TEST_FAIL("MON 12B returns success", "returned error");
     }
 
-    /* Verify the command buffer was set */
-    const char* buffer = mon_get_command_buffer();
-    if (buffer && strcmp(buffer, test_cmd) == 0) {
-        TEST_PASS("Command buffer contains correct string");
+    /* After 12B from an ND-500 program device 0 reads the terminal, not the text and not a
+     * CR (nd-lang probes G12X and G12E on lane 2, SINTRAN III VSX/500 L, 2026-12-02). */
+    int next = mon_read_command_buffer_char();
+    if (next == -1) {
+        TEST_PASS("After 12B device 0 gives neither the text nor a CR");
     } else {
         char msg[128];
-        snprintf(msg, sizeof(msg), "got '%s'", buffer ? buffer : "NULL");
-        TEST_FAIL("Command buffer contains correct string", msg);
+        snprintf(msg, sizeof(msg), "device 0 gave %d", next);
+        TEST_FAIL("After 12B device 0 gives neither the text nor a CR", msg);
     }
 
     teardown();
@@ -1350,6 +1351,9 @@ static void test_mon_1B_inbt_queued_input(void) {
  * exactly one CR, even when there are no arguments (a lone CR). Returning raw
  * EOF instead made the ND linker busy-spin 20,088 times; the CR lets it
  * complete its line and proceed.
+ *
+ * Every byte has an even-parity bit in bit 7, as SINTRAN III VSX/500 L gave it to an ND-500
+ * program (nd-lang probe G0CB on lane 2: CR 215B, space 240B, A 101B, B 102B).
  */
 static void test_mon_1B_inbt_device0_cr_terminated(void) {
     printf("\nTesting MON 1B INBT device-0 command buffer (CR termination)...\n");
@@ -1372,7 +1376,7 @@ static void test_mon_1B_inbt_device0_cr_terminated(void) {
         if (r != MON_SUCCESS) { got[n++] = -2; break; }
         got[n++] = (int)(test_read_word(&cpu, value_loc) & 0xFF);
     }
-    if (n == 4 && got[0] == 'A' && got[1] == 'B' && got[2] == 0x0D && got[3] == -1) {
+    if (n == 4 && got[0] == 'A' && got[1] == 'B' && got[2] == 0x8D && got[3] == -1) {
         TEST_PASS("device 0 'AB' -> 'A','B',CR then wait");
     } else {
         char msg[96];
@@ -1391,7 +1395,7 @@ static void test_mon_1B_inbt_device0_cr_terminated(void) {
         if (ctx.wait_requested || r != MON_SUCCESS) { got[n++] = -1; break; }
         got[n++] = (int)(test_read_word(&cpu, value_loc) & 0xFF);
     }
-    if (n == 3 && got[0] == 'Q' && got[1] == 0x0D && got[2] == -1) {
+    if (n == 3 && got[0] == 0xD1 && got[1] == 0x8D && got[2] == -1) {
         TEST_PASS("device 0 'Q\\r' -> 'Q',CR then wait (no double CR)");
     } else {
         char msg[96];
@@ -1409,7 +1413,7 @@ static void test_mon_1B_inbt_device0_cr_terminated(void) {
     MonResult r = mon_dispatch(&ctx);
     int first = (!ctx.wait_requested && r == MON_SUCCESS)
                 ? (int)(test_read_word(&cpu, value_loc) & 0xFF) : -1;
-    if (first == 0x0D) {
+    if (first == 0x8D) {
         TEST_PASS("device 0 empty (no args) -> lone CR, not wait/EOF");
     } else {
         char msg[64];
