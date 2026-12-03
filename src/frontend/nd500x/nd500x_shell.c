@@ -479,6 +479,37 @@ static void run_domain(const char* name, const char* args) {
 
 /* Place and run the domain stage_domain/stage_domain_file staged last, with the run call
  * (src/mon/nd500_run.h); the lines around the run are printed here, from its result. */
+
+/* The run's console, with its write recorded: whether the program wrote anything and the last
+ * byte, so the shell knows if the output stands mid-line when the run ends. Every other entry
+ * is the installed console's own (copied), so reads, peeks and type-ahead are unchanged. */
+static ConsoleIO g_run_console;
+static ConsoleIO *g_run_inner;
+static bool g_run_wrote;
+static int g_run_last;
+
+static void run_console_write(void *ctx, int ch) {
+    g_run_wrote = true;
+    g_run_last = ch;
+    g_run_inner->write_char(ctx, ch);
+}
+
+static void run_console_track_begin(void) {
+    g_run_wrote = false;
+    g_run_last = '\n';
+    g_run_inner = mon_file_table_get_console();
+    if (!g_run_inner || !g_run_inner->write_char) { g_run_inner = NULL; return; }
+    g_run_console = *g_run_inner;
+    g_run_console.write_char = run_console_write;
+    mon_file_table_set_console(&g_run_console);
+}
+
+static void run_console_track_end(void) {
+    if (g_run_inner && mon_file_table_get_console() == &g_run_console)
+        mon_file_table_set_console(g_run_inner);
+    g_run_inner = NULL;
+}
+
 static void run_staged(const char* name, const char* args) {
     /* NULL log callback: keep the shell clean (no MMU/segment dump per run).
      * Set ND500X_LOADDBG=1 for the loader's own diagnostics on stderr. */
@@ -514,11 +545,25 @@ static void run_staged(const char* name, const char* args) {
     if (mon_mode_running()) mon_file_table_set_console(mon_mode_console());
     else if (g_use_telnet) mon_file_table_set_console(nd500x_telnet_console());
     else                   { mon_install_stdio_console(); shell_give_back_ahead(); }
+    run_console_track_begin();
 
     Nd500RunResult res;
     (void)nd500_run_execute(&req, &res);
-    /* What the shell printed during the run, at the point the run ended. */
-    if (res.text[0]) fputs(res.text, stdout);
+    run_console_track_end();
+    /* What the shell printed during the run, at the point the run ended. A fault's [STOP]
+     * text is a line of its own: behind output that stands mid-line it starts on a new line,
+     * and that line end takes the place of the one "-- program exited" starts with, so the
+     * program's output with the [STOP] line taken out is what it was before the text existed
+     * (nd500x before 220047b: the program's bytes, then "\n-- program exited"). Test
+     * shell_stop_line. */
+    bool exited_at_line_start = false;
+    if (res.text[0]) {
+        if (res.end == ND500_RUN_FAULT && g_run_wrote && g_run_last != '\n') {
+            fputc('\n', stdout);
+            exited_at_line_start = true;
+        }
+        fputs(res.text, stdout);
+    }
     if (res.end == ND500_RUN_STEP_LIMIT) printf("\n-- step limit reached --\n");
     if (res.end == ND500_RUN_ABORTED)    printf("\n-- aborted (ESCAPE user break) --\n");
 
@@ -529,7 +574,8 @@ static void run_staged(const char* name, const char* args) {
     else if (res.dump.why[0]) mon_log_always(MON_LOG_INFO, "no dump: %s", res.dump.why);
 
     if (!g_use_telnet) restore_cooked();
-    printf("\n-- program exited (%llu instructions) --\n", (unsigned long long)res.steps);
+    printf("%s-- program exited (%llu instructions) --\n", exited_at_line_start ? "" : "\n",
+           (unsigned long long)res.steps);
 #ifdef DAP_ENABLED
     /* the debug client: 0 for the program's own end (MON 0 LEAVE), 1 for any other end (a
      * trap, an ESCAPE, the step limit) */

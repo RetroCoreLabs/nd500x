@@ -46,7 +46,9 @@ typedef struct Prog
 
 /* LEAVE: MON 0B. FAULT: call 0x10000000,$0, a segment the domain has not got. UNKNOWN: MON 145B.
  * LOOP: go to itself (byte go, displacement 0). READ: MON 1B from device 1. ERROR: MON 65B of
- * error 46B, the program's own end. BIG: as FAULT, with a megabyte of data. */
+ * error 46B, the program's own end. BIG: as FAULT, with a megabyte of data. ONEFAULT: MON 2B
+ * OUTBT of the byte 61B (the digit 1, data word 4) to device 1 with no line end, then as FAULT
+ * (shell_stop_line.cmake). */
 static const Prog progs[] = {
     {"LEAVE", {0xC3, 0xF8, 0, 0, 0, 0}, 6},
     {"FAULT", {0xC3, 0x10, 0, 0, 0, 0}, 6},
@@ -55,6 +57,9 @@ static const Prog progs[] = {
     {"READ", {0xC3, 0xF8, 0, 0, 1, 2, 0xC4, 8, 0, 0, 0, 0xC4, 8, 0, 0, 4}, 16},
     {"ERROR", {0xC3, 0xF8, 0, 0, 0x35, 1, 0xC4, 8, 0, 0, 8}, 11},
     {"BIG", {0xC3, 0x10, 0, 0, 0, 0}, 6},
+    {"ONEFAULT",
+     {0xC3, 0xF8, 0, 0, 2, 2, 0xC4, 8, 0, 0, 0, 0xC4, 8, 0, 0, 4, 0xC3, 0x10, 0, 0, 0, 0},
+     22},
 };
 #define NPROGS (sizeof progs / sizeof progs[0])
 
@@ -101,6 +106,7 @@ static void make_domains(const char *dir, char *descp, size_t n)
         }
         char f[64];
         data[3] = 1;     /* device 1 */
+        data[7] = 061;   /* the byte ONEFAULT writes: the digit 1 */
         data[11] = 046;  /* the error number */
         (void)snprintf(f, sizeof f, "%s.PSEG", progs[i].name);
         write_file(dir, f, progs[i].code, progs[i].size);

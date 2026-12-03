@@ -866,6 +866,12 @@ if(TARGET nd500x AND UNIX)
                      -DMAKEDOM=$<TARGET_FILE:test_run_dump>
                      -DWORK=${CMAKE_BINARY_DIR}/shell_dump_log
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_dump_log.cmake)
+    # A fault while the output stands mid-line: [STOP] is a line of its own (shell_stop_line.cmake)
+    add_test(NAME shell_stop_line
+             COMMAND ${CMAKE_COMMAND} -DND500X=$<TARGET_FILE:nd500x>
+                     -DMAKEDOM=$<TARGET_FILE:test_run_dump>
+                     -DWORK=${CMAKE_BINARY_DIR}/shell_stop_line
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_stop_line.cmake)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         if(NOT WIN32)
