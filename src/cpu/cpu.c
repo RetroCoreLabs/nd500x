@@ -1229,8 +1229,8 @@ int nd500_embedded = 0;
  *   OTE @226B=150  MTE @246B=166  THA @266B=182  Mother @272B=186
  *   Inside-trap-handler flag @273B=187  TOS/LL/HL = struct order 188/192/196
  *   Trap save area: Trapped @213B=139  Alt @214B=140  Status @216B=142/146
- * DITBASE is PHYSICAL, so use the bus accessors (not the MMU). These differ
- * from the stale toy layout in nd500_domain.c (16B/domain) - do not use that. */
+ * DITBASE is PHYSICAL, so use the bus accessors (not the MMU). (A 16-byte-a-domain layout
+ * in nd500_domain.c, never called, was removed 2026-12-03.) */
 #define NDIX_DIT_STRIDE   256u
 #define DIT_OFF_TRAPPED   139u
 #define DIT_OFF_TRAP_ALT  140u

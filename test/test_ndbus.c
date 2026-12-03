@@ -1606,10 +1606,9 @@ static void test_context(void)
      *
      * WHY NOT THE DIT, which is where the hardware really keeps them: there is no
      * DIT to read on this lane. cpu->DITBASE is set to the CAPABILITY TABLE base,
-     * 256 bytes per domain, and nd500_domain.h:47-73 warns that wiring
-     * nd500_domain_load_state() up would write 16-byte-strided fields over a
-     * guest's 256-byte-strided capability table and corrupt it silently. That was
-     * tried first and the warning is why it was backed out.
+     * 256 bytes per domain. A load through the old 16-byte-a-domain accessors of
+     * nd500_domain.c (removed 2026-12-03) was tried first: it wrote 16-byte-strided
+     * fields over a guest's 256-byte-strided capability table and was backed out.
      *
      * WHY HL AND THA ARE EXCLUDED, and this is the part a future change is most
      * likely to get wrong: the B30 save DOES write 0x54 and 0x58, and

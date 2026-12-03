@@ -111,7 +111,7 @@ cd build && ctest -R disasm
 - `cpu_instr.c`: Instruction decoding and operand parsing with 14 addressing modes
 - `nd500_instructions.{c,h}`: Pre-generated O(1) dispatch table (committed to repository)
 - `nd500_mmu.c`: Three-level MMU translation (Virtual → Capability → PST → Physical)
-- `nd500_domain.c`: Domain system (process isolation, cross-domain calls, CED/CAD registers)
+- `nd500_domain.c`: the starting domain (CED/CAD) and the domain numbers in use; cross-domain calls are in `nd500_indirect.c`, the DIT (256 bytes a domain) is read in `cpu.c` and `nd500_mmu.c`
 - `instructions/<CLASS>/`: 242 instruction implementation files across 13 categories
 
 **src/libmon/** - SINTRAN MON call emulation
@@ -157,11 +157,14 @@ Control via debugger: `mmu on|off` to enable/disable, `show mmu [off|errors|trac
 
 ### Domain System
 
-The domain system provides process isolation (`src/cpu/nd500_domain.c`):
+The domain system provides process isolation:
 - **CED** (Current Executing Domain): Active domain for instruction fetch
 - **CAD** (Current Alternative Domain): Domain for data access (ALT prefix switches)
-- **DIT** (Domain Information Table): Per-domain state (TOS, LL, HL, THA)
-- **PCB** (Process Control Block): Per-domain capability tables
+- **DIT** (Domain Information Table): 256 bytes a domain at physical DITBASE (ND-05.009.4 Table 6):
+  program and data capabilities, trap state, TOS/LL/HL/THA. Read by the NDIX DIT accessors in
+  `src/cpu/cpu.c` and the capability read in `src/cpu/nd500_mmu.c`
+- **Cross-domain calls**: through indirect segments, `src/cpu/nd500_indirect.c`
+- `src/cpu/nd500_domain.c` keeps only the starting domain and which domain numbers are in use
 
 Debugger commands: `domain`, `domain <n>`, `domain switch <n>`, `domain symbols <n>`, `unload <n>`
 
