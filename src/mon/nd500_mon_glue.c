@@ -334,6 +334,16 @@ static int glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
         }
     }
 
+    /* CPU time (ndmonlib mon_cpu_executed): the instructions this CPU executed since the last
+     * monitor call, for the program that calls now. A reset of the count (a new machine) starts
+     * again from 0. */
+    {
+        static uint64_t reported;
+        const uint64_t now = cpu->instruction_count;
+        mon_cpu_executed(MON_CPU_ND500, now >= reported ? now - reported : now);
+        reported = now;
+    }
+
     /* Dispatch MON call */
     mon_wait_enter(glue ? &glue->wait : NULL, &ctx);
     const uint32_t input_before = mon_program_input_taken(ctx.session);

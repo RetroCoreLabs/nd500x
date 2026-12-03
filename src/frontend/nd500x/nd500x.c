@@ -39,6 +39,7 @@
 #include <ndmon/mon.h>
 #include <ndmon/mon_file_table.h>
 #include <ndmon/mon_config.h>
+#include <ndmon/mon_session.h>
 #include <ndmon/mon_terminal_state.h>
 #include "nd500_dom.h"
 #include "nd500_mon_glue.h"   /* the CPU's monitor calls through ndmonlib */
@@ -266,6 +267,11 @@ static int load_config(const char* path, int* telnet_port, int* monitor_mode, in
         else if (strcasecmp(key, "terminal-type") == 0) mon_set_terminal_type(1, atoi(val));
         else if (strcasecmp(key, "telnet-port") == 0) { *telnet_port = atoi(val); *monitor_mode = 1; }
         else if (strcasecmp(key, "monitor") == 0)      { if (atoi(val)) *monitor_mode = 1; }
+        /* CPU time (114B, TIME-USED): how many ND-500 instructions are one second. nd500x has no
+         * model of the ND-5000's instruction times, so there is no default: without it 114B and
+         * TIME-USED stop by name (ndmonlib mon_cpu_rate_set). */
+        else if (strcasecmp(key, "cpu-instructions-per-second") == 0)
+            mon_cpu_rate_set(MON_CPU_ND500, strtoull(val, NULL, 10));
     }
     fclose(f);
     fprintf(stderr, "Loaded config: %s\n", path);

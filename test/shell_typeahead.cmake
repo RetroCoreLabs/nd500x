@@ -12,7 +12,8 @@ file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}/SYSTEM" "${WORK}/GUEST" "${WORK}/SCRATCH")
 file(COPY "${DOM}" DESTINATION "${WORK}/SYSTEM")
 file(COPY "${USERS}" DESTINATION "${WORK}")
-file(WRITE "${WORK}/nd500x.ini" "sintran-root = ${WORK}\nuser = GUEST\n")
+# CPU-STAT calls 114B, which needs the ND-500 instructions a second (no default in nd500x)
+file(WRITE "${WORK}/nd500x.ini" "sintran-root = ${WORK}\nuser = GUEST\ncpu-instructions-per-second = 1000000\n")
 file(WRITE "${WORK}/in.txt" "CPU-STAT\nFILES\nEXIT\n")
 execute_process(COMMAND "${ND500X}" --monitor --config "${WORK}/nd500x.ini"
                 WORKING_DIRECTORY "${WORK}"

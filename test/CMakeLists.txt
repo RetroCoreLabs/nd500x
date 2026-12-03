@@ -365,7 +365,7 @@ set(RUN_MON_THREAD_WRAPS
     mon_console_wait_begin mon_session mon_tin_count mon_tin_pop_raw mon_dispatch mon_file_table_get mon_file_table_get_console
     mon_file_table_init mon_file_table_reset mon_file_table_set_console mon_get_long_name
     mon_get_name mon_get_octal mon_host_open mon_is_escape_break mon_logv mon_ensure_scratch_file
-    mon_program_input_taken mon_program_load mon_request_halt mon_session_serve mon_set_command_buffer)
+    mon_cpu_executed mon_program_input_taken mon_program_load mon_request_halt mon_session_serve mon_set_command_buffer)
 add_executable(test_run_mon_thread test_run_mon_thread.c)
 find_package(Threads REQUIRED)
 target_link_libraries(test_run_mon_thread PRIVATE nd500_run Threads::Threads)
@@ -871,6 +871,10 @@ if(TARGET nd500x AND UNIX)
                      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shell_capitals.py
                              $<TARGET_FILE:nd500x> ${CMAKE_BINARY_DIR}/shell_capitals)
             set_tests_properties(shell_capitals PROPERTIES TIMEOUT 90)
+            add_test(NAME shell_time_used
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shell_time_used.py
+                             $<TARGET_FILE:nd500x> ${CMAKE_BINARY_DIR}/shell_time_used)
+            set_tests_properties(shell_time_used PROPERTIES TIMEOUT 90)
         endif()
         if(TARGET test_dap_dump)
             add_test(NAME dump_dap

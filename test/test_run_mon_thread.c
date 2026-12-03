@@ -122,6 +122,8 @@ void __real_mon_logv(MonLogLevel l, const char* fmt, va_list ap);
 void __wrap_mon_logv(MonLogLevel l, const char* fmt, va_list ap) { seen("mon_logv"); __real_mon_logv(l, fmt, ap); }
 int  __real_mon_ensure_scratch_file(void);
 int  __wrap_mon_ensure_scratch_file(void) { seen("mon_ensure_scratch_file"); return __real_mon_ensure_scratch_file(); }
+void __real_mon_cpu_executed(MonCpuKind cpu, uint64_t instructions);
+void __wrap_mon_cpu_executed(MonCpuKind cpu, uint64_t instructions) { seen("mon_cpu_executed"); __real_mon_cpu_executed(cpu, instructions); }
 uint32_t __real_mon_program_input_taken(const MonSession* s);
 uint32_t __wrap_mon_program_input_taken(const MonSession* s) { seen("mon_program_input_taken"); return __real_mon_program_input_taken(s); }
 void __real_mon_program_load(MonCpuKind k, const char* n, uint32_t s);
