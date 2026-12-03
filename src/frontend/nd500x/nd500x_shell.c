@@ -77,6 +77,7 @@
 #include "nd500_dom.h"
 #include "nd500x_telnet.h"
 #include "nd500_run.h"         /* run one program (src/mon) */
+#include <ndmon/mon_mode.h>
 #ifdef DAP_ENABLED
 #include "../../debugger/debugger.h"   /* nd500_dap_is_active */
 #endif
@@ -185,64 +186,12 @@ void nd500x_shell_set_fault_limit(int n) {
     g_fault_limit = n > 0 ? n : -1;
 }
 
-/* ---- MODE (script) execution -------------------------------------------
- * A MODE file is a script of shell command lines, optionally INTERLEAVED with
- * input consumed by programs the script starts (e.g. NC-A06 then its own
- * CHECK / GENERATE-CODE / EXIT lines) - exactly like piping the lines to stdin.
- * We feed the whole (parameter-substituted) file through ONE console so that
- * the mode line-reader AND any program started mid-script draw from the SAME
- * stream, matching real SINTRAN @MODE semantics (ND-60.128.5 p200, ND-60.050.06
- * section 3.3.8). Command echo + program output go to the terminal (this is why
- * we cannot reuse the capture-to-buffer queued console). g_mode_active tells
- * run_domain to keep this console instead of reinstalling the stdio one. */
-static char*  g_mode_buf    = NULL;   /* parameter-substituted script text */
-static size_t g_mode_len    = 0;
-static size_t g_mode_pos    = 0;
-static int    g_mode_active = 0;      /* >0 while a MODE script is running */
-static int    g_mode_depth  = 0;      /* nesting depth (SINTRAN max 10) */
-
-static int mode_read_char(void* ctx) {
-    (void)ctx;
-    if (g_mode_pos >= g_mode_len) return -1;              /* EOF ends the mode */
-    char c = g_mode_buf[g_mode_pos++];
-    return (c == '\n') ? '\r' : (int)(unsigned char)c;    /* SINTRAN line break = CR */
-}
-static int mode_peek_char(void* ctx) {
-    (void)ctx;
-    if (g_mode_pos >= g_mode_len) return -1;
-    char c = g_mode_buf[g_mode_pos];
-    return (c == '\n') ? '\r' : (int)(unsigned char)c;
-}
-static bool mode_char_available(void* ctx) { (void)ctx; return g_mode_pos < g_mode_len; }
-static int  mode_wait_for_input(void* ctx) { (void)ctx; return g_mode_pos < g_mode_len ? 1 : 0; }
-static void mode_write_char(void* ctx, int ch) {
-    (void)ctx;
-    if (g_use_telnet) { char s[2] = { (char)ch, 0 }; nd500x_telnet_write(s); }
-    else { putchar(ch); fflush(stdout); }
-}
-/* No discard_typeahead: the bytes waiting are the MODE file's next lines, not keys
- * typed ahead, so 13B ClearInBuffer leaves them (ndmonlib mon_file_table.h). */
-static ConsoleIO g_mode_console = {
-    .read_char      = mode_read_char,
-    .write_char     = mode_write_char,
-    .char_available = mode_char_available,
-    .peek_char      = mode_peek_char,
-    .wait_for_input = mode_wait_for_input,
-    .context        = NULL,
-};
-
-/* Read one line (up to CR) from the mode stream into out; -1 at end of stream. */
-static int mode_getline(char* out, size_t n) {
-    size_t i = 0;
-    for (;;) {
-        int c = mode_read_char(NULL);
-        if (c < 0) { if (i == 0) return -1; break; }     /* EOF */
-        if (c == '\r' || c == '\n') break;               /* end of line */
-        if (i < n - 1) out[i++] = (char)c;
-    }
-    out[i] = '\0';
-    return (int)i;
-}
+/* ---- MODE ----
+ * MODE runs a batch job as SINTRAN III does (ndmonlib mon_mode.h, measured on lane 2): every line
+ * needs its @, the output can go to a file, a line without @ aborts the job, ndmonlib echoes each
+ * line. A program started from the job reads the next lines of the file (mon_mode_console). The
+ * rules of this shell's MODE before 2026-12-03 (no @ needed, % and / comments, blank lines skipped,
+ * LF taken as CR, no output file) are gone (owner's decision, 2026-12-03). */
 
 /* Terminal types: the list is read from the real VTM terminal-definition file under the
  * SINTRAN root (current user's dir, then SYSTEM), never hardcoded. The reader and the
@@ -560,9 +509,9 @@ static void run_staged(const char* name, const char* args) {
            (args && *args) ? " args=" : "", (args && *args) ? args : "");
 
     /* Bridge terminal I/O to the active transport; run until the program exits.
-     * Inside a MODE script keep the mode console so the program reads its input
-     * (CHECK/GENERATE-CODE/EXIT...) from the same script stream, not the tty. */
-    if (g_mode_active)     { /* keep g_mode_console */ }
+     * Inside a MODE job the job's console: the program reads its input (CHECK/GENERATE-CODE/EXIT...)
+     * from the job's next lines, and what it writes goes where the job's output goes. */
+    if (mon_mode_running()) mon_file_table_set_console(mon_mode_console());
     else if (g_use_telnet) mon_file_table_set_console(nd500x_telnet_console());
     else                   { mon_install_stdio_console(); shell_give_back_ahead(); }
 
@@ -596,7 +545,7 @@ static void cmd_exit(int argc, char** argv);
 static void cmd_recover_domain(int argc, char** argv);
 static void cmd_type(int argc, char** argv);
 static void cmd_edit(int argc, char** argv);
-static void cmd_mode(int argc, char** argv);
+static void run_job(void);
 static void cmd_shell_dump(int argc, char** argv);
 static void cmd_shell_terminal_types(int argc, char** argv);
 static void cmd_shell_parity(int argc, char** argv);
@@ -625,7 +574,6 @@ static const struct {
 static void own_help(void) {
     printf("nd500x's own commands:\n");
     for (int i = 0; i < NCOMMANDS; i++) printf("  %s\n", COMMANDS[i].help);
-    printf("  MODE <file> - run a script of commands from <file>:MODE or :SYMB\n");
     printf("Type a domain name to run it (RECOVER-DOMAIN). Commands may be abbreviated.\n");
     fflush(stdout);
 }
@@ -680,24 +628,17 @@ static int shell_rl_hangup(void) {
 
 static char* shell_readline(const char* prompt);
 
-/* The answer to a command's question: in a MODE file the file's next line, else typed. The
- * LF of a CR LF line end is not a line of its own here (the command reader skips blank lines,
- * but an empty answer means something). NULL: the file has ended, or the terminal is gone. */
+/* The answer to a command's question: in a MODE job the job's next line (ndmonlib
+ * mon_mode_question, which writes the prompt and the echo), else typed. NULL: the file has
+ * ended, or the terminal is gone. */
 static char* shell_answer(const char* prompt) {
-    char line[1024];
-    if (!g_mode_active) return shell_readline(prompt);
-    if (g_mode_pos > 0 && g_mode_pos < g_mode_len && g_mode_buf[g_mode_pos] == '\n' &&
-        g_mode_buf[g_mode_pos - 1] == '\r') {
-        g_mode_pos++;
-    }
-    const int n = mode_getline(line, sizeof line);
-    printf("%s%s\n", prompt, n < 0 ? "" : line);
-    return n < 0 ? NULL : strdup(line);
+    if (!mon_mode_running()) return shell_readline(prompt);
+    return mon_mode_question(prompt);
 }
 
 /* The answer to a password question: not echoed. NULL: the line is gone. */
 static char* shell_secret(const char* prompt) {
-    if (g_mode_active) return shell_answer(prompt);
+    if (mon_mode_running()) return shell_answer(prompt);
     if (g_use_telnet) {
         nd500x_telnet_echo(0);
         char* s = shell_readline(prompt);
@@ -937,7 +878,8 @@ static int run_command_line(const char* line, MonCommandStep* step) {
     char* answer = NULL;
     for (int i = 0; i < NCOMMANDS; i++) own[i] = COMMANDS[i].name;
     ConsoleIO* prev = mon_file_table_get_console();
-    mon_file_table_set_console(&g_cmd_console);
+    ConsoleIO* const cmd_console = mon_mode_running() ? mon_mode_console() : &g_cmd_console;
+    mon_file_table_set_console(cmd_console);
     int r = mon_command_begin(line, own, (size_t)NCOMMANDS, step);
     while (r == MON_COMMAND_ASK || r == MON_COMMAND_CHECK) {
         if (r == MON_COMMAND_CHECK) {
@@ -948,8 +890,11 @@ static int run_command_line(const char* line, MonCommandStep* step) {
         mon_file_table_set_console(prev);
         fflush(stdout);
         answer = step->secret ? shell_secret(step->prompt) : shell_answer(step->prompt);
-        mon_file_table_set_console(&g_cmd_console);
+        mon_file_table_set_console(cmd_console);
         if (!answer) {                   /* the MODE file has ended, or the line is gone */
+            if (mon_mode_running())
+                printf("%s: not carried out (the MODE file ended before the answer; not measured)\n",
+                       step->command ? step->command : "the command");
             mon_command_cancel();
             r = MON_COMMAND_DONE;
             step->command = NULL;
@@ -1009,6 +954,9 @@ static void dispatch(char* line) {
     case MON_COMMAND_NOT_SUPPORTED:
         printf("%s: not carried out (%s)\n", step.command ? step.command : verb, step.why);
         return;
+    case MON_COMMAND_MODE:               /* ndmonlib opened the job */
+        run_job();
+        return;
     case MON_COMMAND_AMBIGUOUS:          /* several of the shell's own */
         printf("AMBIGUOUS COMMAND\n");
         return;
@@ -1020,9 +968,7 @@ static void dispatch(char* line) {
         COMMANDS[step.own_index].fn(argc, tok);
         return;
     case MON_COMMAND_NO_ROW:
-        if (strcmp(step.command, "MODE") == 0) {
-            cmd_mode(argc, tok);
-        } else if (strcmp(step.command, "RECOVER") == 0) {
+        if (strcmp(step.command, "RECOVER") == 0) {
             printf("RECOVER starts an ND-100 program and is not carried out here; a domain is started by its "
                    "name alone, or with RECOVER-DOMAIN\n");
         } else {
@@ -1042,78 +988,20 @@ static void dispatch(char* line) {
     run_domain(tok[0], tail);
 }
 
-/* MODE <file> - run a script of shell commands from a mode file (SINTRAN @MODE).
- * The file may interleave shell commands with input consumed by programs it
- * starts; both read from the one script stream (see g_mode_console). Faithful to
- * real SINTRAN @MODE: NO parameters (one literal file per task, e.g.
- * COMPILE-HELLO:MODE), @CC comment lines, a leading @ herald is tolerated, EOF
- * ends the mode, nesting to depth 10. Default file type :MODE, then :SYMB (the
- * real SINTRAN default). */
-static void cmd_mode(int argc, char** argv) {
-    if (argc < 2) { printf("FILE NAME MISSING\n"); return; }
-    if (g_mode_depth >= 10) { printf("MODE NESTING TOO DEEP (max 10)\n"); return; }
-
-    /* Resolve the script to a host path: an explicit :type wins, else try
-     * :MODE then :SYMB; current user's directory first, then SYSTEM. */
-    char path[1024];
-    int found = 0;
-    if (strchr(argv[1], ':')) {
-        found = sh_resolve_file(argv[1], path, sizeof path);
-    } else {
-        char nm[192];
-        snprintf(nm, sizeof nm, "%s:MODE", argv[1]);
-        found = sh_resolve_file(nm, path, sizeof path);
-        if (!found) { snprintf(nm, sizeof nm, "%s:SYMB", argv[1]); found = sh_resolve_file(nm, path, sizeof path); }
+/* The lines of a MODE job (ndmonlib mon_mode.h), each carried out as if typed at the @ prompt; a
+ * MODE among them runs its own job here, inside this one. */
+static void run_job(void) {
+    ConsoleIO* const prev = mon_file_table_get_console();
+    char line[512], why[300];
+    MonModeNext k = MON_MODE_END;
+    mon_file_table_set_console(mon_mode_console());
+    while (shell_goes_on() && (k = mon_mode_next(line, sizeof line, why, sizeof why)) == MON_MODE_RUN) {
+        dispatch(line);
+        mon_file_table_set_console(mon_mode_console());
     }
-    if (!found) { printf("NO SUCH FILE NAME\n"); return; }
-
-    FILE* f = fopen(path, "rb");
-    if (!f) { printf("NO SUCH FILE NAME\n"); return; }
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz < 0 || sz > 4 * 1024 * 1024) { fclose(f); printf("CANNOT READ FILE\n"); return; }
-    char* raw = (char*)malloc((size_t)sz + 1);
-    if (!raw) { fclose(f); printf("OUT OF MEMORY\n"); return; }
-    size_t got = fread(raw, 1, (size_t)sz, f);
-    fclose(f);
-    raw[got] = '\0';
-
-    /* Save the outer input state (supports nesting), install this script
-     * VERBATIM - real SINTRAN mode files take no parameters. */
-    ConsoleIO* prev_console = mon_file_table_get_console();
-    char*  save_buf = g_mode_buf;
-    size_t save_len = g_mode_len, save_pos = g_mode_pos;
-    g_mode_buf = raw; g_mode_len = got; g_mode_pos = 0;
-    mon_file_table_set_console(&g_mode_console);
-    g_mode_active++; g_mode_depth++;
-
-    /* Read shell command lines from the script and dispatch them; a line that
-     * starts a program lets that program consume the following lines from the
-     * same stream. */
-    char line[2048];
-    while (shell_goes_on()) {
-        int n = mode_getline(line, sizeof line);
-        if (n < 0) break;                                /* end of script */
-        char* s = line;
-        while (*s == ' ' || *s == '\t') s++;
-        if (*s == '\0') continue;                        /* blank line */
-        if (*s == '@') s++;                              /* tolerate the @ herald */
-        /* Comments: @CC <text> (SINTRAN), or a leading % / ; (convenience). */
-        if (s[0] == '%' || s[0] == ';') continue;
-        if ((s[0] == 'C' || s[0] == 'c') && (s[1] == 'C' || s[1] == 'c') &&
-            (s[2] == ' ' || s[2] == '\t' || s[2] == '\0')) continue;
-        printf("@%s\n", s);                              /* echo like SINTRAN does */
-        char work[2048];
-        snprintf(work, sizeof work, "%s", s);
-        dispatch(work);
-    }
-
-    /* Restore the outer input state. */
-    g_mode_active--; g_mode_depth--;
-    mon_file_table_set_console(prev_console);
-    free(raw);
-    g_mode_buf = save_buf; g_mode_len = save_len; g_mode_pos = save_pos;
+    if (k == MON_MODE_STOP) printf("MODE: not carried out (%s)\n", why);
+    mon_mode_end();
+    mon_file_table_set_console(prev);
 }
 
 /* Bytes ndmonlib's stdio console read from standard input and no program took: the

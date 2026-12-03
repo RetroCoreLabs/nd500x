@@ -452,6 +452,11 @@ terminal-type = 6
 telnet-port   = 4600
 ```
 
+`cpu-instructions-per-second` sets how many ND-500 instructions count as one second
+of CPU time (114B, TIME-USED). There is no default: the owner, 2026-12-03: the
+ND-500's microcode clock was about 40 MHz; its instructions a second are not known.
+Without the setting, 114B and TIME-USED after an ND-500 program stop by name.
+
 **Scripted / batch:** `--script <file>` feeds shell commands from a file (one per
 line, a leading `@` is allowed) before returning to interactive input — useful for
 reproducible sessions.
