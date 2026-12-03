@@ -860,6 +860,12 @@ if(TARGET nd500x AND UNIX)
                      -DWORK=${CMAKE_BINARY_DIR}/shell_dump
                      -DDUMP=${CMAKE_SOURCE_DIR}/external/ndmonlib/test/golden/ND500.DUMP
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_dump.cmake)
+    # A dump is named in the log, never in the program's output (shell_dump_log.cmake)
+    add_test(NAME shell_dump_log
+             COMMAND ${CMAKE_COMMAND} -DND500X=$<TARGET_FILE:nd500x>
+                     -DMAKEDOM=$<TARGET_FILE:test_run_dump>
+                     -DWORK=${CMAKE_BINARY_DIR}/shell_dump_log
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/shell_dump_log.cmake)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         if(NOT WIN32)

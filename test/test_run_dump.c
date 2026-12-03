@@ -433,9 +433,16 @@ static void any_state(const char *what, Extra extra, const char *line)
     mon_dump_free(d);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     char dir[] = "/tmp/nd500-run-dump-XXXXXX";
+    /* --make-domains DIR: only write the programs into DIR (DESCRIPTION-FILE.DESC, :PSEG, :DSEG)
+     * for the shell test shell_dump_log.cmake, and end. */
+    if (argc == 3 && strcmp(argv[1], "--make-domains") == 0)
+    {
+        make_domains(argv[2], g_descp, sizeof g_descp);
+        return 0;
+    }
     char cmd[200];
     static const char users[] =
         "{\"users\": [{\"name\": \"RONNY\", \"directory_index\": 0, \"user_index\": 1}]}";

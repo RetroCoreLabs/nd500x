@@ -522,8 +522,11 @@ static void run_staged(const char* name, const char* args) {
     if (res.end == ND500_RUN_STEP_LIMIT) printf("\n-- step limit reached --\n");
     if (res.end == ND500_RUN_ABORTED)    printf("\n-- aborted (ESCAPE user break) --\n");
 
-    if (res.dump.name[0])     printf("\n-- dump %s --\n", res.dump.name);
-    else if (res.dump.why[0]) printf("\n-- no dump: %s --\n", res.dump.why);
+    /* The dump is named in the log (the house logger, standard error unless a callback is
+     * set), never on the program's output: SINTRAN III prints no such line, and the program's
+     * output is compared with the real one (test shell_dump_log). */
+    if (res.dump.name[0])     mon_log_always(MON_LOG_INFO, "dump %s", res.dump.name);
+    else if (res.dump.why[0]) mon_log_always(MON_LOG_INFO, "no dump: %s", res.dump.why);
 
     if (!g_use_telnet) restore_cooked();
     printf("\n-- program exited (%llu instructions) --\n", (unsigned long long)res.steps);
