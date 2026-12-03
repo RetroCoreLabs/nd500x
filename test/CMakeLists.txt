@@ -867,6 +867,10 @@ if(TARGET nd500x AND UNIX)
                      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shell_hangup.py
                              $<TARGET_FILE:nd500x>)
             set_tests_properties(shell_hangup PROPERTIES TIMEOUT 90)
+            add_test(NAME shell_capitals
+                     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shell_capitals.py
+                             $<TARGET_FILE:nd500x> ${CMAKE_BINARY_DIR}/shell_capitals)
+            set_tests_properties(shell_capitals PROPERTIES TIMEOUT 90)
         endif()
         if(TARGET test_dap_dump)
             add_test(NAME dump_dap

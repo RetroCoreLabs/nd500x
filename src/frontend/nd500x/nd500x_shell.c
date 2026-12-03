@@ -1194,6 +1194,16 @@ static int shell_rl_insert_start(void) {
 }
 #endif
 
+#ifdef HAVE_READLINE
+/* Each key readline takes goes through the capital letters of 52B bit 0 as it is typed, as SINTRAN III
+ * does (nd-lang probe GTOX, lane 2: bytes typed while the mode was set came as capitals); readline then
+ * echoes and edits the capital. */
+static int shell_rl_getc(FILE* in) {
+    const int c = rl_getc(in);
+    return c < 0 ? c : (int)mon_terminal_in_byte(mon_session(), (uint8_t)c);
+}
+#endif
+
 static char* shell_readline(const char* prompt) {
     if (g_use_telnet) {
         static char tbuf[1024];
@@ -1217,6 +1227,7 @@ static char* shell_readline(const char* prompt) {
     /* On a terminal only: with the hook readline never sees the end of a pipe or a file (it asks
      * how many bytes wait, gets 0, and asks again). */
     rl_event_hook = nd_tty_stdin_is_terminal() ? shell_rl_hangup : NULL;
+    rl_getc_function = shell_rl_getc;
     if (shell_take_ahead_start(g_rl_start, sizeof g_rl_start) > 0)
         rl_startup_hook = shell_rl_insert_start;
     char* line = readline(prompt);
@@ -1234,6 +1245,9 @@ static char* shell_readline(const char* prompt) {
     }
     size_t n = strlen(buf);
     if (n && buf[n-1] == '\n') buf[n-1] = '\0';
+    /* the capital letters of 52B: the line was typed while the prompt waited (no readline: the
+     * terminal echoed it before this conversion) */
+    for (size_t i = k; buf[i]; i++) buf[i] = (char)mon_terminal_in_byte(mon_session(), (uint8_t)buf[i]);
     return strdup(buf);
 #endif
 }
