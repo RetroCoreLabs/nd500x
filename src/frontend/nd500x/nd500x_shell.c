@@ -370,7 +370,7 @@ static char g_next_args[256];
 static int g_next_pending = 0;
 /* A program suspended on a DEVICE-0 read refills its command buffer with the next line from
  * the console, and a wait on any other device blocks for console input: both are done by the
- * run call now (src/mon/nd500_run.c, feed_command_line and wait_input_resume). */
+ * run call now (src/mon/nd500_run.c run_wait_input, ndmonlib mon_feed_typed_line). */
 
 /* A breakpoint or watchpoint stop is a PAUSE, not the end of the program.
  * cpu.c clears run_flag when one fires, which the run loops below would

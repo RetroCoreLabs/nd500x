@@ -362,7 +362,7 @@ if(NOT BUILD_WASM)
 set(RUN_MON_THREAD_WRAPS
     mon_config_get_auto_scratch_64 mon_config_set_domain mon_console_poll_user_break
     mon_dump_begin mon_dump_write_piece mon_dump_end
-    mon_console_wait_begin mon_session mon_tin_count mon_tin_pop_raw mon_dispatch mon_file_table_get mon_file_table_get_console
+    mon_console_wait_begin mon_session mon_tin_count mon_tin_pop_raw mon_feed_typed_line mon_dispatch mon_file_table_get mon_file_table_get_console
     mon_file_table_init mon_file_table_reset mon_file_table_set_console mon_get_long_name
     mon_get_name mon_get_octal mon_host_open mon_is_escape_break mon_logv mon_ensure_scratch_file
     mon_cpu_executed mon_program_input_taken mon_program_load mon_request_halt mon_session_serve mon_set_command_buffer)

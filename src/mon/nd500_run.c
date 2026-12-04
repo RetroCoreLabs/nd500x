@@ -180,66 +180,15 @@ int nd500_run_place(const Nd500RunRequest* req, Nd500Placed* placed) {
 }
 
 /* A program suspended on a DEVICE-0 read (MON 1B INBT, logical device 0 = the
- * SINTRAN command buffer). The command buffer only ever held the invocation
- * arguments, so once exhausted the program could never see anything the user
- * typed: the run loop's mon_console_wait_for_input() confirmed a console byte,
- * but the retried INBT re-read the (still empty) command buffer and suspended
- * again, forever (CODE-COVERAGE and the PLANC compiler prompt-read this way).
- * Real SINTRAN refills a background program's command buffer with the next
- * line from the command input device - the terminal. Model that: read ONE
- * line from the active console (echoing it), load it as the new command
- * buffer content, and let the caller resume the program. Deliberately NOT a
- * fallthrough to console reads inside INBT itself: that would steal bytes
- * from programs that interleave device-0 polls with device-1/DVINST reads
- * (the ND linker) and from MODE script streams.
- * The line is read in steps, each one taking what has come and never waiting for a key; the
- * waits between them are made by the run loop on the CPU's own thread (run_wait_input). The
- * line so far is kept in the step's arguments. A byte the terminal driver step has taken in
- * already (typed while the program computed) comes first and was echoed then.
- * Returns FEED_LINE when a line was fed, FEED_ENDED on EOF (nothing can ever arrive),
- * FEED_ESCAPE on an ESCAPE user break (the caller aborts the program back to '@'), FEED_MORE
- * when the line has no RETURN yet. `got`: the wait before this step gave input (0: none can
- * come any more). */
-enum { FEED_ENDED = 0, FEED_LINE = 1, FEED_MORE = 2, FEED_ESCAPE = -1 };
-
-typedef struct CommandLine {
-    char   text[256];
-    size_t n;
-    int    any;    /* a byte of the line has been taken */
-} CommandLine;
-
-static int feed_command_line(CommandLine* l, int got) {
-    ConsoleIO* con = mon_file_table_get_console();
-    if (!con || !con->read_char) return FEED_ENDED;
-    if (!got && !l->any) return FEED_ENDED;
-    while (got) {
-        const int held = mon_tin_pop_raw();
-        const int c = (held >= 0) ? held : con->read_char(con->context);
-        if (c < 0) {                       /* EOF mid-line */
-            if (l->n == 0) return FEED_ENDED;
-            break;                         /* deliver what we have */
-        }
-        /* ESCAPE user break: while the program waits here the run loop's async break
-         * poll is not running, so the check must happen on the byte itself -
-         * otherwise ESC was swallowed as ordinary line input and a program
-         * reading device 0 (CODE-COVERAGE, PLANC) could not be aborted.
-         * Honors 71B DESCF / 72B EESCF via mon_is_escape_break. */
-        if (held < 0 && mon_is_escape_break(1, (uint8_t)c)) return FEED_ESCAPE;
-        l->any = 1;
-        if (c == '\r' || c == '\n') break;
-        if (l->n < sizeof(l->text) - 1) l->text[l->n++] = (char)c;
-        if (held < 0 && con->write_char) con->write_char(con->context, c);   /* echo */
-        if (mon_tin_count() == 0 && con->char_available && !con->char_available(con->context))
-            return FEED_MORE;
-    }
-    l->text[l->n] = '\0';
-    if (con->write_char) {                 /* echo the line terminator */
-        con->write_char(con->context, '\r');
-        con->write_char(con->context, '\n');
-    }
-    mon_set_command_buffer(l->text);       /* resets read pos; INBT retry reads it */
-    return FEED_LINE;
-}
+ * SINTRAN command buffer) once its command line is used up: SINTRAN refills a background
+ * program's command buffer with the next line typed at the terminal. That step is ndmonlib's
+ * mon_feed_typed_line (moved there from this file on 2026-12-04 so that sintranx's .snx
+ * programs use the same copy; the comment there says why it is not done inside INBT). It takes
+ * what has come and never waits; the waits between the steps are made by the run loop on the
+ * CPU's own thread (run_wait_input), and the line so far is kept in the step's arguments.
+ * Answers: MON_FEED_LINE a line was fed, MON_FEED_ENDED nothing can ever arrive,
+ * MON_FEED_ESCAPE an ESCAPE user break (the caller aborts the program back to '@'),
+ * MON_FEED_MORE the line has no RETURN yet. */
 
 /* ---- The library's own ndmonlib calls, each one made through mon_enter -----------------
  * Every ndmonlib call this file makes is in one of the steps below, and each step is
@@ -256,7 +205,7 @@ static int stop_asked(const Nd500RunRequest* req) {
 typedef struct RunMonArgs {
     const Nd500RunRequest* req;
     MonInputWait wait;    /* run_mon_wait_begin: what the program's thread waits for */
-    CommandLine  line;    /* run_mon_feed: the device-0 line so far */
+    MonTypedLine line;    /* run_mon_feed: the device-0 line so far */
     int          got;     /* run_mon_feed: what the wait gave */
     MonDump*       dump;        /* run_mon_dump_*: */
     MonDumpResult* dump_result;
@@ -322,13 +271,13 @@ static int run_mon_wait_begin(void* arg) {
     return 0;
 }
 
-/* Device 0, after a wait: take what has come of the line (feed_command_line). When the line is
+/* Device 0, after a wait: take what has come of the line (mon_feed_typed_line). When the line is
  * not whole, also note what to wait for next. */
 static int run_mon_feed(void* arg) {
     RunMonArgs* a = (RunMonArgs*)arg;
     MonSession* served_before = mon_session_serve(a->req->session);
-    int r = feed_command_line(&a->line, a->got);
-    if (r == FEED_MORE) mon_console_wait_begin(&a->wait);
+    int r = mon_feed_typed_line(&a->line, a->got);
+    if (r == MON_FEED_MORE) mon_console_wait_begin(&a->wait);
     (void)mon_session_serve(served_before);
     return r;
 }
@@ -346,8 +295,8 @@ static int run_wait_input(const Nd500RunRequest* req, RunMonArgs* a, uint32_t de
         if (stop_asked(req)) return -1;
         if (device != 0) return a->got ? 1 : 0;
         const int r = run_mon(req, run_mon_feed, a);
-        if (r == FEED_LINE) nd500_fault_loop_progress(req->cpu);   /* terminal input */
-        if (r != FEED_MORE) return r;
+        if (r == MON_FEED_LINE) nd500_fault_loop_progress(req->cpu);   /* terminal input */
+        if (r != MON_FEED_MORE) return r;
     }
 }
 

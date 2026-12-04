@@ -98,6 +98,8 @@ size_t __real_mon_tin_count(void);
 size_t __wrap_mon_tin_count(void) { seen("mon_tin_count"); return __real_mon_tin_count(); }
 int __real_mon_tin_pop_raw(void);
 int __wrap_mon_tin_pop_raw(void) { seen("mon_tin_pop_raw"); return __real_mon_tin_pop_raw(); }
+int __real_mon_feed_typed_line(MonTypedLine* l, int got);
+int __wrap_mon_feed_typed_line(MonTypedLine* l, int got) { seen("mon_feed_typed_line"); return __real_mon_feed_typed_line(l, got); }
 MonResult __real_mon_dispatch(MonContext* c);
 MonResult __wrap_mon_dispatch(MonContext* c) { seen("mon_dispatch"); return __real_mon_dispatch(c); }
 OpenFileEntry* __real_mon_file_table_get(int n);
