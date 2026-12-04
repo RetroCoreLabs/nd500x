@@ -46,9 +46,13 @@ shell("LIST-USERS ,TERMINAL\nCREATE-USER ZZ\n")
 expect("LIST-USERS" "@LIST-USERS ,TERMINAL
 USER 0 : PACK-ONE:SYSTEM\nUSER 9 : PACK-ONE:LANE2\n")
 expect("CREATE-USER by another than SYSTEM" "YOU ARE NOT AUTHORIZED TO DO THIS")
-shell("RECOVER FOO\nINIT-ACCOUNTING\n")
+# INIT-ACCOUNTING is a SYSTEM command: for LANE2 (class 0) SINTRAN III answers PROTECTED COMMAND
+# after the lookup and before anything else (lane 2, ndmonlib BUGS M61). LIST-RT-DESCRIPTION is a
+# class-0 command the shell does not carry out.
+shell("RECOVER FOO\nINIT-ACCOUNTING\nLIST-RT-DESCRIPTION XYZ\n")
 expect("RECOVER: the hint" "or with RECOVER-DOMAIN")
-expect("a SINTRAN III command the shell has not stops by name" "INIT-ACCOUNTING: not carried out")
+expect("a SYSTEM command as a class-0 user: PROTECTED COMMAND" "@INIT-ACCOUNTING\n\nPROTECTED COMMAND\n")
+expect("a SINTRAN III command the shell has not stops by name" "LIST-RT-DESCRIPTION: not carried out")
 shell("SET-TERMINAL-TYPE ,53\nGET-TERMINAL-TYPE ,\n")
 expect("GET-TERMINAL-TYPE" "\nTERMINAL TYPE:      53\n")
 shell("HELP CREATE-F,TERMINAL\n")
