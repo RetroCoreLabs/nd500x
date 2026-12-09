@@ -339,7 +339,10 @@ Command (RefMan 9309-9334): `@SET-TERMINAL-TYPE <terminal number>,<terminal type
 - `<terminal number>` = a terminal (decimal; default = user's own terminal).
 - `<terminal type>` = decimal -32768..32767, default 0.
 - Only user SYSTEM may set terminals other than its own. Companion:
-  `@GET-TERMINAL-TYPE` (RefMan 5030). Manual example: `@SET-TERMINAL-TYPE ,,53`.
+  `@GET-TERMINAL-TYPE` (RefMan 5030). Manual example: `@SET-TERMINAL-TYPE,,53` (no space before
+  the commas). Measured on lane 2 (nd-lang `docs/measurements/set-terminal-type-forms-2026-12-09.md`):
+  `,,53` and ` ,53` set the own terminal to 53; ` ,,53` sets 0; `,53` and `53` take 53 as the
+  terminal number.
 
 MON calls (already stubbed in nd500x, to be filled): **MSTTY = MON 17B** (set) and
 **MGTTY = MON 16B / 116** (get). Today `mon_17B_SetTerminalType.c` accepts-and-
