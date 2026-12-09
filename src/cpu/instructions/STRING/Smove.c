@@ -80,30 +80,53 @@ void nd500_instr_Smove(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    /* Move elements using proper data type handling */
-    while (src_index < source_desc.element_count && dest_index < dest_desc.element_count) {
-        /* Read from source */
-        uint64_t value = nd500_string_read_element(cpu, &source_desc, src_index, fi->data_type);
+    /* Overlap. ND-05.009.4 EN page 246 (14.2): SMOVE "Overlap is taken care
+     * of." Page 244, OVERLAPPING STRINGS: when the string lengths are known
+     * before the start, "the microcode will take care of overlap; if
+     * necessary, by operating on the string elements in the reverse order".
+     * The number of elements moved is known here: the shorter of what is left
+     * of the source and of the destination. When the destination starts above
+     * the source, move from the last element down, so no source element is
+     * overwritten before it is read. Same rule as Smovn.c.
+     * A forward-only copy gave " 111" for the real INTERF INTDIS(len 4, 123)
+     * (nd-lang BUGS.md P41). */
+    uint32_t n = source_desc.element_count - src_index;
+    if (n > dest_desc.element_count - dest_index) n = dest_desc.element_count - dest_index;
 
-        /* Write to destination */
-        nd500_string_write_element(cpu, &dest_desc, dest_index, value, fi->data_type);
+    /* Compare start positions in bits, so BI strings (8 elements a byte) are
+     * ordered the same way as the others. */
+    uint64_t element_bits = (fi->data_type == ND500_DTYPE_BIT)
+                                ? 1u : 8u * nd500_get_element_size(fi->data_type);
+    uint64_t src_start = (uint64_t)source_desc.base_address * 8u + (uint64_t)src_index * element_bits;
+    uint64_t dest_start = (uint64_t)dest_desc.base_address * 8u + (uint64_t)dest_index * element_bits;
+    bool reverse = dest_start > src_start;
 
-        /* A page fault on the element read or write ABORTS the instruction:
-         * leave I1, I2 and the status flags as they were, so the restart after
-         * page-in copies again from the original indices. Reference Smove.cs
-         * returns at this point (its lines 109-110) before it commits either.
-         * Without this the loop ran on with every read returning 0 and every
-         * store dropped, I1 and I2 were committed at the element counts, and
-         * the restarted instruction found nothing left to copy. Measured on
-         * LED-CONV: by smove at 0x080308D7, 20 bytes, source page not present
-         * - the file name "DDBTABLES-E" was never copied. */
+    /* A page fault on the element read or write ABORTS the instruction:
+     * leave I1, I2 and the status flags as they were, so the restart after
+     * page-in copies again from the original indices. Reference Smove.cs
+     * returns at this point (its lines 109-110) before it commits either.
+     * Without this the loop ran on with every read returning 0 and every
+     * store dropped, I1 and I2 were committed at the element counts, and
+     * the restarted instruction found nothing left to copy. Measured on
+     * LED-CONV: by smove at 0x080308D7, 20 bytes, source page not present
+     * - the file name "DDBTABLES-E" was never copied. The read is checked
+     * before its write, so a failed read is never stored as data. The
+     * emulator has no part-done state, so a restart moves every element
+     * again; for a reverse (overlapping) move that is not the same as
+     * continuing (the same open point as in Smovn.c). */
+    for (uint32_t k = 0; k < n; k++) {
+        uint32_t off = reverse ? (n - 1u - k) : k;
+        uint64_t value = nd500_string_read_element(cpu, &source_desc, src_index + off, fi->data_type);
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
-
-        src_index++;
-        dest_index++;
+        nd500_string_write_element(cpu, &dest_desc, dest_index + off, value, fi->data_type);
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
     }
+    src_index += n;
+    dest_index += n;
 
     /* Update index registers */
     cpu->I[0] = src_index;

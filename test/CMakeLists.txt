@@ -239,6 +239,12 @@ add_executable(test_string_float
 )
 target_link_libraries(test_string_float PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
 
+# SMOVE with overlapping strings (ND-05.009.4 pages 244 and 246)
+add_executable(test_smove_overlap
+    test_smove_overlap.c
+)
+target_link_libraries(test_smove_overlap PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
 # 14.1 addressing outside strings in the string move instructions (ND-05.009.4)
 add_executable(test_string_outside
     test_string_outside.c
@@ -659,6 +665,7 @@ add_test(NAME riom COMMAND test_riom)
 add_test(NAME mon_calls COMMAND test_mon_calls)
 add_test(NAME bmove_overlap COMMAND test_bmove_overlap)
 add_test(NAME string_float COMMAND test_string_float)
+add_test(NAME smove_overlap COMMAND test_smove_overlap)
 add_test(NAME string_outside COMMAND test_string_outside)
 add_test(NAME string_examine_outside COMMAND test_string_examine_outside)
 add_test(NAME hconv_sign COMMAND test_hconv_sign)
