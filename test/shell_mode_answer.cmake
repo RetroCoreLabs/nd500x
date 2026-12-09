@@ -16,17 +16,30 @@ foreach(eol "${CR}" "${CR}\n")
     file(WRITE "${WORK}/USERS.JSON" [[{"users": [
  {"name": "SYSTEM", "directory_index": 0, "user_index": 0},
  {"name": "GUEST", "directory_index": 0, "user_index": 9}]}]])
-    # the command on the line, the output file on the next; then a command
-    file(WRITE "${WORK}/GUEST/M1.MODE" "@HELP DATCL${eol}TERMINAL${eol}@LIST-USERS ,TERMINAL${eol}")
+    # the command on the line, the output file on the next; then a command. The answer to a question
+    # in a job is a command line of the job: it has its @, which is not part of the answer (lane 2:
+    # NDInsight sintran-segment-carver L-VSX-500 re/command-processor/MODE-BATCH TEST-VECTORS.md
+    # vector Q1; nd-lang sintran-command-lines-2026-12-02.md MP3)
+    file(WRITE "${WORK}/GUEST/M1.MODE" "@HELP DATCL${eol}@TERMINAL${eol}@LIST-USERS ,TERMINAL${eol}")
     file(WRITE "${WORK}/in.txt" "MODE M1,TERMINAL\nEXIT\n")
     execute_process(COMMAND "${ND500X}" --monitor --config "${WORK}/nd500x.ini"
                     WORKING_DIRECTORY "${WORK}" INPUT_FILE "${WORK}/in.txt"
                     OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 60)
-    if(NOT out MATCHES "OUTPUT FILE: TERMINAL" OR NOT out MATCHES "          DATCL")
+    if(NOT out MATCHES "OUTPUT FILE: @TERMINAL" OR NOT out MATCHES "          DATCL")
         message(FATAL_ERROR "the next line of the MODE file did not answer OUTPUT FILE:\n${out}\n${err}")
     endif()
     if(NOT out MATCHES "@LIST-USERS ,TERMINAL")
         message(FATAL_ERROR "the command after the answer did not run:\n${out}\n${err}")
+    endif()
+    # an answer without @: ILLEGAL COMMAND, the job is aborted (vector Q1)
+    file(WRITE "${WORK}/GUEST/M0.MODE" "@HELP DATCL${eol}TERMINAL${eol}@LIST-USERS ,TERMINAL${eol}")
+    file(WRITE "${WORK}/in.txt" "MODE M0,TERMINAL\nEXIT\n")
+    execute_process(COMMAND "${ND500X}" --monitor --config "${WORK}/nd500x.ini"
+                    WORKING_DIRECTORY "${WORK}" INPUT_FILE "${WORK}/in.txt"
+                    OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 60)
+    if(out MATCHES "          DATCL" OR NOT out MATCHES "ILLEGAL COMMAND" OR NOT out MATCHES "BATCH JOB ABORTED"
+       OR out MATCHES "@LIST-USERS ,TERMINAL")
+        message(FATAL_ERROR "an answer without @ did not abort the job:\n${out}\n${err}")
     endif()
     # the file ends before the answer: the command is not carried out (said by name), EXIT is the keyboard's
     file(WRITE "${WORK}/GUEST/M2.MODE" "@HELP DATCL${eol}")
@@ -46,7 +59,19 @@ foreach(eol "${CR}" "${CR}\n")
     execute_process(COMMAND "${ND500X}" --monitor --config "${WORK}/nd500x.ini"
                     WORKING_DIRECTORY "${WORK}" INPUT_FILE "${WORK}/in.txt"
                     OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 60)
-    file(READ "${WORK}/GUEST/OUT3.SYMB" job)
+    # the job's output file has even parity in bit 7, as on lane 2 (nd-lang
+    # sintran-command-lines-2026-12-02.md section 3); bit 7 is taken off to read it
+    file(READ "${WORK}/GUEST/OUT3.SYMB" hex HEX)
+    set(job "")
+    string(LENGTH "${hex}" hexlen)
+    set(i 0)
+    while(i LESS hexlen)
+        string(SUBSTRING "${hex}" ${i} 2 byte)
+        math(EXPR code "0x${byte} & 127")
+        string(ASCII ${code} ch)
+        string(APPEND job "${ch}")
+        math(EXPR i "${i} + 2")
+    endwhile()
     if(NOT job MATCHES "@LIST-USERS ,TERMINAL" OR NOT job MATCHES "USER 9 : PACK-ONE:GUEST"
        OR NOT job MATCHES "ILLEGAL COMMAND" OR NOT job MATCHES "BATCH JOB ABORTED" OR job MATCHES "NOT RUN")
         message(FATAL_ERROR "the job in OUT3:SYMB is not as SINTRAN III writes it:\n${job}\n${out}\n${err}")
