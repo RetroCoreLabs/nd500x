@@ -1135,6 +1135,51 @@ void write_operand_w(Nd500Cpu* cpu, const Nd500OperandDecoded* op, uint32_t valu
     }
 }
 
+/*
+ * Opcodes that ND-05.009.4 lists and PLANC-500 G writes, but whose operation is
+ * not known well enough to run (nd-lang docs/BUGS.md P33). Their codes are in
+ * the manual, so answering them with the illegal instruction trap would be an
+ * answer nobody can show the machine gives; they stop the emulator instead, by
+ * name, with STOP_INSTRUCTION_NOT_BUILT.
+ *
+ * What is known (read 2026-12-10):
+ * - PLANC-500 G (June 9, 1986, version G) writes all five with THREE operands,
+ *   each a one-byte operand specifier and a four-byte displacement (its listing
+ *   and object for nd-lang tests/oracle/pre/ASP51).
+ * - W NCPLC FFFEH: ND-05.009.4 15.16, page 269 - two operands, PLANC descriptor
+ *   from an ND-500 descriptor. A third operand is not described anywhere.
+ * - BY WHOLE FE9DH, BY RHOLE FE9EH: 16.26.2 page 302, 16.26.1 page 301 - two
+ *   operands, a string and a NUCLEUS hole; no third operand, and the hole table
+ *   (who has access, when a hole "is a message") is not described in the manual.
+ * - FE9FH: the manual gives it to TOSSP (16.30, page 313, one operand); the
+ *   compiler's own instruction table calls it MHOLE, in one family with WHOLE
+ *   and RHOLE, with three operands. Which one the machine runs is not known.
+ * - FE77H: SSMOV, "reserved for future use" in the manual's code table; no
+ *   operation is given.
+ * W PLCCN FFFDH (the sixth word) is decoded with the manual's two operands
+ * (instructions/SYSTEM/Plccn.c); its third operand is just as unknown.
+ */
+static const char* not_built_reason(uint16_t opcode) {
+    switch (opcode) {
+        case 0xFFFEu:
+            return "W NCPLC (FFFEH): ND-05.009.4 15.16 gives two operands, PLANC-500 G writes "
+                   "three; the third is not described";
+        case 0xFE9Du:
+            return "BY WHOLE (FE9DH): ND-05.009.4 16.26.2 gives two operands, PLANC-500 G writes "
+                   "three; the third and the NUCLEUS hole table are not described";
+        case 0xFE9Eu:
+            return "BY RHOLE (FE9EH): ND-05.009.4 16.26.1 gives two operands, PLANC-500 G writes "
+                   "three; the third and the NUCLEUS hole table are not described";
+        case 0xFE9Fu:
+            return "FE9FH: TOSSP with one operand in ND-05.009.4 16.30, MHOLE with three in "
+                   "PLANC-500 G; which one the machine runs is not known";
+        case 0xFE77u:
+            return "SSMOV (FE77H): reserved for future use in ND-05.009.4, no operation given";
+        default:
+            return NULL;
+    }
+}
+
 void nd500_execute_decoded(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (!cpu || !cpu->machine || !fi) return;
 
@@ -1142,6 +1187,14 @@ void nd500_execute_decoded(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     InstrExecFunc func = g_instr_exec_table[fi->opcode];
 
     if (func == NULL) {
+        const char* not_built = not_built_reason(fi->opcode);
+        if (not_built != NULL) {
+            printf("[STOP] instruction not built at PC=0x%08X: %s (nd-lang BUGS.md P33)\n",
+                   fi->address, not_built);
+            cpu->machine->run_flag = 0;
+            cpu->machine->stop_reason = STOP_INSTRUCTION_NOT_BUILT;
+            return;
+        }
         /* No implementation for this opcode - raise illegal instruction trap */
         trap_illegal_instruction(cpu, cpu->PC, fi->opcode);
         return;
