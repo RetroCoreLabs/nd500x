@@ -88,8 +88,10 @@ void __real_mon_dump_end(MonDump* d, MonDumpResult* r);
 void __wrap_mon_dump_end(MonDump* d, MonDumpResult* r) { seen("mon_dump_end"); __real_mon_dump_end(d, r); }
 int __real_mon_console_poll_user_break(void);
 int __wrap_mon_console_poll_user_break(void) { seen("mon_console_poll_user_break"); return __real_mon_console_poll_user_break(); }
-void __real_mon_request_halt(MonContext* c, const char* why);
-void __wrap_mon_request_halt(MonContext* c, const char* why) { seen("mon_request_halt"); __real_mon_request_halt(c, why); }
+/* ndmonlib b72d92b: mon_request_halt is a macro that passes the caller file and line to the
+ * function mon_request_halt_at (include/ndmon/mon.h), so the linker sees mon_request_halt_at. */
+void __real_mon_request_halt_at(MonContext* c, const char* why, const char* file, int line);
+void __wrap_mon_request_halt_at(MonContext* c, const char* why, const char* file, int line) { seen("mon_request_halt_at"); __real_mon_request_halt_at(c, why, file, line); }
 void __real_mon_console_wait_begin(MonInputWait* w);
 void __wrap_mon_console_wait_begin(MonInputWait* w) { seen("mon_console_wait_begin"); __real_mon_console_wait_begin(w); }
 MonSession* __real_mon_session(void);

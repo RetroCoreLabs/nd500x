@@ -642,8 +642,10 @@ static void test_mon_256B_deabf_with_existing_type(void) {
     uint32_t output_addr = 0x1100;
     uint32_t type_addr = 0x1200;
 
-    /* Write abbreviated filename with type already (0x27 terminated) */
-    const char* abbrev = "MYFILE.DAT";
+    /* Write abbreviated filename with type already (0x27 terminated). A SINTRAN name takes its
+     * type after a colon; a dot in a name is refused with 021B (ndmonlib mon_check_sintran_name,
+     * BUGS M70 cases 27 and 28), so the name is written MYFILE:DAT. */
+    const char* abbrev = "MYFILE:DAT";
     for (size_t i = 0; i < strlen(abbrev); i++) {
         nd500_bus_write8(&machine, abbrev_addr + i, (uint8_t)abbrev[i]);
     }
