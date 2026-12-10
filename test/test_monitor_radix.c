@@ -11,7 +11,10 @@
  *
  * Numbers TYPED into the monitor are read in the same radix (octal by default) or in an
  * explicit form (17B, 15D, 0FH, 0x0F, $15); the disassembly operands, bp, wp, stackframe,
- * showmmu, listpst and phyladr print in the radix too.
+ * showmmu, listpst and phyladr print in the radix too. The number in a "bp cond" condition is
+ * read in the radix; the address and byte columns of the disassembly, load-pseg, load-dseg and
+ * the domain file header print in it; memmap counts the pages of a paged segment from its page
+ * tables.
  */
 
 #include <stdio.h>
@@ -23,6 +26,10 @@
 #include "../src/cpu/float_exact.h"
 #include "../src/debugger/commands.h"
 #include "../src/disasm/nd500_disasm.h"
+#include "../src/machine/breakpoints.h"
+#include "../src/cpu/nd500_mmu.h"
+#include "../src/ndlib/ndlib.h"
+#include "../src/ndlib/ndlib_domains.h"
 #include <unistd.h>
 
 static int g_tests_run = 0;
@@ -302,6 +309,153 @@ static void test_bp_wp(void) {
     run("wp del 0");
 }
 
+/* "bp cond": the number in the condition is read as a number typed into the monitor - in the
+ * radix (octal by default) or in an explicit form (17B, 15D, 0FH, 0x0F) - not by C rules */
+static void test_bp_condition(void) {
+    uint32_t saved = g_cpu.I[0];
+    g_cpu.I[0] = 15;
+    ExprResult r = bp_evaluate_condition("I1 == 17", &g_cpu);
+    CHECK(r.valid && r.value == 1, "17 in the octal radix is 15");
+    r = bp_evaluate_condition("I1 == 15", &g_cpu);
+    CHECK(r.valid && r.value == 0, "15 in the octal radix is 13, not 15");
+    r = bp_evaluate_condition("I1 == 19", &g_cpu);
+    CHECK(!r.valid, "19 is not an octal number");
+    r = bp_evaluate_condition("I1 == 15D", &g_cpu);
+    CHECK(r.valid && r.value == 1, "15D is decimal in every radix");
+    r = bp_evaluate_condition("I1 == 0FH", &g_cpu);
+    CHECK(r.valid && r.value == 1, "0FH is hex");
+    r = bp_evaluate_condition("I1 == 0x0F", &g_cpu);
+    CHECK(r.valid && r.value == 1, "0x0F is hex (the C form stays)");
+    nd500_dbg_set_radix(0);
+    r = bp_evaluate_condition("I1 == 15", &g_cpu);
+    CHECK(r.valid && r.value == 1, "15 in the decimal radix");
+    nd500_dbg_set_radix(1);
+    r = bp_evaluate_condition("I1 < 10", &g_cpu);
+    CHECK(r.valid && r.value == 1, "10 in the hex radix is 16");
+    nd500_dbg_set_radix(2);
+    g_cpu.I[0] = saved;
+}
+
+/* "dis": the address and byte columns in the radix, as the memory dump prints them (address
+ * with the radix suffix; bytes hex 2 digits, octal 3, decimal 3) */
+static void test_disassembly_columns(void) {
+    static const uint8_t code[] = {0x4A, 0xC1, 0xAC};
+    char buf[1024];
+    memcpy(g_m.memory + 0x5000, code, sizeof code);
+    nd500_disasm_format_range(&g_m, 0x5000, 3, buf, sizeof buf);
+    CHECK(strstr(buf, "50000B: 112 301 254") != NULL, "address and bytes in octal");
+    if (!strstr(buf, "50000B: 112 301 254")) printf("  got: %s\n", buf);
+    nd500_dbg_set_radix(1);
+    nd500_disasm_format_range(&g_m, 0x5000, 3, buf, sizeof buf);
+    CHECK(strstr(buf, "5000H: 4A C1 AC") != NULL, "address and bytes in hex");
+    if (!strstr(buf, "5000H: 4A C1 AC")) printf("  got: %s\n", buf);
+    nd500_dbg_set_radix(0);
+    nd500_disasm_format_range(&g_m, 0x5000, 3, buf, sizeof buf);
+    CHECK(strstr(buf, "20480:  74 193 172") != NULL, "address and bytes in decimal");
+    if (!strstr(buf, "20480:  74 193 172")) printf("  got: %s\n", buf);
+    nd500_dbg_set_radix(2);
+}
+
+/* load-pseg and load-dseg say the address in the radix */
+static void test_loadseg(void) {
+    char path[] = "/tmp/test_monitor_radix_seg_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0, "temporary file");
+    if (fd < 0) return;
+    static const uint8_t img[16] = {0};
+    CHECK(write(fd, img, sizeof img) == (ssize_t)sizeof img, "write the image");
+    close(fd);
+    char cmd[128];
+    snprintf(cmd, sizeof cmd, "load-pseg %s 300000", path);
+    CHECK(run(cmd) == 0, "load-pseg");
+    CHECK(has(" at 300000B"), "load-pseg address in octal");
+    nd500_dbg_set_radix(1);
+    snprintf(cmd, sizeof cmd, "load-dseg %s 300000B", path);
+    CHECK(run(cmd) == 0, "load-dseg");
+    CHECK(has(" at 18000H"), "load-dseg address in hex");
+    ndlib_aout_set_data_base(0);
+    nd500_dbg_set_radix(2);
+    run("load-pseg");
+    CHECK(has("kernel (1000000000B) | user (32000000000B) | <addr>"), "usage: the default addresses in octal");
+    remove(path);
+}
+
+/* The domain file header (loaddom -v) in the radix */
+static void test_domain_header(void) {
+    char path[] = "/tmp/test_monitor_radix_dom_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0, "temporary file");
+    if (fd < 0) return;
+    uint8_t hdr[4096];
+    memset(hdr, 0, sizeof hdr);
+    hdr[0xD8 + 2] = 0x04; /* start address 400H = 2000B (big-endian word) */
+    hdr[0xDC + 2] = 0x08; /* restart address 800H = 4000B */
+    CHECK(write(fd, hdr, sizeof hdr) == (ssize_t)sizeof hdr, "write the header");
+    close(fd);
+    char cmd[128];
+    snprintf(cmd, sizeof cmd, "loaddom %s -v", path);
+    run(cmd);
+    CHECK(has("Start addr: 2000B"), "start address in octal");
+    CHECK(has("Restart addr: 4000B"), "restart address in octal");
+    CHECK(strstr(g_out, "0x") == NULL, "no C hex number left in the header");
+    if (strstr(g_out, "0x")) printf("  got:\n%s\n", g_out);
+    remove(path);
+}
+
+/* memmap reads the page count of a paged segment from its page tables (it guessed 50 for
+ * ASI and 100 for ADI, "Approximate"). ASI: one table of 512 entries, an entry with page
+ * frame 0 is no page. ADI: a table of 128 first-level entries, each a table of 512. */
+static void test_memmap_pages(void) {
+    CHECK(run("mmusetup") == 0, "mmusetup");
+    const uint8_t dom = 7;
+    const int asi_psn = 0x1F00, adi_psn = 0x1F01;
+    const uint32_t asi_pt = 0x1E0u, adi_l1 = 0x1E1u, adi_l2a = 0x1E2u, adi_l2b = 0x1E3u;
+    memset(g_m.memory + (asi_pt << 11), 0, 4u * 2048u);
+    PageTableEntry pte = {0, 0, 1};
+    /* ASI: pages 0-4 and 9: six pages, the last one ends at page 10 */
+    const int asi_pages[] = {0, 1, 2, 3, 4, 9};
+    for (int i = 0; i < 6; i++) {
+        pte.physical_pfn = 0x100u + (uint32_t)i;
+        nd500_mmu_write_pte(&g_cpu, (asi_pt << 11) + (uint32_t)asi_pages[i] * 4u, pte);
+    }
+    nd500_mmu_set_pst_entry(&g_cpu, asi_psn, PS_ASI, asi_pt);
+    /* ADI: first-level 0 -> three pages (0, 1, 2), first-level 2 -> one page (5) */
+    pte.physical_pfn = adi_l2a;
+    nd500_mmu_write_pte(&g_cpu, (adi_l1 << 11) + 0u * 4u, pte);
+    pte.physical_pfn = adi_l2b;
+    nd500_mmu_write_pte(&g_cpu, (adi_l1 << 11) + 2u * 4u, pte);
+    for (uint32_t i = 0; i < 3; i++) {
+        pte.physical_pfn = 0x110u + i;
+        nd500_mmu_write_pte(&g_cpu, (adi_l2a << 11) + i * 4u, pte);
+    }
+    pte.physical_pfn = 0x120u;
+    nd500_mmu_write_pte(&g_cpu, (adi_l2b << 11) + 5u * 4u, pte);
+    nd500_mmu_set_pst_entry(&g_cpu, adi_psn, PS_ADI, adi_l1);
+    nd500_mmu_set_data_capability(&g_cpu, dom, 3, (uint16_t)(DC_WRP | asi_psn));
+    nd500_mmu_set_data_capability(&g_cpu, dom, 4, (uint16_t)(DC_WRP | adi_psn));
+    LoadedDomainInfo saved = ndlib_loaded_domains[dom];
+    ndlib_loaded_domains[dom].is_loaded = 1;
+    snprintf(ndlib_loaded_domains[dom].domain_name, sizeof ndlib_loaded_domains[dom].domain_name, "PAGED");
+
+    CHECK(run("memmap 7") == 0, "memmap 7");
+    /* segment 3 = 3000000000B; ten pages of 2 KB = 50000B bytes */
+    CHECK(has("3000000000B-3000047777B"), "ASI: the range ends after the last page in the table");
+    CHECK(has("| 12KB "), "ASI: six pages = 12 KB");
+    /* segment 4 = 4000000000B; last page: first-level 2, second-level 5 -> 4000000000B + 2*4000000B + 6*4000B - 1 */
+    CHECK(has("4000000000B-4010027777B"), "ADI: the range ends after the last page in the tables");
+    CHECK(has("| 8KB "), "ADI: four pages = 8 KB");
+    CHECK(has("Total: 20 KB (10 pages) used by domain"), "the total is counted, not estimated");
+    CHECK(run("memmap phys") == 0, "memmap phys");
+    CHECK(has("| PAGED               |     10 |   20 KB  |"), "phys: the domain's pages are counted");
+    CHECK(strstr(g_out, "~") == NULL, "no estimate mark");
+
+    nd500_mmu_set_data_capability(&g_cpu, dom, 3, 0);
+    nd500_mmu_set_data_capability(&g_cpu, dom, 4, 0);
+    nd500_mmu_set_pst_entry(&g_cpu, asi_psn, PS_AZI, 0);
+    nd500_mmu_set_pst_entry(&g_cpu, adi_psn, PS_AZI, 0);
+    ndlib_loaded_domains[dom] = saved;
+}
+
 int main(void) {
     printf("Monitor radix tests\n");
     nd500_machine_init(&g_m, 1024 * 1024);
@@ -316,9 +470,14 @@ int main(void) {
     test_status();
     test_typed_numbers();
     test_disassembly();
+    test_disassembly_columns(); /* before mmusetup: the code is read without a page table */
     test_stackframe_showmmu();
     test_bp_wp();
     test_listpst_phyladr();
+    test_bp_condition();
+    test_loadseg();
+    test_domain_header();
+    test_memmap_pages();
 
     printf("%d checks, %d failures\n", g_tests_run, g_tests_failed);
     return g_tests_failed == 0 ? 0 : 1;

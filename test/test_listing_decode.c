@@ -104,7 +104,8 @@ static void test_unmapped_pointer(Nd500Machine *m, Nd500Cpu *cpu)
     size_t n = nd500_disasm_format_range(m, pc, (uint32_t)sizeof(code_bytes), out, sizeof(out));
     out[n < sizeof(out) ? n : sizeof(out) - 1u] = '\0';
     printf("%s", out);
-    CHECK(strstr(out, "FD 3C 85") != NULL && strstr(out, "???") == NULL,
+    /* the byte column is in the monitor's radix, octal by default: FD 3C 85 = 375 074 205 */
+    CHECK(strstr(out, "375 074 205") != NULL && strstr(out, "???") == NULL,
           "disassembly range: both instructions, no 00 ???");
     CHECK(!nd500_trap_occurred() && !cpu->instr_aborted, "disassembly range: no trap left behind");
     CHECK(nd500_mmu_peek_space(cpu, seg_addr(SEG_NODATA, 64u), 0u, 0) == 0xFFFFFFFFu,

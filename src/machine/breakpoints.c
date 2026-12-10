@@ -412,13 +412,15 @@ ExprResult bp_evaluate_condition(const char* condition, struct Nd500Cpu* cpu) {
         return result;
     }
 
-    char* endp = NULL;
-    unsigned long v = strtoul(value_str, &endp, 0);
-    if (value_str[0] == '\0' || !endp || *endp != '\0') {
+    /* The number is read as a number typed into the monitor (nd500_dbg_parse_number): bare in
+     * the input radix (octal by default, as the ND-500 monitor reads numeric parameters), or
+     * 17B / 15D / 0FH / 0x0F. It is read each time the condition is evaluated, so the radix
+     * at that time decides a bare number. */
+    uint32_t expected = 0;
+    if (value_str[0] == '\0' || nd500_dbg_parse_number(value_str, &expected) != 0) {
         snprintf(result.error_msg, sizeof(result.error_msg), "Not a number: '%.40s'", value_str);
         return result;
     }
-    uint32_t expected = (uint32_t)v;
 
     bool holds = false;
     switch (op) {

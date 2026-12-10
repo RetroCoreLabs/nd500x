@@ -253,53 +253,10 @@ static void dom_log_callback(void* ctx, const char* fmt, ...) {
     cmd_ctx->output(buf, cmd_ctx->context);
 }
 
-/* Read one whole number typed into the monitor.
- *
- * A bare number is read in the current radix (nd500_dbg_get_radix: octal by default, as the
- * ND-500 monitor reads numeric parameters). An explicit form always wins over the radix:
- *   17B    octal      a trailing B, D or H gives the base - ND-60.136.04A ND-500 Loader
- *   15D    decimal    Monitor: "Numeric parameters are specified in octal, unless the number
- *   0FH    hex        is followed by a D, indicating decimal format, or H, indicating
- *                     hexadecimal format"; a hex number must start with a digit
- *   0x0F   hex        the C form (earlier nd500x docs, init scripts)
- *   $15    decimal    the earlier nd500x decimal form (docs/DEBUGGER_COMMAND_REFERENCE.md)
- *   017    octal      a leading zero, in the decimal radix only (C form; in the octal radix it
- *                     is octal anyway, in the hex radix 017 is hex as the manual's "redundant
- *                     leading zero" says)
- * The suffix is read first, so in the hex radix 1B is octal 1 and 1D is decimal 1, as in the
- * real monitor; type 1BH or 0x1B for the hex number. A leading '-' gives the two's complement.
- * Returns 0 and the value, or -1 when the text is not a number in its base. */
+/* A number typed into the monitor: nd500_dbg_parse_number (src/machine/debug_api.c) - in the
+ * radix, or 17B / 15D / 0FH / 0x0F / $15. Returns 0 and the value, or -1. */
 int nd500_cmd_parse_number(const char* s, uint32_t* out) {
-    if (!s || !*s) return -1;
-    char body[64];
-    int neg = 0;
-    if (*s == '-') { neg = 1; s++; }
-    size_t n = strlen(s);
-    if (n == 0 || n >= sizeof body) return -1;
-    int base = nd500_dbg_get_radix_base();
-    memcpy(body, s, n + 1);
-    char* digits = body;
-    char last = (char)toupper((unsigned char)body[n - 1]);
-    if (body[0] == '$') {
-        base = 10;
-        digits = body + 1;
-    } else if (n > 2 && body[0] == '0' && (body[1] == 'x' || body[1] == 'X')) {
-        base = 16;
-        digits = body + 2;
-    } else if (n > 1 && isdigit((unsigned char)body[0]) && (last == 'B' || last == 'D' || last == 'H')) {
-        base = last == 'B' ? 8 : last == 'D' ? 10 : 16;
-        body[n - 1] = '\0';
-    } else if (base == 10 && n > 1 && body[0] == '0') {
-        base = 8;
-    }
-    if (!*digits || !isxdigit((unsigned char)digits[0])) return -1;
-    char* end = NULL;
-    errno = 0;
-    unsigned long long v = strtoull(digits, &end, base);
-    if (!end || *end != '\0' || errno != 0 || v > 0xFFFFFFFFull) return -1;
-    uint32_t r = (uint32_t)v;
-    *out = neg ? (uint32_t)(0u - r) : r;
-    return 0;
+    return nd500_dbg_parse_number(s, out);
 }
 
 /* A number typed into the monitor (nd500_cmd_parse_number), or default_value when there is
@@ -901,8 +858,8 @@ static int cmd_step(Nd500Machine* m, CmdContext* ctx, char* args) {
         if (m->stop_reason != STOP_NONE) break;
     }
     if (m->stop_reason != STOP_NONE) {
-        output(ctx, "Stopped: %s at 0x%08X (after %u instruction%s)",
-               nd500_stop_reason_str(m->stop_reason), m->stop_addr,
+        output(ctx, "Stopped: %s at %s (after %u instruction%s)",
+               nd500_stop_reason_str(m->stop_reason), rx((uint32_t)(m->stop_addr)),
                executed, executed == 1 ? "" : "s");
     } else {
         output(ctx, "Stepped %u instruction%s", executed, executed == 1 ? "" : "s");
@@ -1133,12 +1090,12 @@ static int cmd_load(Nd500Machine* m, CmdContext* ctx, char* args) {
     /* Report PC setting */
     if (entry == 0 || entry == 4) {
         if (pc > 0) {
-            output(ctx, "PC set to first instruction: 0x%08X", pc);
+            output(ctx, "PC set to first instruction: %s", rx((uint32_t)(pc)));
         } else {
             output(ctx, "PC set to 0 (no map file or first instruction found)");
         }
     } else {
-        output(ctx, "PC set to entry point: 0x%08X", pc);
+        output(ctx, "PC set to entry point: %s", rx((uint32_t)(pc)));
     }
 
     return 0;
@@ -1164,8 +1121,8 @@ static void reserve_loaded_image(Nd500Machine* m, CmdContext* ctx,
     if (sz <= 0) return;
 
     if (nd500_phys_reserve(m, base_addr, (uint32_t)sz) != 0) {
-        error(ctx, "warning: %s at 0x%08X overlaps memory a loaded domain owns",
-              what, base_addr);
+        error(ctx, "warning: %s at %s overlaps memory a loaded domain owns",
+              what, rx((uint32_t)(base_addr)));
     }
 }
 
@@ -1179,8 +1136,8 @@ static int cmd_load_pseg(Nd500Machine* m, CmdContext* ctx, char* args) {
     char* filepath = args ? strtok(args, " \t\r\n") : NULL;
     if (!filepath) {
         error(ctx, "usage: load-pseg <path> [addr]");
-        error(ctx, "       addr: kernel (0x%08X) | user (0x%08X) | <hex-addr>",
-              PSEG_KERNEL_BASE, PSEG_USER_BASE);
+        error(ctx, "       addr: kernel (%s) | user (%s) | <addr>",
+              rx((uint32_t)(PSEG_KERNEL_BASE)), rx((uint32_t)(PSEG_USER_BASE)));
         error(ctx, "       default: kernel");
         return -1;
     }
@@ -1212,7 +1169,7 @@ static int cmd_load_pseg(Nd500Machine* m, CmdContext* ctx, char* args) {
      * fixed layout - reserving the same pages twice is harmless. */
     reserve_loaded_image(m, ctx, base_addr, filepath, "PSEG");
 
-    output(ctx, "loaded PSEG: %s at 0x%08X", filepath, base_addr);
+    output(ctx, "loaded PSEG: %s at %s", filepath, rx((uint32_t)(base_addr)));
     return 0;
 }
 
@@ -1226,8 +1183,8 @@ static int cmd_load_dseg(Nd500Machine* m, CmdContext* ctx, char* args) {
     char* filepath = args ? strtok(args, " \t\r\n") : NULL;
     if (!filepath) {
         error(ctx, "usage: load-dseg <path> [addr]");
-        error(ctx, "       addr: kernel (0x%08X) | user (0x%08X) | <hex-addr>",
-              DSEG_KERNEL_BASE, DSEG_USER_BASE);
+        error(ctx, "       addr: kernel (%s) | user (%s) | <addr>",
+              rx((uint32_t)(DSEG_KERNEL_BASE)), rx((uint32_t)(DSEG_USER_BASE)));
         error(ctx, "       default: kernel");
         return -1;
     }
@@ -1270,7 +1227,7 @@ static int cmd_load_dseg(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     reserve_loaded_image(m, ctx, base_addr, filepath, "DSEG");
 
-    output(ctx, "loaded DSEG: %s at 0x%08X", filepath, base_addr);
+    output(ctx, "loaded DSEG: %s at %s", filepath, rx((uint32_t)(base_addr)));
     return 0;
 }
 
@@ -1443,11 +1400,11 @@ static int cmd_loaddom(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     output(ctx, "Loaded %s: %s", is_dom ? "DOM" : "SEG", filepath);
     output(ctx, "  Linker version: %d.%d", hdr->raw[4], hdr->raw[5]);
-    output(ctx, "  Flags: 0x%02X", hdr->raw[6]);
-    output(ctx, "  Machine: 0x%02X", hdr->raw[7]);
-    output(ctx, "  OS ID: 0x%02X", hdr->raw[8]);
-    output(ctx, "  Start addr: 0x%08X", start_addr);
-    output(ctx, "  Restart addr: 0x%08X", nd500_read32(&hdr->raw[0xDC]));
+    output(ctx, "  Flags: %s", rx((uint32_t)(hdr->raw[6])));
+    output(ctx, "  Machine: %s", rx((uint32_t)(hdr->raw[7])));
+    output(ctx, "  OS ID: %s", rx((uint32_t)(hdr->raw[8])));
+    output(ctx, "  Start addr: %s", rx((uint32_t)(start_addr)));
+    output(ctx, "  Restart addr: %s", rx((uint32_t)(nd500_read32(&hdr->raw[0xDC]))));
 
     /* Verbose mode: show detailed DOM header information (matching C# DumpHeaderInfo format) */
     if (verbose) {
@@ -1459,14 +1416,14 @@ static int cmd_loaddom(Nd500Machine* m, CmdContext* ctx, char* args) {
 
         /* LinkLock (octal 0000-0003) */
         uint32_t link_lock = nd500_read32(&hdr->raw[0x00]);
-        output(ctx, "LinkLock        : 0x%08X%s", link_lock,
+        output(ctx, "LinkLock        : %s%s", rx((uint32_t)(link_lock)),
             (link_lock == 0xFFFFFFFF || link_lock == 0x0000FFFF) ? " (UNIVERSAL)" : "");
         output(ctx, "Version         : %d.%d", hdr->raw[4], hdr->raw[5]);
 
         /* FLAGS (octal 0006) - Domain flags */
         uint8_t flags = hdr->raw[6];
-        output(ctx, "FLAGS           : 0x%02X [%s%s%s%s%s]",
-            flags,
+        output(ctx, "FLAGS           : %s [%s%s%s%s%s]",
+            rx((uint32_t)(flags)),
             (flags & 0x08) ? "TrapBlockValid " : "",
             (flags & 0x10) ? "IsDomainFile " : "",
             (flags & 0x20) ? "IsRootDomain " : "",
@@ -1480,7 +1437,7 @@ static int cmd_loaddom(Nd500Machine* m, CmdContext* ctx, char* args) {
         if (target_machine_type == 0) machine_name = "Norsk Data";
         else if (target_machine_type == 1) machine_name = "Motorola";
         else if (target_machine_type == 2) machine_name = "Intel";
-        output(ctx, "MACHINE         : 0x%02X", machine);
+        output(ctx, "MACHINE         : %s", rx((uint32_t)(machine)));
         output(ctx, "Machine         : %s", machine_name);
 
         /* OS ID (octal 0010) */
@@ -1492,9 +1449,9 @@ static int cmd_loaddom(Nd500Machine* m, CmdContext* ctx, char* args) {
         output(ctx, "OS              : %s [%d]", os_name, os_id);
 
         /* Subsystem key (octal 012-017, 6 bytes) */
-        output(ctx, "Subsystem key   : %02X %02X %02X %02X %02X %02X",
-            hdr->raw[10], hdr->raw[11], hdr->raw[12],
-            hdr->raw[13], hdr->raw[14], hdr->raw[15]);
+        output(ctx, "Subsystem key   : %s %s %s %s %s %s",
+            rx((uint32_t)(hdr->raw[10])), rx((uint32_t)(hdr->raw[11])), rx((uint32_t)(hdr->raw[12])),
+            rx((uint32_t)(hdr->raw[13])), rx((uint32_t)(hdr->raw[14])), rx((uint32_t)(hdr->raw[15])));
 
         if (is_dom) {
             /* DOM HEADER Section */
@@ -1505,8 +1462,8 @@ static int cmd_loaddom(Nd500Machine* m, CmdContext* ctx, char* args) {
 
             /* Domain Privileges (octal 0020-0027) */
             uint16_t priv1 = nd500_read16(&hdr->raw[0x10]);
-            output(ctx, "DomainPrivileges1  :  0x%04X  [%s%s]",
-                priv1,
+            output(ctx, "DomainPrivileges1  :  %s  [%s%s]",
+                rx((uint32_t)(priv1)),
                 (priv1 & 0x8000) ? "EnableEscape " : "",
                 (priv1 & 0x4000) ? "PrivilegedInstructions " : "");
 
@@ -1518,21 +1475,21 @@ static int cmd_loaddom(Nd500Machine* m, CmdContext* ctx, char* args) {
 
             /* FREIND - Free pointer in name pool (octal 0306-0307) */
             uint16_t freind = nd500_read16(&hdr->raw[0xC6]);
-            output(ctx, "FREIND         :  0x%04X", freind);
+            output(ctx, "FREIND         :  %s", rx((uint32_t)(freind)));
 
             /* Debug and Link areas */
             uint32_t deb_lb = nd500_read32(&hdr->raw[0xC8]);
             uint32_t deb_sz = nd500_read32(&hdr->raw[0xCC]);
             uint32_t link_lb = nd500_read32(&hdr->raw[0xD0]);
             uint32_t link_sz = nd500_read32(&hdr->raw[0xD4]);
-            output(ctx, "DEBUG LB       :  0x%08X (Lower bound of DEBUG info area within :DOM file)", deb_lb);
-            output(ctx, "DEBUG SZ       :  0x%08X (Size of DEBUG info area)", deb_sz);
-            output(ctx, "LINK LB        :  0x%08X (Lower bound of LINK info area within :DOM file)", link_lb);
-            output(ctx, "LINK SZ        :  0x%08X (Size of LINK info area)", link_sz);
+            output(ctx, "DEBUG LB       :  %s (Lower bound of DEBUG info area within :DOM file)", rx((uint32_t)(deb_lb)));
+            output(ctx, "DEBUG SZ       :  %s (Size of DEBUG info area)", rx((uint32_t)(deb_sz)));
+            output(ctx, "LINK LB        :  %s (Lower bound of LINK info area within :DOM file)", rx((uint32_t)(link_lb)));
+            output(ctx, "LINK SZ        :  %s (Size of LINK info area)", rx((uint32_t)(link_sz)));
 
             /* Start and restart addresses */
-            output(ctx, "STADDR         :  0x%08X (Start address)", start_addr);
-            output(ctx, "RESTADDR       :  0x%08X (Restart address)", nd500_read32(&hdr->raw[0xDC]));
+            output(ctx, "STADDR         :  %s (Start address)", rx((uint32_t)(start_addr)));
+            output(ctx, "RESTADDR       :  %s (Restart address)", rx((uint32_t)(nd500_read32(&hdr->raw[0xDC]))));
 
             /* Trap block */
             uint32_t tha   = nd500_read32(&hdr->raw[0xE0]);
@@ -1545,19 +1502,19 @@ static int cmd_loaddom(Nd500Machine* m, CmdContext* ctx, char* args) {
             uint32_t temm2 = nd500_read32(&hdr->raw[0xFC]);
             uint32_t temm1 = nd500_read32(&hdr->raw[0x100]);
 
-            output(ctx, "THA            :  0x%08X (traphandler vector address)", tha);
-            output(ctx, "MTE2           :  0x%08X", mte2);
-            output(ctx, "MTE1           :  0x%08X", mte1);
-            output(ctx, "OTE2           :  0x%08X", ote2);
-            output(ctx, "OTE1           :  0x%08X", ote1);
-            output(ctx, "CTE2           :  0x%08X", cte2);
-            output(ctx, "CTE1           :  0x%08X", cte1);
-            output(ctx, "TEMM2          :  0x%08X", temm2);
-            output(ctx, "TEMM1          :  0x%08X", temm1);
+            output(ctx, "THA            :  %s (traphandler vector address)", rx((uint32_t)(tha)));
+            output(ctx, "MTE2           :  %s", rx((uint32_t)(mte2)));
+            output(ctx, "MTE1           :  %s", rx((uint32_t)(mte1)));
+            output(ctx, "OTE2           :  %s", rx((uint32_t)(ote2)));
+            output(ctx, "OTE1           :  %s", rx((uint32_t)(ote1)));
+            output(ctx, "CTE2           :  %s", rx((uint32_t)(cte2)));
+            output(ctx, "CTE1           :  %s", rx((uint32_t)(cte1)));
+            output(ctx, "TEMM2          :  %s", rx((uint32_t)(temm2)));
+            output(ctx, "TEMM1          :  %s", rx((uint32_t)(temm1)));
 
             /* Process priority (octal 0404) */
             uint32_t priority = nd500_read32(&hdr->raw[0x104]);
-            output(ctx, "PRIORITY       :  0x%08X (Process priority)", priority);
+            output(ctx, "PRIORITY       :  %s (Process priority)", rx((uint32_t)(priority)));
 
             /* Source Language mask and MSA Language */
             output(ctx, "");
@@ -1581,13 +1538,13 @@ static int cmd_loaddom(Nd500Machine* m, CmdContext* ctx, char* args) {
                 case 8: lang_name = "MAC"; break;
             }
             output(ctx, "LANGUAGE           :  %s", lang_name);
-            output(ctx, "LANGUAGE           :  0x%08X", lang_msal);
+            output(ctx, "LANGUAGE           :  %s", rx((uint32_t)(lang_msal)));
 
             /* Free text indexes (octal 1114-1116) */
             uint16_t min_free_text = nd500_read16(&hdr->raw[0x24C]);
             uint16_t max_free_text = nd500_read16(&hdr->raw[0x24E]);
-            output(ctx, "MIN                :  0x%04X", min_free_text);
-            output(ctx, "MAX                :  0x%04X", max_free_text);
+            output(ctx, "MIN                :  %s", rx((uint32_t)(min_free_text)));
+            output(ctx, "MAX                :  %s", rx((uint32_t)(max_free_text)));
         }
 
         /* Segments Section */
@@ -1603,11 +1560,11 @@ static int cmd_loaddom(Nd500Machine* m, CmdContext* ctx, char* args) {
                 if (is_used || prog_size > 0 || data_size > 0) {
                     output(ctx, "Segment      : %d", i);
                     output(ctx, "-- PROGRAM --");
-                    output(ctx, "LB           : 0x%08X (Lower bound of PROGRAM segment)", prog_addr);
-                    output(ctx, "SZ           : 0x%08X (Size of PROGRAM segment)", prog_size);
+                    output(ctx, "LB           : %s (Lower bound of PROGRAM segment)", rx((uint32_t)(prog_addr)));
+                    output(ctx, "SZ           : %s (Size of PROGRAM segment)", rx((uint32_t)(prog_size)));
                     output(ctx, "-- DATA --");
-                    output(ctx, "LB           : 0x%08X (Lower bound of DATA segment)", data_addr);
-                    output(ctx, "SZ           : 0x%08X (Size of DATA segment)", data_size);
+                    output(ctx, "LB           : %s (Lower bound of DATA segment)", rx((uint32_t)(data_addr)));
+                    output(ctx, "SZ           : %s (Size of DATA segment)", rx((uint32_t)(data_size)));
                     output(ctx, "----");
                 }
             }
@@ -1639,7 +1596,7 @@ static int cmd_loaddom(Nd500Machine* m, CmdContext* ctx, char* args) {
     output(ctx, "  Domain Loaded");
     output(ctx, "============================================================");
     output(ctx, "  Domain:     %d%s", loaded_domain, autostart ? " (active)" : "");
-    output(ctx, "  Entry:      0x%08X", start_addr);
+    output(ctx, "  Entry:      %s", rx((uint32_t)(start_addr)));
     output(ctx, "");
     if (!autostart) {
         output(ctx, "  Domain loaded but NOT started (autostart=0)");
@@ -1661,12 +1618,12 @@ static int cmd_stop(Nd500Machine* m, CmdContext* ctx, char* args) {
     (void)args;
     nd500_dbg_stop(m);
     if (m->stop_reason != STOP_NONE) {
-        output(ctx, "Stopped: %s at 0x%08X",
-               nd500_stop_reason_str(m->stop_reason), m->stop_addr);
+        output(ctx, "Stopped: %s at %s",
+               nd500_stop_reason_str(m->stop_reason), rx((uint32_t)(m->stop_addr)));
     } else {
         m->stop_reason = STOP_USER_REQUESTED;
         m->stop_addr = m->cpu ? m->cpu->PC : 0;
-        output(ctx, "Stopped at PC=0x%08X", m->stop_addr);
+        output(ctx, "Stopped at PC=%s", rx((uint32_t)(m->stop_addr)));
     }
     return 0;
 }
@@ -1825,9 +1782,9 @@ static int cmd_segments(Nd500Machine* m, CmdContext* ctx, char* args) {
     output(ctx, "=== SEGMENT LAYOUT (Virtual Address Space) ===");
     output(ctx, "Domain: %u (CED)", domain);
     output(ctx, "");
-    output(ctx, "TEXT: 0x%08X - 0x%08X (%u bytes)", text_base, text_base + text_size, text_size);
-    output(ctx, "DATA: 0x%08X - 0x%08X (%u bytes)", data_base, data_base + data_size, data_size);
-    output(ctx, "BSS:  0x%08X - 0x%08X (%u bytes)", bss_base, bss_base + bss_size, bss_size);
+    output(ctx, "TEXT: %s - %s (%u bytes)", rx((uint32_t)(text_base)), rx((uint32_t)(text_base + text_size)), text_size);
+    output(ctx, "DATA: %s - %s (%u bytes)", rx((uint32_t)(data_base)), rx((uint32_t)(data_base + data_size)), data_size);
+    output(ctx, "BSS:  %s - %s (%u bytes)", rx((uint32_t)(bss_base)), rx((uint32_t)(bss_base + bss_size)), bss_size);
     output(ctx, "Total: %u bytes", text_size + data_size + bss_size);
     return 0;
 }
@@ -1847,7 +1804,7 @@ static int cmd_goto(Nd500Machine* m, CmdContext* ctx, char* args) {
     uint32_t addr;
     if (ndlib_symbols_absolute_addr(symbol_name, &addr) == 0) {
         m->cpu->PC = addr;
-        output(ctx, "PC = 0x%08X (%s)", addr, symbol_name);
+        output(ctx, "PC = %s (%s)", rx((uint32_t)(addr)), symbol_name);
     } else {
         error(ctx, "symbol not found: %s", symbol_name);
         return -1;
@@ -1979,9 +1936,9 @@ static int cmd_list(Nd500Machine* m, CmdContext* ctx, char* args) {
         /* User explicitly requested C source */
         if (!has_c) {
             if (has_s) {
-                error(ctx, "no C source at address 0x%08X (only assembly %s available)", addr, s_file);
+                error(ctx, "no C source at address %s (only assembly %s available)", rx((uint32_t)(addr)), s_file);
             } else {
-                error(ctx, "no C source at address 0x%08X", addr);
+                error(ctx, "no C source at address %s", rx((uint32_t)(addr)));
             }
             return -1;
         }
@@ -1991,9 +1948,9 @@ static int cmd_list(Nd500Machine* m, CmdContext* ctx, char* args) {
         /* User explicitly requested assembly source */
         if (!has_s) {
             if (has_c) {
-                error(ctx, "no assembly source at address 0x%08X (only C %s available)", addr, c_file);
+                error(ctx, "no assembly source at address %s (only C %s available)", rx((uint32_t)(addr)), c_file);
             } else {
-                error(ctx, "no assembly source at address 0x%08X", addr);
+                error(ctx, "no assembly source at address %s", rx((uint32_t)(addr)));
             }
             return -1;
         }
@@ -2008,7 +1965,7 @@ static int cmd_list(Nd500Machine* m, CmdContext* ctx, char* args) {
             source_file = s_file;
             source_line = s_line;
         } else {
-            error(ctx, "no source mapping at address 0x%08X", addr);
+            error(ctx, "no source mapping at address %s", rx((uint32_t)(addr)));
             return -1;
         }
     }
@@ -2322,8 +2279,8 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
         uint32_t num_pages = (size + NBPG - 1) / NBPG;  /* Round up */
         uint32_t start_pfn = start_addr >> PGSHIFT;
 
-        output(ctx, "Identity mapping 0x%08X-0x%08X (%s%s%s)",
-            start_addr, end_addr,
+        output(ctx, "Identity mapping %s-%s (%s%s%s)",
+            rx((uint32_t)(start_addr)), rx((uint32_t)(end_addr)),
             has_read ? "r" : "-",
             has_write ? "w" : "-",
             has_exec ? "x" : "-");
@@ -2372,8 +2329,8 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
             uint32_t page_table_pfn = page_table_addr >> PGSHIFT;
             nd500_mmu_set_pst_entry(m->cpu, next_psn, PS_ASI, page_table_pfn);
 
-            output(ctx, "  Segment %u: PST[%u] -> page table at 0x%08X (%u pages)",
-                seg, next_psn, page_table_addr, seg_num_pages);
+            output(ctx, "  Segment %u: PST[%u] -> page table at %s (%u pages)",
+                seg, next_psn, rx((uint32_t)(page_table_addr)), seg_num_pages);
 
             /* Set capabilities for this segment */
             if (has_exec) {
@@ -2429,8 +2386,8 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
         uint32_t vsize = vend_addr - vstart_addr + 1;
         uint32_t num_pages = (vsize + NBPG - 1) / NBPG;  /* Round up */
 
-        output(ctx, "Mapping virtual 0x%08X-0x%08X -> physical 0x%08X (%s%s%s)",
-            vstart_addr, vend_addr, pstart_addr,
+        output(ctx, "Mapping virtual %s-%s -> physical %s (%s%s%s)",
+            rx((uint32_t)(vstart_addr)), rx((uint32_t)(vend_addr)), rx((uint32_t)(pstart_addr)),
             has_read ? "r" : "-",
             has_write ? "w" : "-",
             has_exec ? "x" : "-");
@@ -2483,8 +2440,8 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
             uint32_t page_table_pfn = page_table_addr >> PGSHIFT;
             nd500_mmu_set_pst_entry(m->cpu, next_psn, PS_ASI, page_table_pfn);
 
-            output(ctx, "  Segment %u: PST[%u] -> page table at 0x%08X (%u pages)",
-                seg, next_psn, page_table_addr, seg_num_pages);
+            output(ctx, "  Segment %u: PST[%u] -> page table at %s (%u pages)",
+                seg, next_psn, rx((uint32_t)(page_table_addr)), seg_num_pages);
 
             /* Set capabilities for this segment */
             if (has_exec) {
@@ -2657,19 +2614,19 @@ static int cmd_showpst(Nd500Machine* m, CmdContext* ctx, char* args) {
         pst.index_mode == PS_AZI ? "PS_AZI - Direct" :
         pst.index_mode == PS_ASI ? "PS_ASI - Single-level paging" :
         pst.index_mode == PS_ADI ? "PS_ADI - Two-level paging" : "Unknown");
-    output(ctx, "Physical PFN:  0x%04X (Physical address: 0x%08X)",
-        pst.physical_pfn, pst.physical_pfn << PGSHIFT);
+    output(ctx, "Physical PFN:  %s (Physical address: %s)",
+        rx((uint32_t)(pst.physical_pfn)), rx((uint32_t)(pst.physical_pfn << PGSHIFT)));
 
     if (pst.index_mode == PS_AZI) {
         output(ctx, "");
         output(ctx, "Direct Mapping (PS_AZI):");
-        output(ctx, "  Physical frame: 0x%04X -> 0x%08X", pst.physical_pfn, pst.physical_pfn << PGSHIFT);
+        output(ctx, "  Physical frame: %s -> %s", rx((uint32_t)(pst.physical_pfn)), rx((uint32_t)(pst.physical_pfn << PGSHIFT)));
         output(ctx, "  Max size: 1 page (2KB)");
         output(ctx, "  Requires: L1=0, L2=0 in virtual address");
     } else if (pst.index_mode == PS_ASI) {
         output(ctx, "");
         output(ctx, "Single-Level Paging (PS_ASI):");
-        output(ctx, "  Page table at: 0x%08X", pst.physical_pfn << PGSHIFT);
+        output(ctx, "  Page table at: %s", rx((uint32_t)(pst.physical_pfn << PGSHIFT)));
         output(ctx, "  Max size: 512 pages (1MB)");
         output(ctx, "  L2 index range: 0-511 (9 bits)");
         output(ctx, "  Requires: L1=0 in virtual address");
@@ -2677,7 +2634,7 @@ static int cmd_showpst(Nd500Machine* m, CmdContext* ctx, char* args) {
     } else if (pst.index_mode == PS_ADI) {
         output(ctx, "");
         output(ctx, "Two-Level Paging (PS_ADI):");
-        output(ctx, "  L1 page table at: 0x%08X", pst.physical_pfn << PGSHIFT);
+        output(ctx, "  L1 page table at: %s", rx((uint32_t)(pst.physical_pfn << PGSHIFT)));
         output(ctx, "  Max size: 65536 pages (128MB)");
         output(ctx, "  L1 index range: 0-127 (7 bits)");
         output(ctx, "  L2 index range: 0-511 (9 bits)");
@@ -2725,9 +2682,9 @@ static int cmd_showpcb(Nd500Machine* m, CmdContext* ctx, char* args) {
         uint16_t dc = nd500_mmu_get_data_capability(m->cpu, domain, seg);
 
         output(ctx, "=== PCB Domain %u Segment %u ===", domain, seg);
-        output(ctx, "Program Capability: 0x%04X", pc);
+        output(ctx, "Program Capability: %s", rx((uint32_t)(pc)));
         if (pc != 0) {
-            output(ctx, "  PSN:     %u (0x%03X)", pc & PC_PSN, pc & PC_PSN);
+            output(ctx, "  PSN:     %u (%s)", pc & PC_PSN, rx((uint32_t)(pc & PC_PSN)));
             /* PC_DIR is 0x0000, PC_IND is 0x8000 - check PC_IND bit instead */
             int is_indirect = (pc & PC_IND) != 0;
             output(ctx, "  Type:    %s", is_indirect ? "Indirect (PC_IND set)" : "Direct (PC_IND clear)");
@@ -2743,9 +2700,9 @@ static int cmd_showpcb(Nd500Machine* m, CmdContext* ctx, char* args) {
             output(ctx, "  (not configured)");
         }
         output(ctx, "");
-        output(ctx, "Data Capability:    0x%04X", dc);
+        output(ctx, "Data Capability:    %s", rx((uint32_t)(dc)));
         if (dc != 0) {
-            output(ctx, "  PSN:     %u (0x%03X)", dc & DC_PSN, dc & DC_PSN);
+            output(ctx, "  PSN:     %u (%s)", dc & DC_PSN, rx((uint32_t)(dc & DC_PSN)));
             output(ctx, "  WRP:     %u (%s)", (dc & DC_WRP) ? 1 : 0, (dc & DC_WRP) ? "Write permitted" : "Read-only");
             output(ctx, "  PAC:     %u (%s)", (dc & DC_PAC) ? 1 : 0, (dc & DC_PAC) ? "User accessible" : "Kernel only");
             if (dc & DC_SHS) {
@@ -2767,7 +2724,7 @@ static int cmd_showpcb(Nd500Machine* m, CmdContext* ctx, char* args) {
 
             /* Only show non-zero entries */
             if (pc != 0 || dc != 0) {
-                output(ctx, "%3d  %04X      %04X", seg, pc, dc);
+                output(ctx, "%3d  %-8s  %-8s", seg, rx((uint32_t)(pc)), rx((uint32_t)(dc)));
                 found_any = 1;
             }
         }
@@ -2997,8 +2954,8 @@ static int cmd_ndix_halt(Nd500Machine* m, CmdContext* ctx, char* args) {
         return -1;
     }
 
-    output(ctx, "ndix-halt: shutdown armed - _boot 0x%08X will be called at the "
-                "next syscall (0x%08X)", boot_addr, syscall_addr);
+    output(ctx, "ndix-halt: shutdown armed - _boot %s will be called at the "
+                "next syscall (%s)", rx((uint32_t)(boot_addr)), rx((uint32_t)(syscall_addr)));
     return 0;
 }
 
@@ -3096,8 +3053,8 @@ static int cmd_listpcb(Nd500Machine* m, CmdContext* ctx, char* args) {
                     /* First segment for this domain - print header */
                     output(ctx, "");
                     output(ctx, "Domain %u:", domain);
-                    output(ctx, "  Seg  Prog   Data   Description");
-                    output(ctx, "  ---  ----   ----   -----------");
+                    output(ctx, "  Seg  Prog      Data      Description");
+                    output(ctx, "  ---  --------  --------  -----------");
                     domain_has_segments = 1;
                     total_domains++;
                 }
@@ -3123,7 +3080,7 @@ static int cmd_listpcb(Nd500Machine* m, CmdContext* ctx, char* args) {
                     if (dc & DC_PAC) strcat(desc, ",PAC");
                 }
 
-                output(ctx, "  %3d  %04X   %04X   %s", seg, pc, dc, desc);
+                output(ctx, "  %3d  %-8s  %-8s  %s", seg, rx((uint32_t)(pc)), rx((uint32_t)(dc)), desc);
                 total_segments++;
             }
         }
@@ -3177,7 +3134,7 @@ static int cmd_dumppt(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     if (pst.index_mode == PS_AZI) {
         output(ctx, "PSN %u uses PS_AZI (direct mapping) - no page table", psn);
-        output(ctx, "Physical frame: 0x%04X -> 0x%08X", pst.physical_pfn, pst.physical_pfn << PGSHIFT);
+        output(ctx, "Physical frame: %s -> %s", rx((uint32_t)(pst.physical_pfn)), rx((uint32_t)(pst.physical_pfn << PGSHIFT)));
         return 0;
     }
 
@@ -3201,18 +3158,18 @@ static int cmd_dumppt(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     if (pst.index_mode == PS_ASI) {
         output(ctx, "=== Page Table for PSN %u (PS_ASI - Single Level) ===", psn);
-        output(ctx, "Page table at: 0x%08X", pt_base);
+        output(ctx, "Page table at: %s", rx((uint32_t)(pt_base)));
         output(ctx, "Max entries: 512 (L2 index 0-511)");
     } else {
         output(ctx, "=== L1 Page Table for PSN %u (PS_ADI - Two Level) ===", psn);
-        output(ctx, "L1 table at: 0x%08X", pt_base);
+        output(ctx, "L1 table at: %s", rx((uint32_t)(pt_base)));
         output(ctx, "Max L1 entries: 128 (L1 index 0-127)");
         output(ctx, "Each L1 entry points to an L2 table with 512 entries");
     }
 
     output(ctx, "");
-    output(ctx, "%s Idx  PTE Addr    Raw PTE     PFN     Physical    Prot  Valid", index_name);
-    output(ctx, "------  ----------  ----------  ------  ----------  ----  -----");
+    output(ctx, "%s Idx  PTE Addr      Raw PTE       PFN           Physical      Prot  Valid", index_name);
+    output(ctx, "------  ------------  ------------  ------------  ------------  ----  -----");
 
     int valid_count = 0;
     for (int i = start; i < start + count; i++) {
@@ -3230,9 +3187,9 @@ static int cmd_dumppt(Nd500Machine* m, CmdContext* ctx, char* args) {
 
         /* Only show if valid, or if explicitly requested range */
         if (pte.valid || count_str) {
-            output(ctx, "%6d  0x%08X  0x%08X  0x%04X  0x%08X  %s    %s",
-                i, pte_addr, raw, pte.physical_pfn,
-                pte.physical_pfn << PGSHIFT, prot_str, valid_str);
+            output(ctx, "%6d  %-12s  %-12s  %-12s  %-12s  %-4s  %s",
+                i, rx((uint32_t)(pte_addr)), rx((uint32_t)(raw)), rx((uint32_t)(pte.physical_pfn)),
+                rx((uint32_t)(pte.physical_pfn << PGSHIFT)), prot_str, valid_str);
             if (pte.valid) valid_count++;
         }
     }
@@ -3322,13 +3279,13 @@ static int cmd_domverify(Nd500Machine* m, CmdContext* ctx, char* args) {
             }
 
             if (errors == 0) {
-                output(ctx, "Seg[%d] DATA: %u bytes @ phys 0x%08X - OK (FLA=0x%08X)",
-                       i, dat_size, phys_addr, dat_addr);
+                output(ctx, "Seg[%d] DATA: %u bytes @ phys %s - OK (FLA=%s)",
+                       i, dat_size, rx((uint32_t)(phys_addr)), rx((uint32_t)(dat_addr)));
             } else {
-                output(ctx, "Seg[%d] DATA: %u bytes @ phys 0x%08X - FAILED: %d mismatches",
-                       i, dat_size, phys_addr, errors);
-                output(ctx, "         First error at offset %d: expected 0x%02X, got 0x%02X",
-                       first_error_offset, first_expected, first_actual);
+                output(ctx, "Seg[%d] DATA: %u bytes @ phys %s - FAILED: %d mismatches",
+                       i, dat_size, rx((uint32_t)(phys_addr)), errors);
+                output(ctx, "         First error at offset %d: expected %s, got %s",
+                       first_error_offset, rx((uint32_t)(first_expected)), rx((uint32_t)(first_actual)));
                 total_errors += errors;
             }
 
@@ -3364,13 +3321,13 @@ static int cmd_domverify(Nd500Machine* m, CmdContext* ctx, char* args) {
             }
 
             if (errors == 0) {
-                output(ctx, "Seg[%d] PROG: %u bytes @ phys 0x%08X - OK (FLA=0x%08X)",
-                       i, seg_size, phys_addr, seg_addr);
+                output(ctx, "Seg[%d] PROG: %u bytes @ phys %s - OK (FLA=%s)",
+                       i, seg_size, rx((uint32_t)(phys_addr)), rx((uint32_t)(seg_addr)));
             } else {
-                output(ctx, "Seg[%d] PROG: %u bytes @ phys 0x%08X - FAILED: %d mismatches",
-                       i, seg_size, phys_addr, errors);
-                output(ctx, "         First error at offset %d: expected 0x%02X, got 0x%02X",
-                       first_error_offset, first_expected, first_actual);
+                output(ctx, "Seg[%d] PROG: %u bytes @ phys %s - FAILED: %d mismatches",
+                       i, seg_size, rx((uint32_t)(phys_addr)), errors);
+                output(ctx, "         First error at offset %d: expected %s, got %s",
+                       first_error_offset, rx((uint32_t)(first_expected)), rx((uint32_t)(first_actual)));
                 total_errors += errors;
             }
 
@@ -3383,12 +3340,12 @@ static int cmd_domverify(Nd500Machine* m, CmdContext* ctx, char* args) {
     output(ctx, "");
     output(ctx, "=== Summary ===");
     output(ctx, "Segments checked: %d", segments_checked);
-    output(ctx, "Total DATA: %u bytes @ phys 0x%08X..0x%08X",
-           total_data_size, phys_data_base,
-           total_data_size > 0 ? phys_data_base + total_data_size - 1 : 0);
-    output(ctx, "Total PROG: %u bytes @ phys 0x%08X..0x%08X",
-           total_prog_size, phys_prog_base,
-           total_prog_size > 0 ? phys_prog_base + total_prog_size - 1 : 0);
+    output(ctx, "Total DATA: %u bytes @ phys %s..%s",
+           total_data_size, rx((uint32_t)(phys_data_base)),
+           rx((uint32_t)(total_data_size > 0 ? phys_data_base + total_data_size - 1 : 0)));
+    output(ctx, "Total PROG: %u bytes @ phys %s..%s",
+           total_prog_size, rx((uint32_t)(phys_prog_base)),
+           rx((uint32_t)(total_prog_size > 0 ? phys_prog_base + total_prog_size - 1 : 0)));
 
     if (total_errors == 0) {
         output(ctx, "Result: ALL OK - Memory matches disk file");
@@ -3779,7 +3736,7 @@ static int cmd_domain(Nd500Machine* m, CmdContext* ctx, char* args) {
         cpu->THA = ndlib_loaded_domains[domain].trap_handler;
 
         output(ctx, "Switched to domain %u (%s)", domain, ndlib_loaded_domains[domain].domain_name);
-        output(ctx, "  PC = 0x%08X, THA = 0x%08X", cpu->PC, cpu->THA);
+        output(ctx, "  PC = %s, THA = %s", rx((uint32_t)(cpu->PC)), rx((uint32_t)(cpu->THA)));
         return 0;
     }
 
@@ -3814,8 +3771,8 @@ static int cmd_domain(Nd500Machine* m, CmdContext* ctx, char* args) {
             LoadedDomainInfo* info = &ndlib_loaded_domains[domain];
             const char* status = (domain == cpu->CED) ? "executing" : "loaded";
             output(ctx, "Domain %lu: %s", domain, info->domain_name);
-            output(ctx, "  Entry:      0x%08X", info->entry_point);
-            output(ctx, "  THA:        0x%08X", info->trap_handler);
+            output(ctx, "  Entry:      %s", rx((uint32_t)(info->entry_point)));
+            output(ctx, "  THA:        %s", rx((uint32_t)(info->trap_handler)));
             output(ctx, "  Segments:   %d", info->segment_count);
             output(ctx, "  Status:     %s", status);
             return 0;
@@ -3849,9 +3806,9 @@ static int cmd_domain(Nd500Machine* m, CmdContext* ctx, char* args) {
         if (i == cpu->CED) status = " [executing]";
         else if (i == cpu->CAD && cpu->CAD != cpu->CED) status = " [alt]";
 
-        output(ctx, "  %3d  %-16s  Entry: 0x%08X  Segs: %d%s",
+        output(ctx, "  %3d  %-16s  Entry: %s  Segs: %d%s",
                i, ndlib_loaded_domains[i].domain_name,
-               ndlib_loaded_domains[i].entry_point,
+               rx((uint32_t)(ndlib_loaded_domains[i].entry_point)),
                ndlib_loaded_domains[i].segment_count, status);
     }
 
@@ -3912,7 +3869,7 @@ static int cmd_heap(Nd500Machine* m, CmdContext* ctx, char* args) {
     uint32_t endh = read_virtual_word(m, tos + 8, &ok);
 
     if (!ok) {
-        output(ctx, "No page at the heap variables, TOS=0x%08X", tos);
+        output(ctx, "No page at the heap variables, TOS=%s", rx((uint32_t)(tos)));
         return 0;
     }
 
@@ -3920,11 +3877,11 @@ static int cmd_heap(Nd500Machine* m, CmdContext* ctx, char* args) {
     uint32_t maxl_display = (maxl > 31) ? 31 : maxl;
     uint32_t max_block_words = (maxl <= 31) ? (1u << maxl) : 0;
 
-    output(ctx, "Heap Variables at TOS=0x%08X:", tos);
-    output(ctx, "  +0  MAXL  = 0x%08X    (max log2 size: %u, max block = 2^%u = %u words)",
-           maxl, maxl, maxl, max_block_words);
-    output(ctx, "  +4  STAH  = 0x%08X    (heap start)", stah);
-    output(ctx, "  +8  ENDH  = 0x%08X    (heap end)", endh);
+    output(ctx, "Heap Variables at TOS=%s:", rx((uint32_t)(tos)));
+    output(ctx, "  +0  MAXL  = %s    (max log2 size: %u, max block = 2^%u = %u words)",
+           rx((uint32_t)(maxl)), maxl, maxl, max_block_words);
+    output(ctx, "  +4  STAH  = %s    (heap start)", rx((uint32_t)(stah)));
+    output(ctx, "  +8  ENDH  = %s    (heap end)", rx((uint32_t)(endh)));
     if (endh > stah) {
         output(ctx, "       Heap size: %u bytes (%u words)", endh - stah, (endh - stah) / 4);
     }
@@ -3955,8 +3912,8 @@ static int cmd_heap(Nd500Machine* m, CmdContext* ctx, char* args) {
             }
             if (!ok) output(ctx, "  FLOG[%u]: the list leads to an address with no page", i);
             ok = 1;
-            output(ctx, "  +%u FLOG[%2u] = 0x%08X  (2^%u = %5u words = %6u bytes, %d block%s)",
-                   flog_offset, i, flog_val, i, block_words, block_bytes,
+            output(ctx, "  +%u FLOG[%2u] = %s  (2^%u = %5u words = %6u bytes, %d block%s)",
+                   flog_offset, i, rx((uint32_t)(flog_val)), i, block_words, block_bytes,
                    count, (count == 1) ? "" : "s");
             any_free = 1;
         }
@@ -4101,7 +4058,7 @@ static int cmd_unload(Nd500Machine* m, CmdContext* ctx, char* args) {
     output(ctx, "============================================================");
     output(ctx, "");
     output(ctx, "  Name:         %s", domain_name[0] ? domain_name : "(unnamed)");
-    output(ctx, "  Entry Point:  0x%08X", entry_point);
+    output(ctx, "  Entry Point:  %s", rx((uint32_t)(entry_point)));
     output(ctx, "");
     output(ctx, "  Resources freed:");
     output(ctx, "    - Domain allocation");
@@ -4178,8 +4135,8 @@ static int cmd_showcap(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     /* Program Capabilities */
     output(ctx, "Program Capabilities (Instruction Fetch):");
-    output(ctx, "Seg  Raw   Type      Target              Description");
-    output(ctx, "---  ----  --------  ------------------  -----------");
+    output(ctx, "Seg  Raw       Type      Target              Description");
+    output(ctx, "---  --------  --------  ------------------  -----------");
 
     int prog_cap_count = 0;
     for (int seg = 0; seg < 32; seg++) {
@@ -4196,11 +4153,11 @@ static int cmd_showcap(Nd500Machine* m, CmdContext* ctx, char* args) {
                 snprintf(target, sizeof(target), "Domain %3d, Seg %2d", remote_domain, remote_seg);
             } else {
                 int psn = cap & PC_PSN;
-                snprintf(target, sizeof(target), "PSN %4d (0x%03X)", psn, psn);
+                snprintf(target, sizeof(target), "PSN %4d (%s)", psn, rx((uint32_t)(psn)));
             }
 
-            output(ctx, "%3d  %04X  %s  %-18s  %s",
-                   seg, cap, type, target, seg_name ? seg_name : "");
+            output(ctx, "%3d  %-8s  %s  %-18s  %s",
+                   seg, rx((uint32_t)(cap)), type, target, seg_name ? seg_name : "");
             prog_cap_count++;
         }
     }
@@ -4211,8 +4168,8 @@ static int cmd_showcap(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     output(ctx, "");
     output(ctx, "Data Capabilities (Data Access):");
-    output(ctx, "Seg  Raw   PSN   Flags  Physical Addr   Description");
-    output(ctx, "---  ----  ----  -----  --------------  -----------");
+    output(ctx, "Seg  Raw       PSN   Flags  Physical Addr   Description");
+    output(ctx, "---  --------  ----  -----  --------------  -----------");
 
     int data_cap_count = 0;
     for (int seg = 0; seg < 32; seg++) {
@@ -4234,8 +4191,8 @@ static int cmd_showcap(Nd500Machine* m, CmdContext* ctx, char* args) {
 
             const char* seg_name = get_segment_name(seg, target_domain);
 
-            output(ctx, "%3d  %04X  %4d  %-5s  0x%08X    %s",
-                   seg, cap, psn, flags, physical_base, seg_name ? seg_name : "");
+            output(ctx, "%3d  %-8s  %4d  %-5s  %-14s  %s",
+                   seg, rx((uint32_t)(cap)), psn, flags, rx((uint32_t)(physical_base)), seg_name ? seg_name : "");
             data_cap_count++;
         }
     }
@@ -4327,7 +4284,7 @@ static int cmd_showpages(Nd500Machine* m, CmdContext* ctx, char* args) {
 
         const char* seg_name = get_segment_name(seg, domain);
         output(ctx, "Segment %2d (%s):", seg, seg_name ? seg_name : "");
-        output(ctx, "  PSN: %d (0x%03X)", psn, psn);
+        output(ctx, "  PSN: %d (%s)", psn, rx((uint32_t)(psn)));
         output(ctx, "  Access: %s, %s mode",
                writable ? "Read/Write" : "Read-Only",
                user_access ? "User" : "Kernel");
@@ -4343,18 +4300,18 @@ static int cmd_showpages(Nd500Machine* m, CmdContext* ctx, char* args) {
         }
 
         output(ctx, "  Index Mode: %s", index_mode);
-        output(ctx, "  Base PFN: %u (0x%X)", pst.physical_pfn, pst.physical_pfn);
+        output(ctx, "  Base PFN: %u (%s)", pst.physical_pfn, rx((uint32_t)(pst.physical_pfn)));
 
         /* Calculate virtual and physical address ranges */
         uint32_t virtual_base = (uint32_t)seg << 27;  /* Segment base address */
         uint32_t physical_base = pst.physical_pfn << 11;  /* Physical base (2KB pages) */
 
-        output(ctx, "  Virtual Base:  0x%08X", virtual_base);
-        output(ctx, "  Physical Base: 0x%08X", physical_base);
+        output(ctx, "  Virtual Base:  %s", rx((uint32_t)(virtual_base)));
+        output(ctx, "  Physical Base: %s", rx((uint32_t)(physical_base)));
 
         /* For direct mapped segments, show simple mapping */
         if (pst.index_mode == 0) {
-            output(ctx, "  Direct mapping: Virtual 0x%08X -> Physical 0x%08X", virtual_base, physical_base);
+            output(ctx, "  Direct mapping: Virtual %s -> Physical %s", rx((uint32_t)(virtual_base)), rx((uint32_t)(physical_base)));
         }
 
         output(ctx, "");
@@ -4372,6 +4329,45 @@ static int cmd_showpages(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     output(ctx, "");
     return 0;
+}
+
+/* The pages of one physical segment, read from its tables (as nd500_mmu_peek_access walks
+ * them; ND-05.009.4 chapter 4): AZI is one page; ASI is one page table of 512 entries; ADI is a
+ * table of 128 first-level entries, each a page table of 512. An entry whose page frame is 0
+ * is no page (nd500_mmu_read_pte). Returns the number of pages; *span is the bytes from the
+ * segment's start to the end of its last page (0 when there is none). */
+static uint32_t segment_pages(Nd500Cpu* cpu, PhysicalSegmentTableEntry pst, uint32_t* span) {
+    uint32_t count = 0;
+    uint32_t end = 0;
+    if (pst.index_mode == PS_AZI) {
+        if (pst.physical_pfn != 0) {
+            count = 1;
+            end = NBPG;
+        }
+    } else if (pst.index_mode == PS_ASI) {
+        const uint32_t table = pst.physical_pfn << PGSHIFT;
+        for (uint32_t i = 0; i <= L2_INDEX_MASK; i++) {
+            if (nd500_mmu_read_pte(cpu, table + i * 4u).valid) {
+                count++;
+                end = (i + 1u) << L2_INDEX_SHIFT;
+            }
+        }
+    } else if (pst.index_mode == PS_ADI) {
+        const uint32_t l1_table = pst.physical_pfn << PGSHIFT;
+        for (uint32_t l1 = 0; l1 <= L1_INDEX_MASK; l1++) {
+            PageTableEntry l1_pte = nd500_mmu_read_pte(cpu, l1_table + l1 * 4u);
+            if (!l1_pte.valid) continue;
+            const uint32_t table = l1_pte.physical_pfn << PGSHIFT;
+            for (uint32_t i = 0; i <= L2_INDEX_MASK; i++) {
+                if (nd500_mmu_read_pte(cpu, table + i * 4u).valid) {
+                    count++;
+                    end = (l1 << L1_INDEX_SHIFT) + ((i + 1u) << L2_INDEX_SHIFT);
+                }
+            }
+        }
+    }
+    if (span) *span = end;
+    return count;
 }
 
 /* ===========================================================================
@@ -4411,23 +4407,14 @@ static int cmd_memmap(Nd500Machine* m, CmdContext* ctx, char* args) {
         for (int d = 0; d < MAX_DOMAINS; d++) {
             if (!ndlib_loaded_domains[d].is_loaded) continue;
 
-            /* Estimate pages from segment count (rough approximation) */
-            /* In reality we'd need to track actual page allocations */
+            /* The pages of the domain's data segments, counted in their page tables */
             uint32_t domain_pages = 0;
-
-            /* Count pages from data capabilities */
             for (int seg = 0; seg < 32; seg++) {
                 uint16_t dc = nd500_mmu_get_data_capability(cpu, d, seg);
                 if (dc != 0) {
                     int psn = dc & DC_PSN;
                     PhysicalSegmentTableEntry pst = nd500_mmu_get_pst_entry(cpu, psn);
-                    /* For ASI mode, count pages from page table */
-                    if (pst.index_mode == 1) {
-                        /* Estimate based on loaded info */
-                        domain_pages += 50;  /* Approximate */
-                    } else if (pst.index_mode == 0) {
-                        domain_pages += 1;  /* AZI = 1 page */
-                    }
+                    domain_pages += segment_pages(cpu, pst, NULL);
                 }
             }
 
@@ -4445,7 +4432,7 @@ static int cmd_memmap(Nd500Machine* m, CmdContext* ctx, char* args) {
 
         output(ctx, "+--------+---------------------+--------+----------+");
         output(ctx, "");
-        output(ctx, "Total: %d domain(s), ~%u pages (~%u KB) allocated",
+        output(ctx, "Total: %d domain(s), %u pages (%u KB) allocated",
                domain_count, total_pages, total_pages * 2);
         output(ctx, "");
         return 0;
@@ -4494,22 +4481,19 @@ static int cmd_memmap(Nd500Machine* m, CmdContext* ctx, char* args) {
         uint32_t page_count = 0;
         char pfn_str[20];
 
-        if (pst.index_mode == 0) {
+        /* The page count and the end of the last page, read from the segment's tables */
+        uint32_t span = 0;
+        page_count = segment_pages(cpu, pst, &span);
+        virtual_end = virtual_base + span - 1;
+        if (pst.index_mode == PS_AZI) {
             index_mode = "AZI (Direct)";
-            page_count = 1;
             snprintf(pfn_str, sizeof(pfn_str), "%s", rx(pst.physical_pfn));
-            virtual_end = virtual_base + (page_count * 2048) - 1;
-        } else if (pst.index_mode == 1) {
+        } else if (pst.index_mode == PS_ASI) {
             index_mode = "ASI (Paged) ";
-            /* Estimate page count - would need segment info for exact count */
-            page_count = 50;  /* Approximate */
             snprintf(pfn_str, sizeof(pfn_str), "%s+", rx(pst.physical_pfn));
-            virtual_end = virtual_base + (page_count * 2048) - 1;
-        } else if (pst.index_mode == 2) {
+        } else if (pst.index_mode == PS_ADI) {
             index_mode = "ADI (2-level)";
-            page_count = 100;  /* Approximate */
             snprintf(pfn_str, sizeof(pfn_str), "%s+", rx(pst.physical_pfn));
-            virtual_end = virtual_base + (page_count * 2048) - 1;
         }
 
         if (page_count == 0)
@@ -4533,7 +4517,7 @@ static int cmd_memmap(Nd500Machine* m, CmdContext* ctx, char* args) {
     }
 
     output(ctx, "+---------------------------+---------+--------------+----------------+----------+");
-    output(ctx, "Total: ~%u KB (~%u pages) used by domain", total_pages * 2, total_pages);
+    output(ctx, "Total: %u KB (%u pages) used by domain", total_pages * 2, total_pages);
 
     return 0;
 }
@@ -4580,7 +4564,7 @@ static const char* format_nd_date(uint32_t nd_date, char* buf, size_t buf_size) 
     /* Validate ranges */
     if (month < 1 || month > 12 || day < 1 || day > 31 ||
         hour > 23 || min > 59 || sec > 59) {
-        snprintf(buf, buf_size, "0x%08X (invalid)", nd_date);
+        snprintf(buf, buf_size, "%s (invalid)", rx((uint32_t)(nd_date)));
         return buf;
     }
 
@@ -4701,7 +4685,7 @@ static int cmd_file(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     output(ctx, "    Name:        %s", name_buf[0] ? name_buf : "(empty)");
     output(ctx, "    Type:        %s", type_buf[0] ? type_buf : "(empty)");
-    output(ctx, "    Header:      0x%04X", obj->header);
+    output(ctx, "    Header:      %s", rx((uint32_t)(obj->header)));
 
     /* Decode header bits */
     char header_desc[64] = "";
@@ -4715,8 +4699,8 @@ static int cmd_file(Nd500Machine* m, CmdContext* ctx, char* args) {
 
     output(ctx, "    Size:        %u bytes (%u pages)", obj->bytes_in_file, obj->pages_in_file);
     output(ctx, "    Open Count:  %u (total: %u)", obj->current_open_count, obj->total_open_count);
-    output(ctx, "    Access Bits: 0x%04X", obj->access_bits);
-    output(ctx, "    File Type:   0x%04X", obj->file_type);
+    output(ctx, "    Access Bits: %s", rx((uint32_t)(obj->access_bits)));
+    output(ctx, "    File Type:   %s", rx((uint32_t)(obj->file_type)));
     output(ctx, "    Device:      %u", obj->device_number);
     output(ctx, "    Object Idx:  %u", obj->object_index);
 
@@ -4724,12 +4708,12 @@ static int cmd_file(Nd500Machine* m, CmdContext* ctx, char* args) {
     output(ctx, "");
     output(ctx, "  Dates (SINTRAN format, valid range: 1950-2013):");
     char date_buf[32];
-    output(ctx, "    Created:     %s [0x%08X]",
-        format_nd_date(obj->date_created, date_buf, sizeof(date_buf)), obj->date_created);
-    output(ctx, "    Last Read:   %s [0x%08X]",
-        format_nd_date(obj->date_read, date_buf, sizeof(date_buf)), obj->date_read);
-    output(ctx, "    Last Write:  %s [0x%08X]",
-        format_nd_date(obj->date_written, date_buf, sizeof(date_buf)), obj->date_written);
+    output(ctx, "    Created:     %s [%s]",
+        format_nd_date(obj->date_created, date_buf, sizeof(date_buf)), rx((uint32_t)(obj->date_created)));
+    output(ctx, "    Last Read:   %s [%s]",
+        format_nd_date(obj->date_read, date_buf, sizeof(date_buf)), rx((uint32_t)(obj->date_read)));
+    output(ctx, "    Last Write:  %s [%s]",
+        format_nd_date(obj->date_written, date_buf, sizeof(date_buf)), rx((uint32_t)(obj->date_written)));
 
     return 0;
 }

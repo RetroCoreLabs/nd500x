@@ -38,7 +38,9 @@ The debugger supports:
 A bare number is read in the current radix: **octal by default**, as the ND-500 monitor
 reads numeric parameters. `set radix decimal|hex|octal` (or `--radix`) changes it, and also
 the radix the monitor prints numbers in (registers, memory dumps, the disassembly operands,
-`bp`, `wp`, `stackframe`, `showmmu`, `msym`, `memmap`).
+address and byte columns, `bp`, `wp`, `stackframe`, `showmmu`, `msym`, `memmap`, `listpst`,
+`phyladr`, `load-pseg`, `load-dseg`, the `loaddom` header and the other commands). The number
+in a `bp cond` condition is read the same way.
 
 An explicit form always wins over the radix:
 
@@ -328,7 +330,10 @@ bp cond 0x08000100 "I1 == 0x1234"
 
 The condition is `REGISTER OP NUMBER`: REGISTER is any register name the
 debugger knows (PC, P1, I1-I4, A1-A4, E1-E4, L, B, R, TOS, ST1, ...), OP is one
-of `==` `!=` `>=` `<=` `>` `<`, NUMBER is `0x` hex, leading-`0` octal or decimal.
+of `==` `!=` `>=` `<=` `>` `<`, NUMBER is read as any number typed into the monitor: bare
+in the radix (octal by default), or `17B`, `15D`, `0FH`, `0x0F` (see Number Input Format). The
+number is read each time the condition is evaluated, so a bare number follows the radix at
+that time; write an explicit form to keep its meaning.
 The comparison is unsigned 32-bit. A condition that does not parse, or names an
 unknown register, is refused when it is set. The same conditions work from a DAP
 client (setBreakpoints and setInstructionBreakpoints); a DAP hit condition is
@@ -676,10 +681,13 @@ showpages 0   # Domain 0
 
 ### `memmap` - Physical Memory Map
 
-Show physical memory allocation and usage.
+Show the memory map of a domain (the current one by default), or with `phys` the pages of
+every loaded domain. The page count of a segment is read from its tables: one page for a
+direct (AZI) segment, the entries with a page in its page table (ASI, 512 entries), or in the
+page tables under its first-level table (ADI, 128 x 512). The range ends after the last page.
 
 ```
-memmap
+memmap [domain|phys]
 ```
 
 ### `mmusetup` - Demo MMU Setup

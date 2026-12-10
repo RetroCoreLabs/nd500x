@@ -432,6 +432,25 @@ static int listing_byte(Nd500Machine* m, uint32_t vaddr, uint8_t* out) {
     return 1;
 }
 
+/* The address column of a listing line: the address in the radix with its suffix (50000B, 20480,
+ * 5000H), right-aligned in 12 places as the monitor's memory dump prints it */
+static const char* listing_addr(uint32_t a) {
+    static char t[24];
+    char n[24];
+    nd500_num_text(n, sizeof n, a, 32, false, disasm_radix());
+    snprintf(t, sizeof t, "%12s", n);
+    return t;
+}
+
+/* One byte of the byte column in the radix, without a suffix, as the memory dump prints bytes:
+ * hex 2 digits, octal 3, decimal 3 (right-aligned) */
+static const char* listing_byte_text(uint8_t b) {
+    static char t[8];
+    const int mode = disasm_radix();
+    snprintf(t, sizeof t, mode == 1 ? "%02X" : mode == 2 ? "%03o" : "%3u", (unsigned)b);
+    return t;
+}
+
 size_t nd500_disasm_format_range(struct Nd500Machine* m,
                                  uint32_t addr,
                                  uint32_t len,
@@ -441,6 +460,10 @@ size_t nd500_disasm_format_range(struct Nd500Machine* m,
     size_t pos = 0;
     uint32_t a = addr;
     uint32_t end = addr + len;
+    /* the byte column holds five bytes before the mnemonic: ' XX' per byte in hex, ' ooo' in
+     * octal and decimal */
+    const int per_byte = disasm_radix() == 1 ? 3 : 4;
+    const int byte_field = 5 * per_byte;
     while (a < end) {
         Nd500FetchedInstruction fi;
         memset(&fi, 0, sizeof(fi));
@@ -450,9 +473,9 @@ size_t nd500_disasm_format_range(struct Nd500Machine* m,
             /* Fallback: show single byte unknown */
             uint8_t b;
             if (listing_byte(m, a, &b))
-                pos = buf_append(out, out_cap, pos, "%08X: %02X            ???\n", a, b);
+                pos = buf_append(out, out_cap, pos, "%s: %-*s ???\n", listing_addr(a), byte_field - 1, listing_byte_text(b));
             else
-                pos = buf_append(out, out_cap, pos, "%08X: --            ??? unreadable\n", a);
+                pos = buf_append(out, out_cap, pos, "%s: %-*s ??? unreadable\n", listing_addr(a), byte_field - 1, "--");
             a += 1;
             continue;
         }
@@ -460,18 +483,18 @@ size_t nd500_disasm_format_range(struct Nd500Machine* m,
         /* Check for symbol at this address and print label */
         const char* symbol_at_addr = ndlib_symbols_name_for_addr(fi.address);
         if (symbol_at_addr && *symbol_at_addr) {
-            pos = buf_append(out, out_cap, pos, "%08X:                  %s:\n", fi.address, symbol_at_addr);
+            pos = buf_append(out, out_cap, pos, "%s: %*s   %s:\n", listing_addr(fi.address), byte_field - 1, "", symbol_at_addr);
         }
 
-        /* Address */
-        pos = buf_append(out, out_cap, pos, "%08X:", fi.address);
-        /* Bytes */
+        /* Address, in the radix */
+        pos = buf_append(out, out_cap, pos, "%s:", listing_addr(fi.address));
+        /* Bytes, in the radix */
         for (uint32_t i = 0; i < fi.total_len; ++i) {
-            pos = buf_append(out, out_cap, pos, " %02X", (unsigned)(fi.bytes[i] & 0xFF));
+            pos = buf_append(out, out_cap, pos, " %s", listing_byte_text((uint8_t)(fi.bytes[i] & 0xFF)));
         }
         /* Pad to a fixed column for mnemonic readability */
-        int bytes_field = (int)(fi.total_len * 3); /* ' XX' per byte */
-        int pad = (bytes_field < 15) ? (15 - bytes_field) : 1;
+        int bytes_field = (int)fi.total_len * per_byte;
+        int pad = (bytes_field < byte_field) ? (byte_field - bytes_field) : 1;
         pos = buf_append(out, out_cap, pos, "%*s", pad, "");
 
         /* Build display mnemonic with optional dtype/register prefix for R_N */

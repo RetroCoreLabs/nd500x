@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include "../cpu/nd500_tlb.h"
 #include <string.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -148,6 +149,58 @@ int nd500_dbg_get_radix_base(void) {
         case 2: return 8;   /* octal */
         default: return 10; /* decimal */
     }
+}
+
+/* Read one whole number typed into the monitor.
+ *
+ * A bare number is read in the current radix (nd500_dbg_get_radix: octal by default, as the
+ * ND-500 monitor reads numeric parameters). An explicit form always wins over the radix:
+ *   17B    octal      a trailing B, D or H gives the base - ND-60.136.04A ND-500 Loader
+ *   15D    decimal    Monitor: "Numeric parameters are specified in octal, unless the number
+ *   0FH    hex        is followed by a D, indicating decimal format, or H, indicating
+ *                     hexadecimal format"; a hex number must start with a digit
+ *   0x0F   hex        the C form (earlier nd500x docs, init scripts)
+ *   $15    decimal    the earlier nd500x decimal form (docs/DEBUGGER_COMMAND_REFERENCE.md)
+ *   017    octal      a leading zero, in the decimal radix only (C form; in the octal radix it
+ *                     is octal anyway, in the hex radix 017 is hex as the manual's "redundant
+ *                     leading zero" says)
+ * The suffix is read first, so in the hex radix 1B is octal 1 and 1D is decimal 1, as in the
+ * real monitor; type 1BH or 0x1B for the hex number. A leading '-' gives the two's complement.
+ * Returns 0 and the value, or -1 when the text is not a number in its base.
+ *
+ * In the machine library (not the debugger) so the breakpoint conditions read their numbers
+ * the same way (breakpoints.c, bp_evaluate_condition). */
+int nd500_dbg_parse_number(const char* s, uint32_t* out) {
+    if (!s || !*s) return -1;
+    char body[64];
+    int neg = 0;
+    if (*s == '-') { neg = 1; s++; }
+    size_t n = strlen(s);
+    if (n == 0 || n >= sizeof body) return -1;
+    int base = nd500_dbg_get_radix_base();
+    memcpy(body, s, n + 1);
+    char* digits = body;
+    char last = (char)toupper((unsigned char)body[n - 1]);
+    if (body[0] == '$') {
+        base = 10;
+        digits = body + 1;
+    } else if (n > 2 && body[0] == '0' && (body[1] == 'x' || body[1] == 'X')) {
+        base = 16;
+        digits = body + 2;
+    } else if (n > 1 && isdigit((unsigned char)body[0]) && (last == 'B' || last == 'D' || last == 'H')) {
+        base = last == 'B' ? 8 : last == 'D' ? 10 : 16;
+        body[n - 1] = '\0';
+    } else if (base == 10 && n > 1 && body[0] == '0') {
+        base = 8;
+    }
+    if (!*digits || !isxdigit((unsigned char)digits[0])) return -1;
+    char* end = NULL;
+    errno = 0;
+    unsigned long long v = strtoull(digits, &end, base);
+    if (!end || *end != '\0' || errno != 0 || v > 0xFFFFFFFFull) return -1;
+    uint32_t r = (uint32_t)v;
+    *out = neg ? (uint32_t)(0u - r) : r;
+    return 0;
 }
 
 static const char* maybe_demangle(const char* sym) {

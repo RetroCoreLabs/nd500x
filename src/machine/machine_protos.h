@@ -95,6 +95,9 @@ int    nd500_dbg_get_show_hex(void);
 int    nd500_dbg_set_radix(int mode);   /* 0=decimal, 1=hex, 2=octal */
 int    nd500_dbg_get_radix(void);
 int    nd500_dbg_get_radix_base(void);  /* returns 10, 16, or 8 */
+/* A whole number typed into the monitor: bare in the input radix (octal by default), or in an
+ * explicit form 17B / 15D / 0FH (ND-60.136.04A), 0x0F, $15. 0 and the value, or -1. */
+int    nd500_dbg_parse_number(const char* s, uint32_t* out);
 /* The radix the monitor PRINTS register values, memory dumps and addresses in (0=decimal,
  * 1=hex, 2=octal); octal by default, as the ND tools print numbers. nd500_dbg_set_radix
  * (--radix, "set radix") sets it together with the input radix above. */
