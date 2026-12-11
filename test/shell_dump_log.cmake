@@ -3,7 +3,7 @@
 # prints no such line, and tools that compare a program's output with the real one take the
 # lines between "-- NAME placed" and "-- program exited" from standard output.
 #   cmake -DND500X=<nd500x> -DMAKEDOM=<test_run_dump> -DWORK=<dir> -P shell_dump_log.cmake
-file(REMOVE_RECURSE "${WORK}")
+file(REMOVE_RECURSE "${WORK}" "${WORK}-DUMPS")
 file(MAKE_DIRECTORY "${WORK}/GUEST" "${WORK}/SCRATCH")
 file(WRITE "${WORK}/nd500x.ini" "sintran-root = ${WORK}\nuser = GUEST\n")
 file(WRITE "${WORK}/USERS.JSON" [[{"users": [
@@ -25,8 +25,9 @@ endif()
 if(NOT err MATCHES "dump FAULT-001:DUMP")
     message(FATAL_ERROR "the dump is not named in the log (standard error):\n${out}\n${err}")
 endif()
-if(NOT EXISTS "${WORK}/GUEST/FAULT-001.DUMP")
-    file(GLOB left "${WORK}/GUEST/*")
+# the dump folder beside the SINTRAN root, outside the user's area (ndmonlib docs/dump-files.md)
+if(NOT EXISTS "${WORK}-DUMPS/GUEST/FAULT-001.DUMP" OR EXISTS "${WORK}/GUEST/FAULT-001.DUMP")
+    file(GLOB left "${WORK}-DUMPS/GUEST/*" "${WORK}/GUEST/*")
     message(FATAL_ERROR "no dump file written: ${left}")
 endif()
-file(REMOVE_RECURSE "${WORK}")
+file(REMOVE_RECURSE "${WORK}" "${WORK}-DUMPS")

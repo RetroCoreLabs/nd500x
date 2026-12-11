@@ -134,6 +134,8 @@ static Nd500Machine g_machine;
 static Nd500Cpu g_cpu;
 static char g_descp[400];
 static char g_user_dir[200];
+/* the dumps: in the user's dump folder beside the SINTRAN root (ndmonlib docs/dump-files.md) */
+static char g_dump_dir[220];
 static MonSession g_session;
 
 /* A terminal whose input has ended. */
@@ -172,7 +174,7 @@ static ConsoleIO g_console = {.read_char = con_read,
 static int dumps(void)
 {
     int n = 0;
-    DIR *d = opendir(g_user_dir);
+    DIR *d = opendir(g_dump_dir);
     const struct dirent *e;
     while (d && (e = readdir(d)) != NULL)
     {
@@ -290,7 +292,7 @@ static const char *report(const char *name)
 {
     char path[300];
     size_t n = 0;
-    (void)snprintf(path, sizeof path, "%s/%s", g_user_dir, name);
+    (void)snprintf(path, sizeof path, "%s/%s", g_dump_dir, name);
     FILE *f = fopen(path, "rb");
     if (f)
     {
@@ -460,6 +462,7 @@ int main(int argc, char **argv)
     }
     (void)snprintf(g_user_dir, sizeof g_user_dir, "%s/RONNY", dir);
     (void)mkdir(g_user_dir, 0755);
+    (void)snprintf(g_dump_dir, sizeof g_dump_dir, "%s-DUMPS/RONNY", dir);
     write_file(dir, "USERS.JSON", users, sizeof users - 1);
     make_domains(dir, g_descp, sizeof g_descp);
     mon_init();
@@ -476,7 +479,7 @@ int main(int argc, char **argv)
               has(t, "MEM holds ") && has(t, "P=1000000000B"),
           "program, parameters, user, place, registers, memory");
     char dump_path[300];
-    (void)snprintf(dump_path, sizeof dump_path, "%s/FAULT-001.DUMP", g_user_dir);
+    (void)snprintf(dump_path, sizeof dump_path, "%s/FAULT-001.DUMP", g_dump_dir);
     struct stat st;
     check(stat(dump_path, &st) == 0 && (st.st_mode & 0777) == 0600 && st.st_size < 1000000,
           "readable by its user only, and small");
@@ -527,7 +530,7 @@ int main(int argc, char **argv)
     any_state("page tables that are bad", BAD_TABLES, "there is no memory at that program address");
 
     nd500_run_machine_stop(&g_machine, &g_cpu);
-    (void)snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    (void)snprintf(cmd, sizeof cmd, "rm -rf '%s' '%s-DUMPS'", dir, dir);
     if (system(cmd) != 0)
     {
         fprintf(stderr, "could not remove %s\n", dir);

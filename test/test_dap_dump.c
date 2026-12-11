@@ -436,7 +436,8 @@ int main(int argc, char **argv)
     }
     dap_server_free(g_srv);
     nd500_run_machine_stop(&g_machine, &g_cpu);
-    (void)snprintf(path, sizeof path, "rm -rf '%s'", g_root);
+    /* the root and the dump folder beside it (ndmonlib docs/dump-files.md) */
+    (void)snprintf(path, sizeof path, "rm -rf '%s' '%s-DUMPS'", g_root, g_root);
     if (system(path) != 0)
     {
         fprintf(stderr, "could not remove %s\n", g_root);
