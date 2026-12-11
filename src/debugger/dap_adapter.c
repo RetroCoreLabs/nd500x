@@ -2687,14 +2687,15 @@ static void* dap_server_thread(void* arg) {
     (void)arg;
     while (g_server && !g_dap_thread_exit) {
         if (g_recycle_transport || !g_server->is_running) {
-            /* Client disconnected (or asked to): recycle the
-             * transport so a new client can attach to the same
-             * emulator session. */
+            /* Client disconnected (or asked to): end that client so a
+             * new one can attach to the same emulator session. Only the
+             * client socket is closed: stopping and starting the server
+             * also closed the listening socket, and a client that had
+             * connected in between was reset (nd100x BUGS T3). */
             g_recycle_transport = 0;
-            dap_server_stop(g_server);
             g_server->attached = false;
-            if (dap_server_start(g_server) != 0) {
-                fprintf(stderr, "DAP server restart failed\n");
+            if (dap_server_end_client(g_server) != 0) {
+                fprintf(stderr, "DAP server could not end the client\n");
                 break;
             }
             printf("DAP server ready for new client\n");
