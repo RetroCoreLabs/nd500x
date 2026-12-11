@@ -529,7 +529,7 @@ static void input_case(const char* descp, const char* domain, InputCase what_com
             keys_type("\r");
         }
     } else {
-        __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
+        mon_wait_stop(&stop, 1);
         pthread_mutex_lock(&g_keys.lock);
         g_keys.woken = 1;
         pthread_cond_broadcast(&g_keys.cond);
@@ -538,7 +538,7 @@ static void input_case(const char* descp, const char* domain, InputCase what_com
     int done = wait_done(&r.done);
     check(done, "the run ends within 5 s");
     if (!done) {                              /* let a run that did not end go, for the join */
-        __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
+        mon_wait_stop(&stop, 1);
         pthread_mutex_lock(&g_keys.lock);
         g_keys.closed = 1;
         pthread_cond_broadcast(&g_keys.cond);
@@ -603,7 +603,7 @@ static void own_move(int event)
 
 static void own_abort(void)
 {
-    __atomic_store_n(g_own.stop, 1, __ATOMIC_RELEASE);
+    mon_wait_stop(g_own.stop, 1);
     own_move(0);
 }
 

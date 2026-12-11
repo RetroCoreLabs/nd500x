@@ -13,6 +13,7 @@
  * The programs are old-format domains, as in test_fault_loop.c, whose RETURNS is here too. Also
  * run under ThreadSanitizer, which must have nothing to say.
  */
+#include "mon_wait.h" /* mon_wait_stop: set the stop flag and wake a 104B wait */
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -776,7 +777,7 @@ static void case_same_second(void)
     }
     for (int i = 0; i < 2; i++)
     {
-        __atomic_store_n(&s[i]->stop, 1, __ATOMIC_RELEASE);
+        mon_wait_stop(&s[i]->stop, 1);
         pthread_join(s[i]->thread, NULL);
         check(s[i]->end == ND500_RUN_ABORTED, "the stop flag ends it");
         slot_free(s[i]);
@@ -833,7 +834,7 @@ static void case_wait_104(void)
     const double t = now_s();
     check(on_mon(NULL, nothing_job, NULL) == 7 && now_s() - t < 1.0, "the MON thread is free");
     check(!slot_wait_done(s, 0), "the program waits");
-    __atomic_store_n(&s->stop, 1, __ATOMIC_RELEASE);
+    mon_wait_stop(&s->stop, 1);
     pthread_join(s->thread, NULL);
     check(s->end == ND500_RUN_ABORTED && now_s() - t < 2.0, "the stop flag ends its wait");
     slot_free(s);
@@ -1001,7 +1002,7 @@ static Slot *slot_debugged(const char *name)
 }
 static void slot_end(Slot *s)
 {
-    __atomic_store_n(&s->stop, 1, __ATOMIC_RELEASE);
+    mon_wait_stop(&s->stop, 1);
     pthread_join(s->thread, NULL);
 }
 
