@@ -391,7 +391,9 @@ int ndlib_symbols_load(const char* aout_path) {
 
     int idx = 0;
     for (int i = 0; i < nsyms; i++) {
-        if (symbols[i].n_strx == 0 || symbols[i].n_strx >= strsize) continue;
+        /* n_strx is signed in the a.out record: 0 or negative has no name, and an index
+         * at or past the string table end is not a name either. */
+        if (symbols[i].n_strx <= 0 || (uint32_t)symbols[i].n_strx >= strsize) continue;
 
         const char* name = strings + symbols[i].n_strx;
         if (i < 3) {  /* Debug first 3 symbols */

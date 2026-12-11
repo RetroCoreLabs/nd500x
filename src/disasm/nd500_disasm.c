@@ -523,7 +523,7 @@ size_t nd500_disasm_format_range(struct Nd500Machine* m,
              * Format: t1 t2CONV {source/t1}, {dest/t2}
              * - Operand[0] (source): uses fi.data_type (from prefix)
              * - Operand[1] (dest): uses fixed type based on instruction name */
-            Nd500DataType conv_dest_dtype;
+            Nd500DataType conv_dest_dtype = ND500_DTYPE_BYTE;  /* read only when is_conv; set so -O3 sees it written */
             int is_conv = get_conv_dest_dtype(fi.opcode, &conv_dest_dtype);
 
             for (uint8_t oi = 0; oi < fi.operand_count; ++oi) {
@@ -658,7 +658,7 @@ size_t nd500_disasm_format_range_json(struct Nd500Machine* m,
         pos = buf_append(out, out_cap, pos, "\"operands\":\"");
         if (fi.operand_count > 0) {
             /* Check if this is a conversion instruction */
-            Nd500DataType conv_dest_dtype;
+            Nd500DataType conv_dest_dtype = ND500_DTYPE_BYTE;  /* read only when is_conv; set so -O3 sees it written */
             int is_conv = get_conv_dest_dtype(fi.opcode, &conv_dest_dtype);
 
             for (uint8_t oi = 0; oi < fi.operand_count; ++oi) {

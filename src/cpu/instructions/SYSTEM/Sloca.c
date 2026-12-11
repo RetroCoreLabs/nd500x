@@ -89,7 +89,6 @@ void nd500_instr_Sloca(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (!nd500_load_string_descriptor(cpu, desc_address, &desc)) {
         return;
     }
-    uint32_t base_address = desc.base_address;
     uint32_t element_count = desc.element_count;
 
     /* String operations use I1 as index register (like C# line 68) */

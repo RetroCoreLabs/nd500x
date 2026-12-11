@@ -960,8 +960,7 @@ static void *accept_thread_func(void *arg)
                 } else {
                     PendingClient *pc = &server->pending[server->pendingCount];
                     pc->fd = clientFd;
-                    strncpy(pc->addrStr, addrStr, sizeof(pc->addrStr) - 1);
-                    pc->addrStr[sizeof(pc->addrStr) - 1] = '\0';
+                    snprintf(pc->addrStr, sizeof pc->addrStr, "%s", addrStr);
                     pc->connectTime = time(NULL);
                     pc->iacState = TELNET_STATE_DATA;
                     pc->bytesRx = 0;

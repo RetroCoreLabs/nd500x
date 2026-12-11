@@ -1,0 +1,56 @@
+name: Build and test
+
+# Every push and pull request: nd500x built the way a release is built (Release, -O3)
+# with every warning an error (ND500X_WERROR), then the whole ctest suite.
+# The release and WASM workflows build but run no tests; this job is the one that does.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: Build and test linux-x64 (Release -O3, -Werror)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # ndmonlib carries cJSON and libxmsg as submodules of its own
+          submodules: recursive
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config python3
+
+      - name: Configure (Release, -O3, -Werror)
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG" \
+            -DND500X_WERROR=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Unit tests
+        # stdin from /dev/null: a test program that reads the console must see end of input,
+        # never wait on the runner's terminal.
+        run: ctest --test-dir build --output-on-failure < /dev/null

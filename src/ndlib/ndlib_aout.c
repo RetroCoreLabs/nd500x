@@ -352,7 +352,8 @@ void ndlib_aout_dump_symbols(const char* path) {
         /* Skip aux/debug entries without names */
         if (symbols[i].n_strx == 0) continue;
 
-        const char* name = (symbols[i].n_strx < strsize)
+        /* n_strx is signed: a negative index is as invalid as one past the table. */
+        const char* name = (symbols[i].n_strx > 0 && (uint32_t)symbols[i].n_strx < strsize)
                           ? (strings + symbols[i].n_strx) : "(invalid)";
 
         /* Format type with EXT flag */

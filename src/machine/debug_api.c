@@ -25,8 +25,6 @@
 #include "../cpu/nd500_mon_sintran.h"   /* SINTRAN MON seam - no ndmonlib here */
 #include "nd500_settings.h"   /* emulator knobs, as plain fields */
 
-static const char* reg_names[] = {"r1", "r2", "r3", "r4"};
-
 size_t nd500_dbg_mem_dump(Nd500Machine* m, uint32_t addr, uint32_t len, uint8_t* out, size_t out_cap) {
     if (!m || !out || out_cap == 0) return 0;
     if (addr >= m->memory_size) return 0;
@@ -359,7 +357,6 @@ void nd500_dbg_disasm_print(Nd500Machine* m, uint32_t addr, uint32_t len) {
             continue;
         }
         const char* sy = NULL;  /* Don't show symbol inline anymore, already shown above */
-        int n = 0;
         /* Build prefix: for R_N show "wN ", for non-R_N with dtype show "w " */
         char regprefix[16] = {0};
         if (nd500_instr_has_rn(fi.opcode)) {
@@ -520,23 +517,6 @@ void nd500_dbg_disasm_print(Nd500Machine* m, uint32_t addr, uint32_t len) {
         printf("\n");
         a += (uint32_t)fi.total_len;
     }
-}
-
-static size_t buf_append(char* out, size_t cap, size_t pos, const char* fmt, ...) {
-    if (!out || cap == 0) return pos;
-    if (pos >= cap) return pos;
-    va_list ap;
-    va_start(ap, fmt);
-    int wrote = vsnprintf(out + pos, cap - pos, fmt, ap);
-    va_end(ap);
-    if (wrote < 0) return pos; /* encoding error: ignore */
-    size_t inc = (size_t)wrote;
-    if (pos + inc >= cap) {
-        /* ensure NUL termination */
-        out[cap - 1] = '\0';
-        return cap - 1;
-    }
-    return pos + inc;
 }
 
 size_t nd500_dbg_disasm(Nd500Machine* m, uint32_t addr, uint32_t len, char* out, size_t out_cap) {

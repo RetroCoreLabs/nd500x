@@ -105,7 +105,6 @@ void nd500_instr_Ixi(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         result = 1;
         for (int64_t i = 0; i < exponent; i++) {
             /* Check for overflow before multiplication */
-            int64_t prev_result = result;
             result *= base_val;
 
             /* Detect overflow based on data type limits */

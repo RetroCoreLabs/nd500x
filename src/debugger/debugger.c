@@ -221,8 +221,12 @@ static int read_line_with_completion(char* line, size_t max_len, uint32_t pc, in
     char history_output[256];
     if (execute_history_command(input, history_output, sizeof(history_output))) {
         printf("! %s\n", history_output);
-        strncpy(line, history_output, max_len - 1);
-        line[max_len - 1] = '\0';
+        /* A history entry was once a line read into a buffer of this size; copy it whole,
+         * or as much as fits when the caller's buffer is smaller. */
+        size_t n = strlen(history_output);
+        if (n > max_len - 1) n = max_len - 1;
+        memcpy(line, history_output, n);
+        line[n] = '\0';
         free(input);
         return 1;
     }

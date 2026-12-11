@@ -7,6 +7,7 @@
  * See LICENSE in the repository root for the full text.
  */
 
+#include <stdlib.h>
 #include "cpu_protos.h"
 #include "instructions_protos.h"
 #include "machine_protos.h"
@@ -180,6 +181,9 @@ void nd500_instr_Bmove(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             case ND500_DTYPE_DOUBLEWORD:
                 nd500_write_memory_64(cpu, dst_addr, value);
                 break;
+            default:
+                /* Unreachable: the element-size switch at the top returned for every other type. */
+                abort();
         }
 
         /* Check for trap after write (e.g., MMU page fault, protection

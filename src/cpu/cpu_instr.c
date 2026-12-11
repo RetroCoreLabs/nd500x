@@ -290,7 +290,11 @@ int nd500_instr_load_default(void) {
     return 0;
 }
 
-static InstrMeta g_fallback_unknown = {0xFFFF, "???", 0, 0};
+/* operands[] holds every 8-bit operand_count, so loops over operand_count need
+ * no second bound. */
+_Static_assert(ND500_MAX_OPERANDS > UINT8_MAX, "operands[] holds every 8-bit operand_count");
+
+static InstrMeta g_fallback_unknown = {.opcode = 0xFFFF, .mnemonic = "???"};
 
 /* Direct-mapped opcode -> metadata index, the same shape as the exec dispatch
  * table g_instr_exec_table[65536] in nd500_instructions.c.
@@ -524,7 +528,7 @@ static Nd500AddrMode classify_mode(uint8_t addr_code) {
     if ((addr_code >= 0xE0 && addr_code <= 0xE3)) return ND500_ADDR_ABSOLUTE_PI; /* $addr+ */
     if ((addr_code >= 0xE4 && addr_code <= 0xEF)) return ND500_ADDR_LOCAL_IND_PI; /* @b.N+ */
     if ((addr_code >= 0xF0 && addr_code <= 0xF3)) return ND500_ADDR_DESCRIPTOR; /* DESC reg */
-    if ((addr_code >= 0xF4 && addr_code <= 0xFF)) return ND500_ADDR_PREINDEXED; /* rN.(disp) */
+    if (addr_code >= 0xF4) return ND500_ADDR_PREINDEXED; /* rN.(disp), F4..FF (addr_code is 8-bit) */
     if (addr_code == 0xC8) return ND500_ADDR_ALTERNATIVE; /* ALT prefix (standalone if not pre-parsed) */
     if ((addr_code >= 0xCC && addr_code <= 0xCF)) return ND500_ADDR_CONSTANT; /* immediate const (1,2,4,8) */
     return ND500_ADDR_UNKNOWN;
@@ -786,7 +790,7 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
     int count_is_constant = 0;
 
     /* Decode all operands IN ORDER - handle both direct and non-direct */
-    for (uint8_t i = 0; i < out->operand_count && i < ND500_MAX_OPERANDS; ++i) {
+    for (uint8_t i = 0; i < out->operand_count; ++i) {
         if (nd500_instr_operand_is_direct(opcode, i)) {
             /* Direct operand - read inline data without address code */
             DECODE_DIRECT_OPERAND(&out->operands[i], &cursor, &byte_idx, i);
@@ -834,8 +838,11 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
             Nd500OperandDecoded temp_op;
             DECODE_GENERAL_OPERAND(&temp_op, &cursor, &byte_idx);
 
-            /* Store in fi->operands for disassembly (if space available) */
-            if (out->operand_count < ND500_MAX_OPERANDS) {
+            /* Store in fi->operands for disassembly (if space available).
+             * operand_count is 8-bit, so the list stops at 255 entries: one more
+             * increment would wrap it to 0 and overwrite operand 0. Execution keeps
+             * every operand in cpu->extra_operands (16-bit count) below. */
+            if (out->operand_count < UINT8_MAX) {
                 out->operands[out->operand_count] = temp_op;
                 out->operand_count++;
             }
@@ -855,7 +862,7 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
     /* Must be done AFTER all operands are decoded and requires CPU register state */
     /* data_type is used for post-index scaling in PI modes */
     if (m->cpu) {
-        for (uint8_t i = 0; i < out->operand_count && i < ND500_MAX_OPERANDS; ++i) {
+        for (uint8_t i = 0; i < out->operand_count; ++i) {
             out->operands[i].effective_address = compute_effective_address(
                 m->cpu, &out->operands[i], operand_data_type(opcode, i, out->data_type), peek);
         }
@@ -866,7 +873,7 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
         }
     } else {
         /* No CPU linked yet - zero the addresses */
-        for (uint8_t i = 0; i < out->operand_count && i < ND500_MAX_OPERANDS; ++i) {
+        for (uint8_t i = 0; i < out->operand_count; ++i) {
             out->operands[i].effective_address = 0;
         }
     }

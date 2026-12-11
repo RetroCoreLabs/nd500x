@@ -138,26 +138,22 @@ void nd500_instr_Multiply(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Perform signed multiplication */
     int64_t product = signed_reg * signed_operand;
 
-    /* Detect overflow and carry (like C# - masks match uint promotion to long) */
+    /* Detect overflow. MUL leaves C clear (ND-500 Manual 11.7: Z, S, O only), so no
+     * carry is worked out here. */
     bool overflow = false;
-    bool carry = false;
 
     switch (fi->data_type) {
         case ND500_DTYPE_BYTE:
             overflow = (product < INT8_MIN || product > INT8_MAX);
-            carry = ((product & 0xFFFFFF00ULL) != 0);  /* Matches C# uint 0xFFFFFF00 */
             break;
         case ND500_DTYPE_HALFWORD:
             overflow = (product < INT16_MIN || product > INT16_MAX);
-            carry = ((product & 0xFFFF0000ULL) != 0);  /* Matches C# uint 0xFFFF0000 */
             break;
         case ND500_DTYPE_WORD:
             overflow = (product < INT32_MIN || product > INT32_MAX);
-            carry = ((product >> 32) != 0);  /* Matches C# arithmetic right shift */
             break;
         default:
             overflow = false;
-            carry = false;
             break;
     }
 

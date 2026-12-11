@@ -200,7 +200,7 @@ void nd500_instr_Entm(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     const uint32_t OFFSET_PREVB = 0;   /* Previous B register */
     const uint32_t OFFSET_RETA  = 4;   /* Return address */
     const uint32_t OFFSET_SP    = 8;   /* Stack pointer */
-    const uint32_t OFFSET_AUX   = 12;  /* Auxiliary field */
+    /* offset 12: auxiliary field, not written by this instruction */
     const uint32_t OFFSET_N     = 16;  /* Argument count */
     const uint32_t OFFSET_ARG1  = 20;  /* First argument address */
 

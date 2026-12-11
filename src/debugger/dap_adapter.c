@@ -2172,8 +2172,6 @@ static int cmd_variables_in_radix(DAPServer* server) {
     if (!g_machine || !g_machine->cpu) return -1;
 
     Nd500Cpu* cpu = g_machine->cpu;
-    char value[64];
-
     int vref = ctx->variables_reference;
     if (vref == SCOPE_ID_GLOBALS) {
         for (int i = 0; i < ndlib_map_global_count(); i++) {

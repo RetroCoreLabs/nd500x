@@ -172,6 +172,8 @@ static void growable_free_pages(Nd500Machine* m, GrowableSegment* g) {
     g->l1_table_base = 0;
 }
 
+_Static_assert(MAXDOM == 256, "an 8-bit domain number covers every domain");
+
 static GrowableSegment* growable_find(Nd500Machine* m, uint8_t domain, uint32_t segment) {
     GrowableSegment* t = (GrowableSegment*)m->growable;
     for (int i = 0; t && i < GROWABLE_MAX_SEGMENTS; i++) {
@@ -468,7 +470,7 @@ int nd500_segment_writeback(void* cpu_ptr, uint8_t domain, uint32_t segment,
 void nd500_segment_release(void* cpu_ptr, uint8_t domain, uint32_t segment)
 {
     Nd500Cpu* cpu = (Nd500Cpu*)cpu_ptr;
-    if (cpu && (domain == 0xFF || domain >= MAXDOM)) {
+    if (cpu && domain == 0xFF) {  /* 0xFF = current domain; MAXDOM is 256 so no other value is out of range */
         domain = (uint8_t)cpu->CED;
     }
     GrowableSegment* g = (cpu && cpu->machine) ? growable_find(cpu->machine, domain, segment) : NULL;
@@ -548,7 +550,7 @@ static int alloc_backed_segment(void* cpu_ptr, void* machine_ptr, uint8_t domain
     }
 
     /* Get current domain from CPU if sentinel value (0xFF) was passed */
-    if (domain == 0xFF || domain >= MAXDOM) {
+    if (domain == 0xFF) {  /* MAXDOM is 256: an 8-bit domain is never out of range */
         domain = (uint8_t)cpu->CED;  /* Use current executing domain */
     }
 
@@ -712,7 +714,7 @@ int nd500_mon_allocate_segment(void* cpu_ptr, void* machine_ptr, uint8_t domain,
      * measured and keeps the allocator's own code. */
     if (cpu_ptr && requested_segment != 0 && requested_segment <= 31) {
         Nd500Cpu* cpu = (Nd500Cpu*)cpu_ptr;
-        uint8_t dom = (domain == 0xFF || domain >= MAXDOM) ? (uint8_t)cpu->CED : domain;
+        uint8_t dom = (domain == 0xFF) ? (uint8_t)cpu->CED : domain;  /* MAXDOM is 256 */
         if (nd500_mmu_get_data_capability(cpu, dom, requested_segment) != 0)
             return ERR_SEGMENT_IN_USE;
     }

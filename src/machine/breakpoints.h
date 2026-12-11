@@ -15,7 +15,7 @@
 struct Nd500Cpu;
 
 /* Maximum number of breakpoints and watchpoints */
-#define MAX_BREAKPOINTS 64
+#define ND500_MAX_BREAKPOINTS 64
 #define MAX_WATCHPOINTS 32
 
 /* Breakpoint types */
@@ -65,7 +65,7 @@ typedef struct {
 
 /* Breakpoint manager */
 typedef struct BreakpointManager {
-    Breakpoint breakpoints[MAX_BREAKPOINTS];
+    Breakpoint breakpoints[ND500_MAX_BREAKPOINTS];
     Watchpoint watchpoints[MAX_WATCHPOINTS];
     int bp_count;
     int wp_count;

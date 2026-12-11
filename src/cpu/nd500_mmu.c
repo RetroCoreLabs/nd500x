@@ -703,8 +703,8 @@ static uint32_t nd500_mmu_walk_pst(Nd500Cpu* cpu,
                         uint32_t capA = cpu->DITBASE + 0u*256u + 64u + s2*2u;
                         uint16_t cap  = (uint16_t)((nd500_bus_read8(cpu->machine, capA) << 8)
                                                  |  nd500_bus_read8(cpu->machine, capA + 1));
-                        uint32_t psn  = cap & PC_PSN;
-                        uint32_t pstw = nd500_bus_read32(cpu->machine, cpu->PSTP + psn*4u);
+                        uint32_t alias_psn = cap & PC_PSN;
+                        uint32_t pstw = nd500_bus_read32(cpu->machine, cpu->PSTP + alias_psn*4u);
                         uint32_t pmode = pstw >> 30, ppfn = pstw & 0x3FFFFFFF;
                         uint32_t l1w = nd500_bus_read32(cpu->machine, (ppfn<<PGSHIFT) + s2_l1*4u);
                         uint32_t l2base = (l1w & 0x3FFFFFFF);

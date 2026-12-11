@@ -999,7 +999,7 @@ static void test_mon_503B_dvinst_queued_input(void) {
         strncmp(g_queued_console.output, "HELP\r", 5) == 0) {
         TEST_PASS("Echo output is 'HELP\\r' (5 chars)");
     } else {
-        char msg[128];
+        char msg[320];  /* the text plus the whole 256-byte console buffer */
         snprintf(msg, sizeof(msg), "echo_len=%zu, got '%s'",
                  g_queued_console.output_len, g_queued_console.output);
         TEST_FAIL("Echo output is 'HELP\\r' (5 chars)", msg);
@@ -1127,7 +1127,7 @@ static void test_mon_511B_dvio_prompt_then_read(void) {
         strncmp(g_queued_console.output, "NDL: ", 5) == 0) {
         TEST_PASS("MON 511B wrote the prompt (output phase)");
     } else {
-        char msg[128];
+        char msg[320];  /* the text plus the whole 256-byte console buffer */
         snprintf(msg, sizeof(msg), "out_len=%zu, got '%s'",
                  g_queued_console.output_len, g_queued_console.output);
         TEST_FAIL("MON 511B wrote the prompt (output phase)", msg);

@@ -120,7 +120,7 @@ void nd500_instr_Retbk(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Stack frame field offsets */
     const uint32_t OFFSET_PREVB = 0;      /* Previous B */
     const uint32_t OFFSET_RETA  = 4;      /* Return address */
-    const uint32_t OFFSET_SP    = 8;      /* Stack pointer (unused) */
+    /* offset 8: stack pointer, not read by this instruction */
     const uint32_t OFFSET_LOG   = 12;     /* Log size */
 
     /* Validate operand count */

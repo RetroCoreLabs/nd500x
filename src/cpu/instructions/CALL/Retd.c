@@ -37,6 +37,7 @@
  * Ported from (not authoritative): RetroCore/Emulated.HW/ND/CPU/ND500/Instructions/CALL/Retd.cs
  */
 void nd500_instr_Retd(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
+    (void)fi;  /* the dispatch signature passes it; RETD has no operands */
     /* Simply restore PC from L register */
     cpu->PC = cpu->L;
 

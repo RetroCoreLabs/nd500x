@@ -81,7 +81,11 @@ static void domain_info_from_path(Nd500StagedDom* staged, const char* path, MonD
     char* dot = strrchr(fname, '.');
     if (dot) *dot = '\0';
     char* up = strrchr(tmp, '/');
-    snprintf(owner, sizeof owner, "%s", up ? up + 1 : tmp);
+    const char* user = up ? up + 1 : tmp;
+    /* A folder name that does not fit is not a SINTRAN user name: no owner, as for a
+     * path with no folder at all, rather than a cut-off name. */
+    if (strlen(user) >= sizeof owner) { memset(info, 0, sizeof *info); return; }
+    memcpy(owner, user, strlen(user) + 1);
     nd500_run_domain_info_of(staged, owner, fname, 0, info);
 }
 

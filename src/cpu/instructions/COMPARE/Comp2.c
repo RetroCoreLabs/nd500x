@@ -202,6 +202,9 @@ void nd500_instr_Comp2(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         /* BI COMPARE sign = BYTE sign of the raw single-bit diff op1-op2 (microword COMP2_BI
          * @003241 subtracts TYP,BY): -1 -> byte 0xFF -> S=1=(op1<op2); +1 -> 0x01 -> S=0. */
         case ND500_DTYPE_BIT:       sign_bit = (result & 0x80) != 0; break;
+        default:
+            /* Unreachable: FLOAT and DOUBLEWORD took the float branch above and returned. */
+            abort();
     }
 
     /* S = sign_bit XOR overflow (like C# line 74) */

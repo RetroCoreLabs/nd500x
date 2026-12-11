@@ -634,7 +634,7 @@ int main(int argc, char** argv) {
                 }
             }
             if (!found && instr_count_num < 100) {
-                strncpy(instr_counts[instr_count_num].prefix, instr, 31);
+                snprintf(instr_counts[instr_count_num].prefix, sizeof instr_counts[instr_count_num].prefix, "%s", instr);
                 instr_counts[instr_count_num].count = 1;
                 instr_count_num++;
             }
@@ -969,8 +969,8 @@ static int run_single_test(Nd500Machine* m, cJSON* test, int test_num, int total
             const Nd500TrapState* trap = nd500_trap_get_state();
             trap_occurred = 1;
             /* Copy strings before clearing - trap_clear zeros the global state */
-            strncpy(actual_trap_type, trap->trap_name, sizeof(actual_trap_type) - 1);
-            strncpy(actual_trap_desc, trap->trap_description, sizeof(actual_trap_desc) - 1);
+            snprintf(actual_trap_type, sizeof actual_trap_type, "%s", trap->trap_name);
+            snprintf(actual_trap_desc, sizeof actual_trap_desc, "%s", trap->trap_description);
             trap_pc = trap->trap_pc;
             actual_trap_bits = trap->trap_condition;
             nd500_trap_clear();

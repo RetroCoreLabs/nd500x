@@ -220,31 +220,6 @@ static void str_upper(char* s) {
     for (; *s; s++) *s = (char)toupper((unsigned char)*s);
 }
 
-/* True if abbrev matches command name under the hyphen-word prefix rule. */
-static int cmd_matches(const char* abbrev, const char* name) {
-    /* Walk both as sequences of '-'-separated words; every abbrev word must be a
-     * (non-empty) prefix of the corresponding name word; abbrev may have fewer
-     * words than the name but not more. */
-    const char* a = abbrev;
-    const char* c = name;
-    for (;;) {
-        /* match one word */
-        if (!*a) return 0;                 /* empty abbrev word -> no match */
-        while (*a && *a != '-' && *c && *c != '-') {
-            if (toupper((unsigned char)*a) != toupper((unsigned char)*c)) return 0;
-            a++; c++;
-        }
-        if (*a && *a != '-') return 0;     /* abbrev word longer than name word */
-        /* advance c to end of its word */
-        while (*c && *c != '-') c++;
-        /* end of abbrev? then it matched a prefix of the words so far */
-        if (!*a) return 1;
-        /* both must have a following '-' word */
-        if (*a == '-' && *c == '-') { a++; c++; continue; }
-        return 0;
-    }
-}
-
 /* -------------------------------------------------------------- DOM runner */
 
 /* Resolve NAME to <root>/<user>/<NAME>.DOM. Returns:
@@ -642,17 +617,6 @@ static void cmd_exit(int argc, char** argv) {
     g_running = 0;
 }
 
-/* Convert a host basename NAME.TYPE to the SINTRAN spelling NAME:TYPE.
- * SINTRAN separates a file's name from its type with a colon; the host
- * filesystem uses a dot. Only the LAST dot is the type separator (SINTRAN
- * names themselves may contain '-' but not '.'). Names with no dot are
- * copied unchanged. */
-static void host_to_sintran_name(const char* host, char* out, size_t n) {
-    snprintf(out, n, "%s", host);
-    char* dot = strrchr(out, '.');
-    if (dot) *dot = ':';
-}
-
 /* The console of a command ndmonlib carries out from the shell: its bytes go to the shell's
  * own output (the telnet client's, or stdout) as they are (SINTRAN's CR LF line ends). */
 static void sh_cmd_put(void* c, int ch) {
@@ -664,7 +628,7 @@ static void sh_cmd_put(void* c, int ch) {
         fputc(ch, stdout);
     }
 }
-static ConsoleIO g_cmd_console = { NULL, sh_cmd_put, NULL, NULL, NULL, NULL, NULL };
+static ConsoleIO g_cmd_console = { .write_char = sh_cmd_put };
 
 #ifdef HAVE_READLINE
 /* readline calls this ten times a second while it waits: a hang-up that comes just before the

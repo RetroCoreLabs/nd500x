@@ -7,6 +7,7 @@
  * See LICENSE in the repository root for the full text.
  */
 
+#include <stdlib.h>
 #include "cpu_protos.h"
 #include "instructions_protos.h"
 #include "machine_protos.h"
@@ -213,6 +214,9 @@ void nd500_instr_Mulad(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         case ND500_DTYPE_WORD:
             signBit = ((maskedResult & 0x80000000) != 0);
             break;
+        default:
+            /* Unreachable: the data-type switch above trapped and returned for every other type. */
+            abort();
     }
 
     if (signBit) {

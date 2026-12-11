@@ -1007,9 +1007,19 @@ int ndlib_staged_load_old(Nd500StagedDom* d, const char* desc_path, const char* 
         char seg_dir[512];
         olddom_dirname(ppath[0] ? ppath : dpath, seg_dir, sizeof seg_dir);
         const char* slash = strrchr(seg_dir, '/');
-        snprintf(d->old_segment_name, sizeof d->old_segment_name, "%s", bare);
-        snprintf(d->old_segment_owner, sizeof d->old_segment_owner, "%s", slash ? slash + 1 : seg_dir);
-        d->old_segment_set = 1;
+        const char* owner = slash ? slash + 1 : seg_dir;
+        size_t bare_len = strlen(bare);
+        size_t owner_len = strlen(owner);
+        /* A name or folder that does not fit the fields is not a SINTRAN segment or
+         * user name: leave the old segment unset (421B then has no name to give)
+         * rather than give a cut-off name. */
+        if (bare_len < sizeof d->old_segment_name && owner_len < sizeof d->old_segment_owner) {
+            memcpy(d->old_segment_name, bare, bare_len + 1);
+            memcpy(d->old_segment_owner, owner, owner_len + 1);
+            d->old_segment_set = 1;
+        } else {
+            nd500_log("OLD-FORMAT Load: segment name or folder too long for the 421B name, not set\n");
+        }
     }
 
     nd500_log("OLD-FORMAT Load: %s from %s: PSEG seg %d %u bytes, DSEG seg %d %u bytes, "

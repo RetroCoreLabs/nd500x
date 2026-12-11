@@ -84,10 +84,8 @@ void nd500_domain_free(Nd500Cpu* cpu, uint8_t domain) {
         return;
     }
 
-    if (domain >= MAX_DOMAINS) {
-        fprintf(stderr, "ND-500: Invalid domain number: %d\n", domain);
-        return;
-    }
+    /* domain is 8-bit and MAX_DOMAINS is 256, so every value 1..255 is a valid number. */
+    _Static_assert(MAX_DOMAINS == 256, "an 8-bit domain number covers every domain");
 
     cpu->domains_in_use[domain] = 0;
     if (!nd500_quiet) printf("ND-500: Freed domain %d\n", domain);

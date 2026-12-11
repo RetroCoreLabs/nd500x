@@ -38,7 +38,7 @@ void bp_mgr_init(BreakpointManager* mgr) {
  * must not change what the program is seen to print. The tables of bp_list and wp_list
  * are the answer of a REPL command and stay on stdout. */
 int bp_add(BreakpointManager* mgr, uint32_t address, bool one_shot) {
-    if (!mgr || mgr->bp_count >= MAX_BREAKPOINTS) return -1;
+    if (!mgr || mgr->bp_count >= ND500_MAX_BREAKPOINTS) return -1;
 
     int id = mgr->bp_count;
     Breakpoint* bp = &mgr->breakpoints[id];
@@ -57,7 +57,7 @@ int bp_add(BreakpointManager* mgr, uint32_t address, bool one_shot) {
 
 int bp_add_conditional(BreakpointManager* mgr, struct Nd500Cpu* cpu, uint32_t address,
                        const char* condition, bool one_shot) {
-    if (!mgr || mgr->bp_count >= MAX_BREAKPOINTS || !condition) return -1;
+    if (!mgr || mgr->bp_count >= ND500_MAX_BREAKPOINTS || !condition) return -1;
     if (strlen(condition) >= sizeof(mgr->breakpoints[0].condition)) return -2;
 
     /* Refuse a condition that does not evaluate now: it never would */

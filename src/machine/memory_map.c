@@ -251,9 +251,6 @@ static const char* nd500_dbg_memory_map_json_filtered(Nd500Machine* m, int filte
         }
 
         /* Add block */
-        const char* mode_str = (pst.index_mode == PS_AZI) ? "AZI" :
-                               (pst.index_mode == PS_ASI) ? "ASI" : "ADI";
-
         add_block(phys_start, phys_end, found_domain, found_segment, virtual_start,
                   psn, pst.index_mode, writable, public);
     }

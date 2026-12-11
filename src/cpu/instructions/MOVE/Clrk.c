@@ -41,6 +41,7 @@
  * Ported from (not authoritative): RetroCore/Emulated.HW/ND/CPU/ND500/Instructions/MOVE/Clrk.cs
  */
 void nd500_instr_Clrk(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
+    (void)fi;  /* the dispatch signature passes it; CLRK has no operands */
     // Clear K flag in status register
     cpu->ST1 &= ~ND500_FLAG_K;
 }

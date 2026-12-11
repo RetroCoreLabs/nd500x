@@ -419,7 +419,7 @@ bool nd500_cpu_step(Nd500Cpu* cpu) {
      * that PC, log PC/CED/B for the following instructions - shows exactly
      * where the kernel handler goes and where it resumes. */
     {
-        extern _Atomic unsigned long g_ptdbg_target, g_ptdbg_count;
+        extern _Atomic unsigned long g_ptdbg_count;
         if (g_ptdbg_count) {
             g_ptdbg_count--;
             fprintf(stderr, "[PTDBG] PC=0x%08X CED=%u CAD=%u B=0x%08X inTrap=%d\n",

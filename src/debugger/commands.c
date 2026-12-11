@@ -399,6 +399,8 @@ static void dump_line(CmdContext* ctx, uint32_t line_addr, const uint8_t* bytes,
 /* ======================================================= */
 
 static int cmd_help(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)m;  /* shared handler signature; not used here */
+    (void)args;  /* shared handler signature; not used here */
     output(ctx, "Commands:");
     output(ctx, "  help                        Show this help");
     output(ctx, "  m [addr [len]]              Hex dump memory - data space (default addr=PC, len=100)");
@@ -585,6 +587,7 @@ static int cmd_mem_phys(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_dis(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)ctx;  /* shared handler signature; not used here */
     uint32_t pc = m && m->cpu ? m->cpu->PC : 0;
     char* a1 = args ? strtok(args, " \t\r\n") : NULL;
     char* a2 = a1 ? strtok(NULL, " \t\r\n") : NULL;
@@ -599,6 +602,7 @@ static int cmd_dis(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_show(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)m;  /* shared handler signature; not used here */
     char* sub = args ? strtok(args, " \t\r\n") : NULL;
     if (!sub) {
         error(ctx, "usage: show ea [on|off]");
@@ -868,6 +872,7 @@ static int cmd_step(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_regs(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)args;  /* shared handler signature; not used here */
     if (!m->cpu) {
         error(ctx, "no cpu linked");
         return -1;
@@ -1232,6 +1237,7 @@ static int cmd_load_dseg(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_loadmap(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)m;  /* shared handler signature; not used here */
     /* Parse file path argument */
     char* filepath = args ? strtok(args, " \t\r\n") : NULL;
     if (!filepath) {
@@ -1251,6 +1257,7 @@ static int cmd_loadmap(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_loadsrc(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)m;  /* shared handler signature; not used here */
     /* Parse file path argument */
     char* filepath = args ? strtok(args, " \t\r\n") : NULL;
     if (!filepath) {
@@ -1609,6 +1616,7 @@ static int cmd_loaddom(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_run(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)args;  /* shared handler signature; not used here */
     nd500_dbg_run(m);
     output(ctx, "running...");
     return 0;
@@ -1629,6 +1637,7 @@ static int cmd_stop(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_continue(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)args;  /* shared handler signature; not used here */
     if (!m->cpu) {
         error(ctx, "no cpu linked");
         return -1;
@@ -1656,6 +1665,9 @@ static int cmd_status(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_symb(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)m;  /* shared handler signature; not used here */
+    (void)ctx;  /* shared handler signature; not used here */
+    (void)args;  /* shared handler signature; not used here */
     /* TODO: Implement callback-based symbol listing */
     ndlib_symbols_list_all();
     return 0;
@@ -1741,6 +1753,7 @@ static uint32_t calculate_segment_size(Nd500Machine* m, Nd500Cpu* cpu, uint16_t 
 }
 
 static int cmd_segments(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)args;  /* shared handler signature; not used here */
     if (!m || !m->cpu) {
         error(ctx, "no cpu linked");
         return -1;
@@ -2021,6 +2034,7 @@ static int cmd_list(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_profile(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)m;  /* shared handler signature; not used here */
     char* subcmd = args ? strtok(args, " \t\r\n") : NULL;
     if (!subcmd || strcmp(subcmd, "show") == 0) {
         nd500_dbg_show_profile();
@@ -2034,6 +2048,9 @@ static int cmd_profile(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_backtrace(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)m;  /* shared handler signature; not used here */
+    (void)ctx;  /* shared handler signature; not used here */
+    (void)args;  /* shared handler signature; not used here */
     nd500_dbg_show_backtrace();
     return 0;
 }
@@ -2190,6 +2207,8 @@ static int cmd_wp(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_clear_traps(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)m;  /* shared handler signature; not used here */
+    (void)args;  /* shared handler signature; not used here */
     nd500_dbg_clear_traps();
     output(ctx, "Traps cleared");
     return 0;
@@ -2277,7 +2296,6 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
         /* Calculate number of pages needed (each page is 2KB) */
         uint32_t size = end_addr - start_addr + 1;
         uint32_t num_pages = (size + NBPG - 1) / NBPG;  /* Round up */
-        uint32_t start_pfn = start_addr >> PGSHIFT;
 
         output(ctx, "Identity mapping %s-%s (%s%s%s)",
             rx((uint32_t)(start_addr)), rx((uint32_t)(end_addr)),
@@ -2509,6 +2527,7 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_showmmu(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)args;  /* shared handler signature; not used here */
     if (!m || !m->cpu) {
         error(ctx, "no cpu linked");
         return -1;
@@ -2974,6 +2993,7 @@ static int cmd_mmusetup(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_listpst(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)args;  /* shared handler signature; not used here */
     if (!m || !m->cpu) {
         error(ctx, "no cpu linked");
         return -1;
@@ -3024,6 +3044,7 @@ static int cmd_listpst(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_listpcb(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)args;  /* shared handler signature; not used here */
     if (!m || !m->cpu) {
         error(ctx, "no cpu linked");
         return -1;
@@ -3379,6 +3400,7 @@ static void mon_list_callback(const MonRegistryEntry* entry, void* user_data) {
 }
 
 static int cmd_mon(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)m;  /* shared handler signature; not used here */
     char* sub = args ? strtok(args, " \t\r\n") : NULL;
 
     if (!sub) {
@@ -3624,6 +3646,8 @@ static int cmd_mon(Nd500Machine* m, CmdContext* ctx, char* args) {
 }
 
 static int cmd_quit(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)m;  /* shared handler signature; not used here */
+    (void)args;  /* shared handler signature; not used here */
     output(ctx, "quitting...");
     return 1; /* Return 1 to signal quit */
 }
@@ -3803,8 +3827,8 @@ static int cmd_domain(Nd500Machine* m, CmdContext* ctx, char* args) {
         any_loaded = 1;
 
         const char* status = "";
-        if (i == cpu->CED) status = " [executing]";
-        else if (i == cpu->CAD && cpu->CAD != cpu->CED) status = " [alt]";
+        if ((uint32_t)i == cpu->CED) status = " [executing]";  /* i is 0..MAX_DOMAINS-1 */
+        else if ((uint32_t)i == cpu->CAD && cpu->CAD != cpu->CED) status = " [alt]";
 
         output(ctx, "  %3d  %-16s  Entry: %s  Segs: %d%s",
                i, ndlib_loaded_domains[i].domain_name,
@@ -3850,6 +3874,7 @@ static uint32_t read_virtual_word(Nd500Machine* m, uint32_t vaddr, int* ok) {
 }
 
 static int cmd_heap(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)args;  /* shared handler signature; not used here */
     if (!m || !m->cpu) {
         error(ctx, "HEAP: ND-500 CPU required");
         return -1;
@@ -3937,6 +3962,7 @@ static int cmd_heap(Nd500Machine* m, CmdContext* ctx, char* args) {
  *   B+20+ ARGn    Argument addresses
  * =========================================================================== */
 static int cmd_stackframe(Nd500Machine* m, CmdContext* ctx, char* args) {
+    (void)args;  /* shared handler signature; not used here */
     if (!m || !m->cpu) {
         error(ctx, "STACKFRAME: ND-500 CPU required");
         return -1;
