@@ -96,13 +96,20 @@ static void domain_info_from_path(Nd500StagedDom* staged, const char* path, MonD
  * name, or the domain's own folder and then SYSTEM's (inference: the order SINTRAN uses was not
  * measured). nd500x does not place a free segment, so a domain whose segment is there is refused
  * by name. 0 nothing linked, -2 with why[] set. */
+/* The file part of a host path: the texts a user sees name the file, never the host folder that
+ * holds it (sintranx BUGS S76). */
+static const char* file_part(const char* path) {
+    const char* slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
+
 static int check_linked_segments(Nd500StagedDom* staged, const char* path, char* why, size_t whyn) {
     for (int s = 0; s < 32; s++) {
         char name[128];
         const int r = ndlib_staged_linked_segment(staged, s, name, sizeof name);
         if (r == 0) continue;
         if (r < 0) {
-            snprintf(why, whyn, "%s: segment %d links a free segment whose name cannot be read", path, s);
+            snprintf(why, whyn, "%s: segment %d links a free segment whose name cannot be read", file_part(path), s);
             return -2;
         }
         char dir[1024], user[64] = "", file[128];
@@ -123,7 +130,7 @@ static int check_linked_segments(Nd500StagedDom* staged, const char* path, char*
         snprintf(own, sizeof own, "%s/%s", dir, file);
         snprintf(other, sizeof other, "%s/../%s/%s", dir, user[0] ? user : "SYSTEM", file);
         if ((!user[0] && access(own, F_OK) == 0) || access(other, F_OK) == 0) {
-            snprintf(why, whyn, "%s links the free segment %s, which nd500x does not place", path, name);
+            snprintf(why, whyn, "%s links the free segment %s, which nd500x does not place", file_part(path), name);
             return -2;
         }
         snprintf(why, whyn, "\"%s\"\nFREE SEGMENT NOT FOUND", name);
@@ -138,8 +145,8 @@ int nd500_run_stage_dom(const char* path, MonDomainInfo* info, char* why, size_t
 
 int nd500_run_stage_dom_to(Nd500StagedDom* staged, const char* path, MonDomainInfo* info, char* why,
                            size_t whyn) {
-    if (ndlib_staged_load_header(staged, path) != 0) { snprintf(why, whyn, "DOM load failed: %s", path); return -2; }
-    if (ndlib_staged_load_segments(staged) != 0) { snprintf(why, whyn, "DOM segment load failed: %s", path); return -2; }
+    if (ndlib_staged_load_header(staged, path) != 0) { snprintf(why, whyn, "DOM load failed: %s", file_part(path)); return -2; }
+    if (ndlib_staged_load_segments(staged) != 0) { snprintf(why, whyn, "DOM segment load failed: %s", file_part(path)); return -2; }
     if (check_linked_segments(staged, path, why, whyn) != 0) return -2;
     domain_info_from_path(staged, path, info);
     return 1;

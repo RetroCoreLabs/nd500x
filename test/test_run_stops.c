@@ -168,6 +168,21 @@ int main(void) {
     rc = nd500_run_stage_dom(path, &info, why, sizeof why);
     snprintf(what, sizeof what, "one that is there is refused by name (%d, \"%s\")", rc, why);
     check(rc == -2 && strstr(why, "(U)THERE:SEG, which nd500x does not place") != NULL, what);
+    /* sintranx BUGS S76: a refusal names the file, never the host folder it is in. */
+    snprintf(what, sizeof what, "that text names the file only (\"%s\")", why);
+    check(strncmp(why, "LINKS2.DOM links", 16) == 0 && strstr(why, root) == NULL, what);
+
+    snprintf(path, sizeof path, "%s/NONE.DOM", dir);
+    rc = nd500_run_stage_dom(path, &info, why, sizeof why);
+    snprintf(what, sizeof what, "a domain that is not there names the file only (%d, \"%s\")", rc, why);
+    check(rc == -2 && strcmp(why, "DOM load failed: NONE.DOM") == 0, what);
+
+    static const uint8_t short_dom[4] = { 0, 0, 0, 0 };
+    write_file(dir, "SHORT.DOM", short_dom, sizeof short_dom);
+    snprintf(path, sizeof path, "%s/SHORT.DOM", dir);
+    rc = nd500_run_stage_dom(path, &info, why, sizeof why);
+    snprintf(what, sizeof what, "a domain that cannot be read names the file only (%d, \"%s\")", rc, why);
+    check(rc == -2 && strstr(why, "SHORT.DOM") != NULL && strstr(why, root) == NULL, what);
     ndlib_close_dom();
 
     nd500_run_machine_stop(&g_machine, &g_cpu);
