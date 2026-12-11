@@ -99,6 +99,19 @@ typedef struct Nd500RunRequest {
 
 #define ND500_RUN_STOP_DUMP 2   /* a value of *stop_flag */
 
+/* What ended an ND500_RUN_ABORTED run (Nd500RunResult.abort). The host prints a different text
+ * for each: SINTRAN prints ` *** N500 USER BREAK AT:  <segment> <address>B ***` for an ESCAPE
+ * (sintranx PLAN H20, measured on lane 2), and nothing of the kind for a stop from the host. */
+typedef enum Nd500RunAbort {
+    ND500_RUN_ABORT_NONE = 0,      /* the run did not end as ABORTED */
+    ND500_RUN_ABORT_ESCAPE,        /* ESCAPE while the program ran (the console poll) */
+    ND500_RUN_ABORT_ESCAPE_INPUT,  /* ESCAPE while it waited for a line from the terminal */
+    ND500_RUN_ABORT_STOP_FLAG,     /* the caller's stop_flag */
+    ND500_RUN_ABORT_DEBUGGER,      /* a debugger's pause or stop that debugger_stop ended */
+    ND500_RUN_ABORT_CALL_WAIT      /* a monitor call's own wait ended neither woken nor timed out,
+                                    * with no stop flag set */
+} Nd500RunAbort;
+
 /* What place gives and release takes back. */
 typedef struct Nd500Placed {
     void*    seg_backup;
@@ -116,6 +129,14 @@ typedef struct Nd500RunResult {
     /* The dump (ndmonlib docs/dump-files.md): name is set when one was written, why when one
      * should have been and was not; both empty when the ending makes none. */
     MonDumpResult dump;
+    /* Which kind of abort it was; ND500_RUN_ABORT_NONE for every other end. */
+    Nd500RunAbort abort;
+    /* The program counter when the run stopped (every end), the place a user break names:
+     * p_segment = P >> 27 and p_address = P & 07777777777B, the split this file's fault text
+     * also uses. For an ESCAPE while running it is where the loop was caught. */
+    uint32_t    p;
+    uint32_t    p_segment;
+    uint32_t    p_address;
 } Nd500RunResult;
 
 /* Stage the :DOM at host path `path` (<root>/<USER>/<NAME>.DOM) and fill *info.

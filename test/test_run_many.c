@@ -256,6 +256,7 @@ typedef struct Slot
     int done;
     int parked; /* it stands in debugger_stop */
     int hold_after; /* its monitor call waits after the glue, before the CPU goes on */
+    int escape;     /* 1: its console has an ESCAPE typed, not yet read */
 } Slot;
 
 static char g_descp[700], g_dir[600];
@@ -279,6 +280,15 @@ static void con_write(void *c, int ch)
 {
     (void)c;
     (void)ch;
+}
+/* The console of case_escape: one ESCAPE (033B) typed, read once. c is the Slot. */
+static int esc_peek(void *c)
+{
+    return __atomic_load_n(&((Slot *)c)->escape, __ATOMIC_ACQUIRE) ? 033 : -1;
+}
+static int esc_read(void *c)
+{
+    return __atomic_exchange_n(&((Slot *)c)->escape, 0, __ATOMIC_ACQ_REL) ? 033 : -1;
 }
 
 typedef struct GlueCall
@@ -780,8 +790,39 @@ static void case_same_second(void)
         mon_wait_stop(&s[i]->stop, 1);
         pthread_join(s[i]->thread, NULL);
         check(s[i]->end == ND500_RUN_ABORTED, "the stop flag ends it");
+        check(s[i]->res.abort == ND500_RUN_ABORT_STOP_FLAG, "the result says it was the stop flag");
+        /* LOOP is one jump to itself: P is where it was placed to start */
+        (void)snprintf(what, sizeof what, "P is the loop's own address (P %08X, start %08X, %u %o)",
+                       (unsigned)s[i]->res.p, (unsigned)s[i]->placed.start,
+                       (unsigned)s[i]->res.p_segment, (unsigned)s[i]->res.p_address);
+        check(s[i]->res.p == s[i]->placed.start && s[i]->res.p_segment == (s[i]->placed.start >> 27) &&
+                  s[i]->res.p_address == (s[i]->placed.start & 0x07FFFFFFu),
+              what);
         slot_free(s[i]);
     }
+}
+
+/* ESCAPE typed while LOOP computes: the run ends ABORTED, the result says ESCAPE while running
+ * and gives P (sintranx prints ` *** N500 USER BREAK AT:  <segment> <address>B ***` from it). */
+static void case_escape(void)
+{
+    char what[200];
+    Slot *s = slot_new();
+    s->console.context = s;
+    s->console.peek_char = esc_peek;
+    s->console.read_char = esc_read;
+    check(slot_place(s, "LOOP"), "the program is placed");
+    __atomic_store_n(&s->escape, 1, __ATOMIC_RELEASE);
+    slot_thread(s);
+    check(slot_wait_done(s, 30), "ESCAPE ends the loop");
+    pthread_join(s->thread, NULL);
+    (void)snprintf(what, sizeof what, "ABORTED by ESCAPE while running (end %d, abort %d)", (int)s->end,
+                   (int)s->res.abort);
+    check(s->end == ND500_RUN_ABORTED && s->res.abort == ND500_RUN_ABORT_ESCAPE, what);
+    (void)snprintf(what, sizeof what, "P is the loop's address (P %08X, start %08X)", (unsigned)s->res.p,
+                   (unsigned)s->placed.start);
+    check(s->res.p == s->placed.start && s->res.p_address == (s->placed.start & 0x07FFFFFFu), what);
+    slot_free(s);
 }
 
 /* One program is held in a monitor call; the other runs to its end meanwhile. */
@@ -1083,6 +1124,7 @@ static const struct
     {"caches", case_caches},
     {"traps", case_traps},
     {"same_second", case_same_second},
+    {"escape", case_escape},
     {"held", case_held},
     {"wait_104", case_wait_104},
     {"session_end", case_session_end},

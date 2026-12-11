@@ -490,6 +490,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     uint64_t steps = 0;
     Nd500RunEnd end = ND500_RUN_FAULT;
     int decided = 0;
+    Nd500RunAbort abort_kind = ND500_RUN_ABORT_NONE;   /* which kind, when end is ABORTED */
     /* The traps of this run are this CPU's own, whatever else runs in the process. */
     Nd500TrapState* trap_before = nd500_trap_bind(&cpu->trap);
     const int trap_bound_before = cpu->trap_bound;
@@ -517,7 +518,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
             }
             if (go_on) continue;
             m->stop_reason = STOP_USER_REQUESTED;
-            end = ND500_RUN_ABORTED; decided = 1;
+            end = ND500_RUN_ABORTED; decided = 1; abort_kind = ND500_RUN_ABORT_DEBUGGER;
             break;
         }
         if (req->max_steps && steps >= req->max_steps) { end = ND500_RUN_STEP_LIMIT; decided = 1; break; }
@@ -528,7 +529,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
             if (stop_asked(req)) {
                 m->run_flag = 0;
                 m->stop_reason = STOP_USER_REQUESTED;
-                end = ND500_RUN_ABORTED; decided = 1;
+                end = ND500_RUN_ABORTED; decided = 1; abort_kind = ND500_RUN_ABORT_STOP_FLAG;
                 break;
             }
         }
@@ -540,7 +541,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
         if ((steps & 0x3FFF) == 0 && run_mon(req, run_mon_poll_break, &mon_args)) {
             m->run_flag = 0;
             m->stop_reason = STOP_USER_REQUESTED;
-            end = ND500_RUN_ABORTED; decided = 1;
+            end = ND500_RUN_ABORTED; decided = 1; abort_kind = ND500_RUN_ABORT_ESCAPE;
             break;
         }
         /* Interactive terminal read with no input: the MON call suspended the
@@ -550,9 +551,9 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
          * only on the failure branch would let the program fall out and exit. */
         if (m->stop_reason == STOP_WAIT_INPUT) {
             int held = nd500_cpu_lock_suspend(m);
-            int resume = (end_glue && end_glue->wait.pending)
-                             ? run_call_wait(req, &end_glue->wait)
-                             : run_wait_input(req, &mon_args, m->stop_data);
+            const int call_wait = end_glue && end_glue->wait.pending;
+            int resume = call_wait ? run_call_wait(req, &end_glue->wait)
+                                   : run_wait_input(req, &mon_args, m->stop_data);
             nd500_cpu_lock_resume(m, held);
             if (resume > 0) {
                 m->stop_reason = STOP_NONE;
@@ -562,6 +563,10 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
             if (resume < 0) {
                 m->stop_reason = STOP_USER_REQUESTED;
                 end = ND500_RUN_ABORTED;
+                /* -1 from the input wait without the flag is MON_FEED_ESCAPE */
+                abort_kind = stop_asked(req) ? ND500_RUN_ABORT_STOP_FLAG
+                             : call_wait     ? ND500_RUN_ABORT_CALL_WAIT
+                                             : ND500_RUN_ABORT_ESCAPE_INPUT;
             } else {
                 end = ND500_RUN_INPUT_ENDED;   /* no more input can ever arrive (EOF) */
             }
@@ -585,7 +590,9 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
                     continue;
                 }
             }
-            if (m->stop_reason == STOP_USER_REQUESTED) { end = ND500_RUN_ABORTED; decided = 1; }
+            if (m->stop_reason == STOP_USER_REQUESTED) {
+                end = ND500_RUN_ABORTED; decided = 1; abort_kind = ND500_RUN_ABORT_DEBUGGER;
+            }
             break;
         }
         if (!ok) break;
@@ -607,6 +614,10 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     res->end = end;
     res->stop_reason = (int)m->stop_reason;
     res->steps = steps;
+    res->abort = (end == ND500_RUN_ABORTED) ? abort_kind : ND500_RUN_ABORT_NONE;
+    res->p = cpu->PC;
+    res->p_segment = cpu->PC >> 27;
+    res->p_address = cpu->PC & 0x07FFFFFFu;
     if (end_glue)
         snprintf(res->text, sizeof res->text, "%s", end_glue->stop_text);
     else if (m->stop_reason == STOP_MON_HALT)
