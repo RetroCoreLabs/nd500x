@@ -159,6 +159,20 @@ if(TARGET cjson_objects)
     # the include path. Fetching it a second time would download the same
     # sources and then be skipped by the guard below anyway.
     message(STATUS "cJSON provided by the parent project - not fetching")
+    # The sources say #include <cjson/cJSON.h>. A parent that made cjson_objects through
+    # ndmonlib (sintranx, test/link_subproject) gives only the folder that holds cJSON.h,
+    # not that shape, so on a machine without a system cJSON the build failed with
+    # "cjson/cJSON.h: No such file or directory" (CI, 2026-12-11). Give the same header
+    # that shape here, from the parent's own copy.
+    get_target_property(_nd500x_cjson_dirs cjson_objects INTERFACE_INCLUDE_DIRECTORIES)
+    foreach(_d IN LISTS _nd500x_cjson_dirs)
+        if(EXISTS "${_d}/cJSON.h")
+            file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/include/cjson)
+            configure_file("${_d}/cJSON.h" ${CMAKE_BINARY_DIR}/include/cjson/cJSON.h COPYONLY)
+            include_directories(${CMAKE_BINARY_DIR}/include)
+            break()
+        endif()
+    endforeach()
 elseif(PLATFORM_WASM OR BUILD_WASM)
     include(FetchContent)
     # SOURCE_SUBDIR points at nothing on purpose - see the long note in the
