@@ -67,7 +67,8 @@ another LLM's session.)
   keep a server alive from my tool sandbox (harness reaps backgrounded procs),
   so I pursued the NC crash via a standalone in-sandbox diagnostic instead
   (test/diag_nc_writer_watch.c) and FOUND THE ROOT CAUSE without DAP - see
-  docs/NC_CRASH_0x08023EA4_ROOTCAUSE.md. When a server is up next, the one DAP
+  the NC crash investigation (closed; its fixes are in
+  docs/cpu_implementation_changes.md section 26). When a server is up next, the one DAP
   feature that would have helped most is a WRITE DATA BREAKPOINT on a specific
   heap-node byte held across a ~1.5M-instruction run; that is the next probe.
 

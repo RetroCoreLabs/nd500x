@@ -407,6 +407,10 @@ The check that the file is a fresh export is the RetroCore test
 `TestConformanceFileMatchesExport` (set `ND500X_CONFORMANCE` to this file); it fails on any
 case that differs, by position and name.
 
+What the file is, what a case can assert (registers, the byte-or-word rule for RAM
+entries, `expectedTrapBits`), the trap bit map, the coverage gate and the rules for adding
+trap cases: `docs/CONFORMANCE-CORPUS.md`.
+
 ### Test JSON Format
 
 ```json

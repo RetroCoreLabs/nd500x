@@ -1190,3 +1190,78 @@ CTE1(32) when not privileged. CTE2/MTE/TEMM (reg 33-37) are unreachable via a
 - LREGBL cannot write CTE1 in non-privileged mode; can in privileged mode.
 
 All 18 ctest targets and the 39,598-case validation suite remain green.
+
+---
+
+## 26. Fixes found while getting the ND C compiler (NC-A06) and the ND Linker to run (2026-07)
+
+Moved here from the closed investigation note of the NC crash at 0x08023EA4 (deleted
+2026-12-12). Each fix below is in the code; this section keeps the reason for it.
+
+### COMP2: compare at the datatype width (commit `2848b05`)
+
+`h comp2 r1.35,$-1` at 0x08029839 in NC, with the halfword at `R1+0x23` = 0xFFFF and the
+constant -1, must give EQUAL (the next `if><go` must not branch). `Comp2.c` read both
+operands into 64 bits and tested the full 64-bit difference: the memory halfword came in
+zero-extended (0x0000FFFF), the constant sign-extended (0xFFFFFFFFFFFFFFFF), so the
+difference was not 0 and Z was cleared. Fix: mask both operands and the result to the
+datatype width before Z/C/S are worked out (COMP2 compares two operands OF THE DATATYPE,
+ND-05.009.4). Found as the first divergence between nd500x and the C# emulator on the same
+NC run (instruction 1610), with `test/diag_nc_pctrace.c` and `test/diag_nc_checkpoints.c`.
+
+### SCOMP: S on a byte difference (2026-07-14, commit `4247619`)
+
+NC finds the C keywords (`auto` .. `while`) by a binary search over a sorted table of
+8-byte entries at 0x0800A378 (token codes at 0x0800A45C), with SCOMP and `if>=go`/`if=go`
+(lookup code 0x0800E70A-0x0800E767). With S the wrong way round on a byte difference the
+search walked the wrong half, and every type and storage keyword (`int`, `char`, ...) was
+read as a plain name: `int x;` gave "error in SIMPLE_DECLARATOR". The manual (section
+14.10, ND-05.009.4) and COMP/COMP2/PCOMP all give S=1 when source-1 < source-2. The code
+(`set S when string1_less`) follows that. Note: the comment table near the top of
+`src/cpu/instructions/COMPARE/Scomp.c` still says "K=1, S=1: greater byte in source-1",
+which is the opposite of the code; not changed here (documentation only).
+
+### SCOPA is string compare with pad, not a copy (2026-07-14)
+
+Opcode 0xFDBE (176676B), section 14.12 of ND-05.009.4: SCOPA compares two strings, the
+shorter one padded with the pad byte; the THIRD operand is the pad byte VALUE. The old
+`Scopa.c` treated it as a copy with a translation table and read a descriptor from the
+third operand's address. The ND Linker starts with `by scopa b.x,b.y,$0`, so the constant
+`$0` was used as address 0: protection violation at linker instruction 9432. In the same
+round SSPAR (176664B, section 14.19) was found to be String Set PARity (second operand a
+mode value 0-3: clear, set, even, odd parity in bit 7), not a reverse span.
+
+### MON 54B MDLFI reads the file name as a descriptor (ndmonlib, 2026-07-26)
+
+ND-500 passes file names as descriptors (length, address), as 50B OPEN reads them.
+`mon_54B_DeleteFile.c` read raw inline bytes and got an empty name, so every scratch-file
+delete NC makes at the end failed ("Empty filename" at exit). It now reads a descriptor
+first and falls back to the raw reader. nd500x-monitor only; the C# side runs the real
+SINTRAN 54B.
+
+### The `jumpg` to PC=0 crash (commit `4eae46a`)
+
+NC's code generation jumped to PC=0 after `951237d` (DOM loader: growable DATA segments,
+PS_ADI). Bisected to that commit; fixed by `4eae46a`, which puts the DATA of segments 0
+and 1 back to PS_ASI plus reserve. After it the NC run
+`LOGIN GUEST;;CREATE-FILE B:LIST;;CREATE-FILE BOUT:NRF;;NC-A06;;CHECK B,B,B;;GENERATE-CODE B,BOUT;;EXIT`
+ends with a clean MON 0B at 2,375,199 instructions.
+
+### The tool: `test/diag_nc_writer_watch.c`
+
+A standalone program linked against the built static libraries. It runs the real NC
+compiler (nc-a06.dom) with a typed command (e.g. `COMPILE A,A,A\r`) from
+`build/nc_sandbox`, and records the CPU registers and memory at chosen PCs without
+changing the run (a probe read clears any trap it raises). Build and run:
+
+```
+gcc -O2 -o build/bin/diag_nc_writer_watch test/diag_nc_writer_watch.c \
+  -Wl,--start-group build/lib/libnd500_debugger.a build/lib/libnd500_cpu.a \
+  build/lib/libnd500_machine.a build/lib/libmon.a build/lib/libnd500_ndlib.a \
+  build/lib/libnd500_disasm.a -Wl,--end-group -lpthread -lm
+cd build/nc_sandbox && ../bin/diag_nc_writer_watch <dom> "COMPILE A,A,A\r" 2000000
+```
+
+The library names are those of 2026-07; the diag_* programs are CMake targets now
+(`make diag`), see `test/CMakeLists.txt`. Never trust a diag binary that `make` did not
+just build.

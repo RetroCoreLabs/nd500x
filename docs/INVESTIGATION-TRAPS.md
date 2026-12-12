@@ -269,3 +269,38 @@ Two consequences worth planning around:
 
   It snapshots the POOL only. The ND-100's own memory, registers and disk are
   not in it, so a question about SINTRAN's side still needs a boot.
+
+## 10. The trap path and ENTT (from the hand-over of 2026-10-05, deleted 2026-12-12)
+
+The fixes of that day (THA read from the DIT, ENTT made restartable) and how the open
+failure was closed are in `docs/CURRENT-PLAN.md`. What only the hand-over held:
+
+- **Abort flag versus unwind.** The C# CPU throws `Nd500InstructionAbortException` and
+  catches it in `CpuND500.Execute.cs` (`UnwindOnAbortedAccess`, default true), so it is
+  safe after a failed access by construction. nd500x has no unwind: every access site
+  needs `if (nd500_trap_occurred() || cpu->instr_aborted) return;`. Both set the flag in
+  one place, for non-ignorable traps only, and clear it at the top of each step.
+- **Defects found by comparing the CALL/ENT/RET family with the C#, all fixed in
+  `952441d` / `53d9008`:** `nd500_load_string_descriptor` returned true always (27 STRING
+  checks were dead code); `CALL/Call.c` and `CALL/Callg.c` wrote up to
+  `ND500_MAX_OPERANDS` (258) entries into `pending_call_arg_addresses[256]` (now
+  `TRAP_SEQ_MAXARG`); `CALL/Entm.c` stored TOS between its guards (moved below the last
+  guard beside B and L); `BRANCH/{Loop,Loopd,Loopi}.c` could still set the branch PC after
+  a faulted index write-back; `cpu_instr.c` `mmu_read8/16/32` had no abort check after the
+  translate.
+- **Seen and left, each needs its own evidence:** flags set after a faulted destination
+  store (eight instruction classes); raw translate-then-access outside
+  `src/cpu/instructions/` (`nd500_fecall.c`, `nd500_mon_sintran.c`, `nd500_ndix_boot.c`,
+  the trap-vector fetch in `cpu.c`, the debugger paths); `SYSTEM/Swap.c` can leave a
+  swap half done (the C# relies on its unwind); nd500x has no one-fault-per-instruction
+  suppression like `CpuND500.MMU.cs`, so one instruction can fault many times.
+- **Traps of that session:** a pool snapshot decodes only against its own run (physical
+  placement changes per run, e.g. `pa = 0x74800 + logical` in one, `0x7F7800` in the
+  next) - `ND500X_VWATCH=<hex>[:<len>]` logs PC, virtual and physical address together
+  for this reason; `MFBUS_PCDUMP` samples the PC at stop time and does not trace, so no
+  report for an address does not mean it never ran; watch the address the instruction
+  computes (`b.0x18` with B=0x1C is 0x34), not the one in the source text; a trap must be
+  offered to the trap sink (which records it) before `nd500_stop_on_trap`, in
+  `raise_trap`'s order - skipping the sink cut a run from 319 parks to 68; the sink
+  returns 0 by design, so "declined" is not "absent"; the DIT holds ITH - a copy carried by
+  the bridge overwrote it with a stale value and was removed.

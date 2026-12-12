@@ -206,7 +206,7 @@ abbreviation - in the current user's `DESCRIPTION-FILE:DESC`, then in
 enable and segment number, and the two files are loaded whole as the segment
 images. The segment files are looked for at the `(directory:user)` the DESC
 names, then in the DESC's own directory, then under SYSTEM. Detail and the
-byte-level evidence: `docs/SYNC-OLD-FORMAT-DOMAIN-LOADER.md`.
+byte-level evidence: `docs/SYNC-BACKLOG.md`, section "Row 35: old-format domains".
 
 Worked example (LED editor): the pair `LED-B03.PSEG`/`LED-B03.DSEG` sits under
 `SYSTEM`; copy the LED description file (`$ND500_TESTDATA/LED/x/description-file.desc`)
@@ -270,14 +270,18 @@ invocations, not one combined file.
 - `ND500X_HEAPDBG=1` - C-runtime heap (GETB/FREEB) trace: allocations, frees, and STO/exhaustion.
 - `ND500X_CARVE_BOUT=1` - dump the ND-500 frame chain at object WFILEs (BOUT-empty investigation).
 
-### Known cosmetic limitation
+### The NC-A06 stack-overflow trap after a compile (settled)
 
-After a successful C compile, NC-A06 exits with a heap-exhaustion trap
-(`No trap handler at THA[27]` / "stack overflow") because it is a vendor DOM that
-lacks the C-runtime heap-grow handler our linked programs have. The `:NRF` is fully
-written before this and the process exits, so compile/link/run all work; the message
-is cosmetic. Full analysis + why the emulator-side fix was reverted: UPDATE 76/76a-c
-in `docs/NC_CRASH_0x08023EA4_ROOTCAUSE.md`.
+NC-A06 used to end a successful compile with `No trap handler at THA[27]` ("stack
+overflow", GETB finding an empty heap at PC 0x0801E100). The cause was settled later: the
+caller domain's MMU translation was lost across nested UECOM runs, fixed with
+`nd500_mmu_state_save/restore` in `shell_execute_command` (see `docs/CURRENT-PLAN.md`).
+It was not a missing monitor heap setup. Kept from the July attempts: a fallback that
+makes GETB carve a block from STAH..ENDH when the free lists are empty is wrong - ND-500
+section 3.3 leaves that to the program's trap handler, and `test/test_stack_overflow`
+test 2 checks that GETB on exhaustion sets STO and allocates nothing. Linked C programs
+(HELLO) have that handler in their C library; NC-A06 installs handlers for traps 32-41
+only.
 ## What nd500x already has (so this is mostly wiring)
 
 - Current user + FS root config with defaults: `src/libmon/mon_config.c`

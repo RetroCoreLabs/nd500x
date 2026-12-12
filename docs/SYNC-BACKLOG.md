@@ -1,7 +1,8 @@
 # C# (RetroCore) sync backlog
 
 The single ledger of nd500x changes not yet mirrored to the RetroCore C#
-emulator. The per-fix detail docs are `docs/SYNC-*.md` in this repo and the
+emulator. The per-fix detail docs are `docs/SYNC-*.md` in this repo (or a section at the end of
+this file) and the
 numbered items in the shared rolling file
 `$ND500_TESTDATA/retrocore-mon-fixes.md` (C#-bound MON/CPU notes go THERE,
 never as new docs inside the RetroCore repo).
@@ -20,9 +21,9 @@ Format: `| date | nd500x commit | what changed | detail doc / shared-file item |
 
 | Date | nd500x commit | Change | Detail | Status |
 |---|---|---|---|---|
-| (pre-2026-08-08) | various | Float arithmetic fixes | docs/SYNC-FLOAT-ARITHMETIC-FIXES.md | **done in C#, checked 2026-08-17** - the rebased codec (`ReadOperandAsIeeeFloat`/`WriteOperandFromIeeeFloat`) is used by 13 ND-500 files and every ARITHMETIC file is committed; no longer a name-level guess |
-| (pre-2026-08-08) | various | Float native bias-256 rebase | docs/SYNC-FLOAT-NATIVE-REBASE.md | **done in C#, checked 2026-08-17** - same codec, same files; the doc's "not yet committed pending regen" note is stale |
-| (pre-2026-08-08) | various | MON 257B FOPEN present in SINTRAN L | docs/SYNC-MON-257B-FOPEN-PRESENT-IN-SINTRAN-L.md | **done in C#, checked 2026-08-17** - `MON_257_FOPEN.cs` really searches file numbers 64..127 and writes FileNo/AccessCode/DevNo. Both emulators have since replaced the status-based MOINF with the SAME carved L07 MCTAB table, so the doc's step 1 (flip a status flag so MOINF reports 257B present) is superseded on BOTH sides |
+| (pre-2026-08-08) | various | Float arithmetic fixes | this file, "Float rows 23 and 24: what the detail notes held" | **done in C#, checked 2026-08-17** - the rebased codec (`ReadOperandAsIeeeFloat`/`WriteOperandFromIeeeFloat`) is used by 13 ND-500 files and every ARITHMETIC file is committed; no longer a name-level guess |
+| (pre-2026-08-08) | various | Float native bias-256 rebase | this file, "Float rows 23 and 24: what the detail notes held" | **done in C#, checked 2026-08-17** - same codec, same files; the doc's "not yet committed pending regen" note is stale |
+| (pre-2026-08-08) | various | MON 257B FOPEN present in SINTRAN L | this file, "Row 25: MON 257B FOPEN in SINTRAN L" | **done in C#, checked 2026-08-17** - `MON_257_FOPEN.cs` really searches file numbers 64..127 and writes FileNo/AccessCode/DevNo. Both emulators have since replaced the status-based MOINF with the SAME carved L07 MCTAB table, so the doc's step 1 (flip a status flag so MOINF reports 257B present) is superseded on BOTH sides |
 | (pre-2026-08-08) | various | STRING wrong-instruction fixes | docs/SYNC-STRING-WRONG-INSTRUCTION-FIXES.md | **done in C#, checked 2026-08-17** - Sscan/Sspan/Smatch/Scopt committed in `a72d1f33f` and Scpuno in `1defdb121`; that later commit also shares one descriptor-address helper, which settles the doc's OPEN VERIFICATION ITEM (effective_address vs ReadOperandValue). The doc's "DONE (subagent), uncommitted" note is stale |
 | 2026-08-08 | ndmonlib `97a2a22` + pointer bump | MON 113B CLOCK returned `tm_year % 100`; now writes the full year. **INFERRED, not proven** | shared-file item 13 | **done** - `MON_113_CLOCK.cs:100` writes `now.Year` and carries the same "INFERRED, not proven" note |
 | 2026-08-06 | `8a46aaf`, `712ba00` | SOLO/TUTTI: the 256-cycle DT timeout, DE on a non-ignorable trap inside PSD, and ignorable traps suppressed inside PSD | this file, SOLO/TUTTI section below | **done in C#** - RetroCore `13e9c0ef7`: all four rules ported (repeat-SOLO no longer traps immediately and does not restart the clock; the 256-cycle DT timeout now exists at all - `ProcessSwitchTimeoutCounter` was written in two places and read in none; DE alongside a non-ignorable trap; ignorable traps suppressed while PSD). Timeout check runs BEFORE the ignorable check, mirroring cpu.c:768. Builds clean, full ND500 suite 2090 passed / 15 failed, all 15 pre-existing Windows-absolute-path lookups (`E:\`, `D:\`) that cannot resolve from WSL |
@@ -32,7 +33,7 @@ Format: `| date | nd500x commit | what changed | detail doc / shared-file item |
 | 2026-08-17 | ndmonlib `2cddec3` + nd500x `ccaff3c` | MON 50B/43B: a sequential-write (access 0) open resets this session's max byte pointer and CLOSE truncates the host file to it, carved from the SINTRAN L file system segment (`SOFT@066123B` sets it to -1 for access 0 alone; `FCL2@070132B` stores it into object entry word 62B). Open still does NOT truncate - mode is `"r+b"`, never `"wb"`. Also: three write handlers (2B, 24B, 504B) did not maintain the length, and the exit close-all path applied no length at all | shared-file item 19 | **done and VERIFIED in C#** - RetroCore `80d107f12` on `ethernet-ii-controller-fixes`: builds with 0 errors, ND500 Sintran tests 152 passed / 0 failed. C# DID have the data-loss bug: `OpenFileTable.GetFileOpenParams` mapped access 0 to `FileMode.Create`. Now `OpenOrCreate/ReadWrite` plus a `SeqWriteLength` flag applied by the close-time `SetLength` that already served SMAX; `WriteByte` (which 2B/24B/504B all funnel through) and 120B WFILE both call the new `OpenFileTable.NoteWrite`. `CloseAllForExit` already routed through `entry.Close()`, so C# needed no separate exit-path fix. Two WSL traps found on the way, worth knowing for any future C# sync from this side: `dotnet test` cannot restore in WSL because the repo's NuGet configuration lists a Windows-only fallback folder (`C:\Program Files (x86)\Microsoft Visual Studio\Shared\NuGetPackages`), so run `dotnet vstest` against the built assembly instead; and an Access-denied writing into `obj/` is transient locking by a Windows-side build, not a permission problem - a retry cleared it |
 | 2026-08-17 | ndmonlib `7cdaff1` + nd500x `5c0d1ec` | **Regression tests** for the three bugs found today: MON 50B reporting 076B (not 056B) for a quoted create over an existing file; 2B OUTBT writes surviving the close-time truncation (a write path that forgets `mon_file_note_write` cuts its output to zero); and `mon_console_take_pushback` handing back the byte the ESCAPE poll peeked. Each proven to FAIL without its fix | this file | **both sides now** - nd500x tests run green (ctest 39/39); the C# equivalents are RetroCore `44b74908f` + `22890c6ca` and they COMPILE AND PASS from WSL - 43/43, and the truncation case was checked by putting the bug back. C# coverage: all four SOLO/TUTTI rules, the access-0 open/close truncation semantics including the segment-mapped exemption, and MON 300B/301B with the stored-address-survives-OFF assertion |
 | 2026-08-09 | n/a - corpus defect | `tutti_Default` expects IIC. TUTTI is not privileged; the expectation comes from a SYSTEM-class catch-all at `ComprehensiveSystemGenerator.cs:805` and contradicts RetroCore's own `Tutti.cs` and `TrapConditionSpec.cs:621`. Quarantined in `test_conformance.c` | `docs/SPEC-CORPUS-SOLO-TUTTI-DT-DE.md` | **fixed in C#, COMPILES** (RetroCore `e5d0bd3b5`, verified in `365959a74`): the SYSTEM catch-all now consults an explicit unprivileged set (TUTTI only - instructions.json has no privilege flag, so anything else would be a guess). **CLOSED 2026-08-17**: corpus regenerated from WSL and installed (nd500x `e7a684e`), and the set was completed to all four affected instructions - `dcc`, `pcc` and `ddirt` had the same catch-all expectation, with manual/control-store evidence that nd500x's quarantine already carried (RetroCore `672b89e0a`). `conformance_quarantine[]` is now EMPTY; test_conformance reports 40,082 passed / 0 failed / 0 quarantined |
-| 2026-09-15 | (this change, uncommitted at writing) | Monitor shell runs OLD-FORMAT domains (`:PSEG`+`:DSEG` via `DESCRIPTION-FILE:DESC`) directly: `ndlib_load_old_domain` stages them as a :DOM image; values reproduce CONVERT-DOM-A03 output byte for byte on two conversions; ENABLEINT->OTE is `<<9` / `>>23` from ONE non-zero witness | docs/SYNC-OLD-FORMAT-DOMAIN-LOADER.md | open - C# reads :DOM only |
+| 2026-09-15 | (this change, uncommitted at writing) | Monitor shell runs OLD-FORMAT domains (`:PSEG`+`:DSEG` via `DESCRIPTION-FILE:DESC`) directly: `ndlib_load_old_domain` stages them as a :DOM image; values reproduce CONVERT-DOM-A03 output byte for byte on two conversions; ENABLEINT->OTE is `<<9` / `>>23` from ONE non-zero witness | this file, "Row 35: old-format domains (:PSEG + :DSEG + DESC)" | open - C# reads :DOM only |
 | 2026-09-18 | `22e855d` | Data status bits an instruction does not name are now reset (manual 6.5.1): the Z/S helpers clear C and O; "/", ABS, IXI, MUL4, DIV4, PWCONV, WPCONV, TSET, STZ, CLEBI, SETBI, PCOMP given the missing reset; SHR keeps K; float TEST clears C. Found by the corpus flag-preset twins (RetroCore `7c0170554`) | shared-file item 22 | ported |
 | 2026-09-18 | `654d6d7` `a23301c` `486b367` `053ef24` | Microcode sweep findings, ruled on the manual and the B30 listing: DIV4 BY/H remainder zero-filled; F/D divide rounds by 7.2.7; float -0 store Z from the bit pattern, TEST -0 is Z only; SFILLN/SMOVN typed elements and Z=1 on m done, SFILL/SFILLN F/D fill from A/E:A, DR trap (new) on a start outside the string; string descriptors keep all 32 count bits. Corpus from RetroCore `d21cd2bef` | shared-file item 23 | ported |
 | 2026-09-18 | `cb233b5` `c594c1b` | Decimal instructions (chapter 17) rewritten from the manual: descriptor SGN 26-24 / SC 23-16 signed / FW 15-0 (was SC 23-18, FW 17-13), exact 31-digit arithmetic, scaling, rounding, BO keeping signed low digits, IVO on bad digits/signs and the scaling-difference restriction, DR on FW=0; 374 manual-derived vectors (RetroCore `0bad65b87`) | shared-file item 24 | ported |
@@ -248,3 +249,97 @@ trapping cases as trap cases"), and nd500x 097f181 took it over by hand (the BY1
 Mul_MulOverflow_1000_FlagsPreset negatives deleted) without drawing the sample again; every file
 from 097f181 to 0cffec9 has the same 7,517 negatives. Not done: an export made at 070472781 and at
 the commit before it, which would show the shift on its own.
+
+## Float rows 23 and 24: what the detail notes held (moved 2026-12-12)
+
+The two detail notes (float arithmetic fixes, 2026-07-19, and the native rebase) were
+deleted; both sides are done. What they held that the code does not say by itself:
+
+- The F/D forms of ADD3, SUB2, SUB3, MUL2, MUL3, MULAD, DIV2, DIV3 were silent no-ops
+  (marked `[DEFERRED]`); SET1 F/D wrote the integer 1 instead of 1.0; F/D TEST ran the
+  integer Z/S helper. Microcode places (ND-5000 MICRO-5800-A30): ADD3F 002177, ADD3D 002221,
+  SUB2F 002234, SUB3F 002241, MUL2F 002360, MULADF 002633, MULADD 002635, SET1F 000326,
+  SET1D 000330, F TEST 000252, D TEST 000253. Float status is written by `ST,SAVF`: Z, S,
+  FU/FO as they happen; C and O cleared (the manual's rule for bits an instruction does
+  not name).
+- ND-500 floats are the NATIVE bias-256 format (manual 2.5.1.4 and 2.5.3.6), not IEEE:
+  sign, 9-bit exponent biased 256, mantissa in [0.5, 1) (F 22 bits + hidden 1, D 54
+  bits); exponent field 0 = exactly zero; range about 8.6e-78 to 5.8e76. FU = the
+  exponent field would be below 1 (store zero, keep the sign, Z set); FO = above 511
+  (store the largest magnitude, keep the sign). The first fix read raw IEEE bits; it was
+  rebased to native in the shared helpers, and the old narrow IEEE converters, which also
+  disagreed between C and C# on denormals, now go through the full-range codec
+  (`nd500_native_single_to_double` and the others in `src/cpu/instruction_helpers.c`;
+  C# `ND500Float.NativeToDouble`/`FromDoubleNative`). FU/FO come from the codec's
+  exponent range, not from host `isinf` or 1e-38.
+- On FU the stored result is native zero, so Z is set together with FU (under the IEEE
+  reading it was a non-zero denormal). Only reached on the FU trap path.
+- ST bits: Z 0x20, C 0x40, S 0x80, O 0x200, DZ 0x1000, FU 0x2000, FO 0x4000, the same in
+  both emulators.
+- Trap cases that the generator now uses, with operands that can be loaded in native
+  form: ADD3 5e76 + 5e76 -> FO; SUB2/SUB3 5e76 - (-5e76) -> FO; MUL 1e40*1e40 -> FO,
+  1e-40*1e-40 -> FU; DIV 1e40/1e-40 -> FO, 1e-40/1e40 -> FU, x/0 -> DZ; MULAD with
+  1e40/1e-40 and y=0. ADD/SUB have no FU case (only fragile near-cancellation reaches it).
+
+## Row 25: MON 257B FOPEN in SINTRAN L (moved 2026-12-12)
+
+- The ND Linker's OPEN-DOMAIN, right after it makes the .DOM file, asks 312B MOINF
+  whether 257B exists. Present: it calls 257B FOPEN to get the file number of its
+  already-open message file (UE-ERMSG-EN-C:ERR) before reading a message block.
+  Absent: it opens the file again with 50B OPEN.
+- 257B IS present in SINTRAN L: the monitor-call table MCTAB (`9MCTA` at 005620B in
+  segment `044-S3IDPIT` of the L-VSX-500 carve; byte offset of entry N = 1824 + 2N)
+  has 0x928A = 0111212B at 257B (MCTAB[312B] reads 032600B = MOINF, which checks the
+  offset rule). K has 0x7278, M 0x2499; only K, L, M were checked.
+- Handler contract as the linker calls it (5 arguments): FileName and FileType string
+  descriptors in; FileNo (64..127), AccessCode (0 read, 1 write, 2 read and write) and
+  DevNo (logical device for a peripheral file, else 0) out. Found: K set, values written.
+  Not open: error 056B (NO SUCH FILE NAME), K clear, so the linker opens it itself. Access
+  mode map: 0 and 5 -> 1; 1, 3, 7 -> 0; others -> 2. (That was the contract of 2026-07.
+  The handler today, ndmonlib `src/handlers/mon_257B_OpenFileInfo.c`, also has a path
+  measured on real SINTRAN that gives 255B FILE NOT OPEN for a file that exists but is
+  not open; read the handler, not this line, for the current answer.)
+- In the sandbox of 2026-07 FOPEN answered "not open" because start-up closed the message
+  file that real SINTRAN keeps open; the linker opened it again and printed the same.
+
+## Row 35: old-format domains (:PSEG + :DSEG + DESC) (moved 2026-12-12)
+
+The nd500x shell runs a domain kept in the old form (`NAME:PSEG`, `NAME:DSEG`, `NAME:LINK`
+and an entry in the owner's `DESCRIPTION-FILE:DESC`) by staging it as a :DOM image
+(`ndlib_load_old_domain()`, `src/ndlib/ndlib_dom.c`; looked up from `stage_domain()` in
+`src/frontend/nd500x/nd500x_shell.c`, the current user's DESC first, then SYSTEM's; exact
+name only, no abbreviation). The DESC layout is `include/nd500_desc.h` (copy of
+pcc-nd500's `src/include/nd500/desc.h`). The image equals what CONVERT-DOM-A03 writes,
+checked byte for byte on two conversions:
+
+| Field | DESC (LINKAGE-LOAD-H02) | Converted .DOM |
+|---|---|---|
+| start address | STADR 0xB0000DD1 | 0xD8: 0xB0000DD1 |
+| THA | 0xB0215310 | 0xE0: 0xB0215310 |
+| segment | PSEG/DSEG use 0x00400000 (bit 22) | segment table slot 22 |
+| PROG | `.pseg` 123989 bytes (PLB 0 + PSIZE 123988 + 1) | seg 22 PROG 123989, FLA 0, ATT 0x10002000 |
+| DATA | `.dseg` 2184977 bytes (DLB 75834 + DSIZE 2109142 + 1) | seg 22 DATA 2184977, FLA 0, ATT 0xE1002000 |
+| trap enable | ENABLEINT 0x0FFE00AC | OTE1 (0xF0) 0xFC015800, OTE2 (0xEC) 0x0000001F |
+| TEMM | - | TEMM1 (0x100) 0xFFFFFA00, TEMM2 (0xFC) 0x0000001F |
+
+LED-B03 (start 0x08000004, THA 0x0806011C, bit 1 -> slot 1, ENABLEINT 0 -> OTE 0, same
+TEMM) gave the same rules. What follows from it, and nothing more:
+
+- The whole `.pseg` is the program image from offset 0, the whole `.dseg` the data image
+  from offset 0 (DLB is not an offset). Segment number = the one set bit of the use maps.
+- ENABLEINT -> OTE: every set bit moves 9 places up in the 64-bit OTE, so
+  `OTE1 = ENABLEINT << 9`, `OTE2 = ENABLEINT >> 23`. Byte check on LINKAGE-LOAD-H02:
+  bits 2, 3, 5, 7 -> OTE1 11, 12, 14, 16; 17-22 -> OTE1 26-31; 23-27 -> OTE2 0-4. ONE
+  non-zero witness only; a second domain with a non-zero ENABLEINT would confirm or refute
+  it.
+- TEMM is copied as the constant seen in both; its meaning was not worked out. Header
+  bytes 4-7 = 97, 3, 0xF8, 0.
+- Refused, not guessed: a DESC with more than one segment entry per domain (the entry's
+  segment-number field is not decoded; all 13 known DESC files have one); a segment file
+  whose size is not PLB+PSIZE+1 / DLB+DSIZE+1; a missing segment file. Segment files are
+  looked for in `<root>/<user>/`, then the DESC's own folder, then `<root>/SYSTEM/`.
+- Checked 2026-09-15: LED-B03 from a DESC ran the same 507595 instructions and screen as
+  the converted LED-NEW.DOM; LINKAGE-LOAD-H02 gave its `Nll:` prompt.
+- For the C# side: read the DESC entry with the offsets in `include/nd500_desc.h`, load
+  both files whole at offset 0 into the bitmap's segment slot, copy STADR/THA, OTE as
+  above, refuse the same cases.

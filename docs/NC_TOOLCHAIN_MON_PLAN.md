@@ -198,3 +198,79 @@ infra), consumed by BOTH the C test runner and a C# xunit harness.
   are the classic divergence point - the spec cases must pin them.
 - MON 60B N500M (ND-100<->ND-500 control) is documented in depth in
   NDInsight but not needed by NC or (apparently) the linker; out of scope.
+
+## Harness recipes kept from the closed investigations (moved 2026-12-12)
+
+Moved here from the deleted notes on the linker `LOAD` error 52 (closed 2026-08-09) and
+the CAT-500 / MON 60B carve analysis. The diag_* programs are CMake targets (`make diag`);
+delete the old binary before a rebuild when bisecting.
+
+### A full C link that works (2026-08-09)
+
+`build/bin/diag_linkdrive`, run from the `$ND500USERS` tree:
+
+```
+OPEN-DOMAIN "HTEST";;LOAD HELLO;;LOAD NC-LIB;;LOAD CAT-LIB;;
+DEFINE-ENTRY stack-space,400000,d;;DEFINE-ENTRY heap-space,400000,d;;
+REFER-ENTRY stack-space,rts_stack_size,d,d;;
+REFER-ENTRY heap-space,rts_heap_size,d,d;;CLOSE;;EXIT
+```
+
+`LOAD HELLO` prints `Program:........164B P01   Data:...........164B D01   Debug:.........262B Bytes`
+with no error code; `GUEST/HTEST.DOM` is written (6,312,200 bytes). `HELLO.C` is
+`int x; int main(){ x = 42; return x; }`; after the run 0x0800006C holds `00 00 00 2A` and
+the program ends with MON 0B after 15383 instructions. At `CLOSE` the linker runs
+`LINKER-AUTO-FORT:JOB` itself (loads `(SYSTEM)NC-LIB` and `(SYSTEM)CAT-LIB`, makes the
+DEFINE/REFER lines), so the hand-written lines above give
+`*** WARNING - Redefinition of STACK-SPACE = 400000B ignored`, which is harmless.
+
+The three faults that blocked `LOAD`, bisected: `(-677:52)` - 256B DEABF returned a name
+with no version (`B:NRF`; the manual says DEABF returns the version too), fixed by
+`177fa229`; `(0054:67)` "no current domain" - 256B DEABF returned K set on success, fixed
+by `bce9562`; `(0054:16)` "illegal control byte" - `H LOOPI:B b.0x14` was read as WORD
+and also took `b.0x16`, so the NRF record reader lost one length byte, fixed by `a3047b1`.
+
+Test objects in the sandbox (2026-08-09): `A.NRF` (from `int x;main(){ x = 1;}`, 950
+bytes) and `B.NRF` (`x = VALUE`, 42; 953 bytes) were built by the real NC-A06 + CAT-500
+and link and run. `HOUT.NRF` is 0 bytes and has no source anywhere; do not use it.
+
+### `diag_linkdrive`: running the linker with typed commands
+
+```
+cd build/link_sandbox && rm -f GUEST/A-TEST.DOM
+ND500X_PIN_CLOCK=1 ../bin/diag_linkdrive $ND500_TESTDATA/nd-linker/linker-b01.dom \
+  'OPEN-DOMAIN "A-TEST";;LOAD B:NRF;;EXIT;;'
+# stop and dump at a PC (registers each time it is reached), only after an instruction count:
+ND500X_PIN_CLOCK=1 ND500X_NOLOG=1 ND500X_BREAK_PC=0xB0040D75 ND500X_BREAK_AFTER=104184 \
+  ND500X_BREAK_DUMP_BREL=0x44 ND500X_BREAK_DUMPLEN=16 ../bin/diag_linkdrive ...
+```
+
+`;;` separates the typed lines. Two traps from the 2026-08-09 bisect: a build step that
+falls back to an existing `bin/diag_linkdrive` tests one binary against every commit -
+delete `bin/diag_linkdrive` and `lib/*.a` before each build; and the `$ND500USERS` tree
+needs code from 2026-07-19 or later (its `SYSTEM/` has `DDBTABLES-G06.VTM` and relies on
+the un-revisioned-name fallback in 50B OPEN; older code dies with "Format of found
+DDBTABLES is not supported by this VTM" before `LOAD`).
+
+### The CAT-500 prompt experiment (2026-07-15): MON 143B mode does not matter
+
+Question: does CAT-500 (`$ND500_TESTDATA/CAT5-CAT/cat-cat5-b06.dom`) print `Cat-500:` and
+wait on 503B only because 143B RSIO says "interactive"? Recipe: run the DOM standalone
+with `build/bin/diag_domload` in `build/nc_sandbox` (with `SCRATCH64.DATA` there,
+`ND500X_PIN_CLOCK=1`, MON log on), once as it is (mode 0) and once with a temporary
+env-gated override in `mon_143B_ExecutionInfo.c` that returns mode 1 (batch); compare
+whether the 503B wait goes away. Result: no difference - in both modes the banner and
+prompt come out (504B DVOUTS at 0x0801F0C8) and a command is read (503B DVINST at
+0x0801F0F1). The override was removed. CAT-500's start-up calls in order: 11B, 114B,
+143B, 422B twice, 143B again (0x0801EF73), 41B ROBJE (0x0801EC43), 76B, 62B, 117B RFILE
+(0x0801EE8F), 73B, 504B, 2B. Typing `EXIT` ends it cleanly with 0B (0x0801E4EA). CAT-500
+is driven by a stream of command records (dispatcher at 0x0801EB04 reads the record
+pointer at 0x080232BC); NC passes it its command through 317B UECOM, which is how the C
+compile works now.
+
+MON 60B N500M (the ND-100 program's call to drive the ND-500) is not on the path of any
+program nd500x runs: nd500x emulates the ND-500 side only and answers ND-500 MON calls
+itself. The carve of it is in NDInsight (`re/mon-analysis/60B-N500M/`). Two points from
+the 317B carve that nd500x does not copy: real UECOM upper-cases the program's command
+buffer in place (nd500x works on a copy), and its mode 2 and mode 4 variants are not
+explained by the bytes.

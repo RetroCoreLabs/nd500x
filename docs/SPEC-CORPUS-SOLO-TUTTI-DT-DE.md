@@ -3,7 +3,7 @@
 **Written 2026-08-09.** For the RetroCore side to implement in
 `Emulated.Tests.ND500/Validation/Generators/`, so both emulators run the same
 cases. nd500x consumes the generated corpus; it does not author it. See
-`docs/ND500-CONFORMANCE-CORPUS-HANDOFF-2026-08-08.md`.
+`docs/CONFORMANCE-CORPUS.md`.
 
 Every expectation below is derived from the ND-5000 control store or the
 printed manual, never from either emulator. Where something could not be

@@ -159,3 +159,47 @@ The complete per-command test matrix (usage variants and results) is in
 `docs/DAP_COMMAND_TEST_MATRIX.md`. Behaviour bug
 reports from client-side sessions go to
 `docs/DAP_BUG_REPORTS.md`.
+
+## DAP on a domain started from the shell (`--monitor --dap`)
+
+Moved here 2026-12-12 from the hand-over note of 2026-08-11 (deleted).
+
+A domain typed at the `@` prompt is stepped by the shell's own run loop (today in
+`src/mon/nd500_run.c`), not by `nd500_dbg_run()`'s background `run_thread`. Three things
+make the DAP server work with it:
+
+- **The CPU lock** (`src/machine/machine.c`): `nd500_cpu_lock()`/`unlock()` is a
+  recursive mutex held by whoever advances the CPU and taken by the DAP adapter around
+  every callback that touches registers, MMU state or memory (`DAP_CMD_LOCKED` in
+  `src/debugger/dap_adapter.c`). `nd500_cpu_lock_suspend()`/`resume(n)` drop and restore
+  EVERY level this thread holds - needed because a 317B UECOM run loop sits inside the
+  outer one; releasing one level would leave a DAP read waiting for as long as the guest
+  waits at a prompt. `nd500_cpu_lock_yield()` = suspend, `sched_yield()`, resume: run
+  loops call it every 4K instructions (dropping the lock alone is not enough, the same
+  thread takes it back before the waiter runs). They suspend the lock around any wait for
+  console input. All of these are no-ops under `__EMSCRIPTEN__`.
+- **The external-driver flag**: while a shell run loop owns the CPU,
+  `nd500_cpu_set_external_driver()` is set, and `nd500_dbg_run()` only raises `run_flag`
+  instead of starting `run_thread` - otherwise a DAP continue would start a second thread
+  stepping the same CPU.
+- **Parking at a stop**: a breakpoint clears `run_flag`, which a run loop would read as
+  "program ended". On a breakpoint or watchpoint stop the shell parks
+  (`shell_park_for_debugger()` in `src/frontend/nd500x/nd500x_shell.c`): it releases the
+  lock and polls `run_flag` every 10 ms until a DAP continue. ESCAPE still gets out. With
+  no DAP client attached the run ends as before, so a stray breakpoint cannot hang the
+  `@` prompt.
+
+`--monitor --dap` used to start no shell at all (the headless wait loop came first); the
+wait loop is now `if (!debug && !monitor_mode)`.
+
+Checked 2026-08-11 with `LINKAGE-LOAD-H02` under user `FLOPPY-USER`:
+`./build/bin/nd500x --monitor --user FLOPPY-USER --sintran-root <root> --dap 4717`, input
+from a file kept open with `tail -f` (a closed stdin ends the guest's input wait). PC
+parked at the `Nll:` prompt 0xB001CAF3; `ispace:0xB0000DD1` reads instruction bytes
+while the plain (data space) read of the same address gives zeros - separate I and D
+space, correct; a breakpoint at 0xB0000649 stops and the domain stays alive.
+
+Limits: a DAP step while a shell loop is parked steps the CPU from the DAP thread (safe
+under the lock, but two mechanisms drive the CPU); the park polls rather than waits on a
+condition variable; any new path that steps the CPU itself must set the external-driver
+flag too.

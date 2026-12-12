@@ -152,8 +152,9 @@ be needed: `AccpOctobusStation.cs`, `Nd5000AccpAttachment.cs`,
   trap-condition bits; instruction_validation was brought from 261
   failures down to 2, then the last two trap gaps were closed (see
   `git log` around 8d9c511, 04f18b5, 21be7ab).
-- Linker `LOAD`: CLOSED 2026-08-09. Every blocker in
-  `docs/LINKER-LOAD-ERROR52-INVESTIGATION.md` is fixed. `OPEN-DOMAIN` + `LOAD`
+- Linker `LOAD`: CLOSED 2026-08-09. Every blocker of the
+  linker error-52 investigation is fixed (the working link and the three fixes:
+  `docs/NC_TOOLCHAIN_MON_PLAN.md`, "Harness recipes"). `OPEN-DOMAIN` + `LOAD`
   + `CLOSE` links a `.DOM` that runs and gives the right answer. Bisected: the
   last fix was `a3047b1` (LOOPI index data type) on 2026-07-20, so the document
   described a dead blocker for three weeks. No open investigation replaces it.
@@ -268,9 +269,9 @@ compactions before this list existed.
   was NOT missing monitor heap setup and NOT a missing trap-27 handler.
 - The linker HELP crash was an ignorable Address-Zero trap, not a fatal
   PV; fixed in both emulators.
-- `docs/LINKER-LOAD-ERROR52-INVESTIGATION.md` has its own dead-end
-  section (seven+ disproven theories, including the section-11.5 memtrace
-  histogram) - read it before theorizing on error 52.
+- The linker error-52 investigation (closed, note deleted 2026-12-12; its
+  dead ends are in git history) disproved seven+ theories, including the
+  section-11.5 memtrace histogram.
 - A `:DOM` found at 0 bytes is NOT a bug and NOT a regression of the MON 0B
   LEAVE write-back fix. Traced 2026-08-17: a quoted destination is created
   EMPTY at open and filled only by segment write-back at close, so any run

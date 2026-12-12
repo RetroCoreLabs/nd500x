@@ -3,7 +3,7 @@
 Full path of this document: `docs/HELP-CRASH-ADVANCED-CMD-REGISTRATION.md`
 
 Written 2026-07-20. Supersedes the crash-cause sections of
-`docs/CARVE-QUESTION-321B-UEADM.md` (UEADM) and the
+the deleted note on MON 321B UEADM (its facts are in the section "MON 321B in the linker" below) and the
 "command-table walk over-reads by one" framing. Both of those were disproven by
 direct measurement, recorded below so the wrong turns are not repeated.
 
@@ -34,7 +34,7 @@ Reproduce from `build/link_sandbox` (relink
 
 1. **Not MON 321B UEADM.** Crash is identical (same instr count, same address)
    whether UEADM returns error or success. UEADM's return is never dereferenced
-   by the wrapper. See `CARVE-QUESTION-321B-UEADM.md`.
+   by the wrapper. See "MON 321B in the linker" below.
 
 2. **Not a LOOP/LOOPI/LOOPD CPU bug.** A three-way audit of the manual
    (ND-05.009.4 sections 13.4/13.5/13.6), our C
@@ -230,3 +230,34 @@ Non-pipeline-blocking. Full-form commands (e.g. `REFER-ENTRY`) match earlier in
 the table and never reach slot 41. Only `HELP` and abbreviated command forms
 walk to the end and hit the unfilled slot. The end-to-end C compile+link pipeline
 does not use HELP and is unaffected.
+
+## MON 321B in the linker (moved 2026-12-12 from the deleted UEADM note)
+
+The ND Linker calls 321B UEADM through one wrapper (decoded from the bytes of
+`linker-b01.dom`; the `.asm` dump in `$ND500_TESTDATA/nd-linker/` is not reliable):
+
+```
+B004D366: 4A 4C                 w stz     b.48              ; result slot := 0
+B004D368: 0D 48                 w2 :=     b.32
+B004D36A: FE 2A E5 1C           h3 laddr  IND(b.28)(r2)
+B004D36E: 22 4E                 w3 =:     b.56
+B004D370: 0F 49                 w4 :=     b.36
+B004D374: 57 01                 w4 +      $1
+B004D376: 6F 02                 w4 *      $2
+B004D378: 23 4D                 w4 =:     b.52               ; arg[2] = (b.36 + 1) * 2
+B004D37A: C3 F8 00 00 D1 03 45 46 4D
+                                call      $0xF80000D1,$3,b.20,b.24,b.52
+B004D383: D2 06                 if-kgo    $6                 ; K set -> straight to ret
+B004D385: 20 4C                 w1 =:     b.48
+B004D387: FE 03                 clrk
+B004D389: 0C 4C                 w1 :=     b.48
+B004D38B: 80                    ret
+```
+
+On K set it returns without reloading W1, so the caller gets whatever the MON call left
+in W1. Arguments seen at `B004D37A` (2026-07-20): 1, 0, 48 (= (23 + 1) * 2). `HELP`
+makes three calls (functions 1, 1, 2); the full `REFER-ENTRY` makes none. The crash at
+`B0036975` comes at the same instruction count (269466) whether 321B returns an error or
+success, so 321B is not its cause. What 321B does today: ndmonlib
+`src/handlers/mon_321B_UEAdministrator.c` (functions 1 and 2 measured on lane 2, 3 to 8
+stop by name, ndmonlib `docs/BUGS.md` M42).
