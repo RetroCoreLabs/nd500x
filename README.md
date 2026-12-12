@@ -214,7 +214,7 @@ This will:
 
 ## Testing
 
-The emulator includes a comprehensive test suite with **37,298 instruction validation tests** covering all ND-500 instruction classes.
+The emulator includes an instruction validation suite: `test_conformance --continue` ran **100,437 cases, 100,437 passed** on 2026-12-12 (Debug build), and ctest lists 105 entries. The per-class counts in the table below are from an older count of 37,298 and were not measured again.
 
 ### Running Tests
 
@@ -875,4 +875,4 @@ Eric R. Smith.
 
 ---
 
-**Status**: Active Development | **Version**: 0.9.0 | **Tests**: 37,298 passing (100%)
+**Version**: 1.0.8 (CMake project version, tag v1.0.8) | **Tests**: 100,437 instruction cases passed, 2026-12-12
