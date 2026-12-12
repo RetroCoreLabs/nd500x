@@ -199,6 +199,7 @@ void nd500_settings_load_env(void) {
     s->sfree              = env_u32("ND500X_SFREE");
     s->tape_path          = getenv("ND500X_TAPE");
     s->disk_path          = getenv("ND500X_DISK");
+    s->trap_trace_path    = getenv("ND500X_TRAPTRACE");
     /* -1 means "not set", which is not the same as 0 (off) - see the header. */
     {
         const char *e = getenv("ND500X_MMULOG");

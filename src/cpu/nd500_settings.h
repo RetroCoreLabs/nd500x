@@ -101,6 +101,11 @@ typedef struct Nd500Settings {
     int tickstat;          /* ND500X_TICKSTAT             clock tick accounting */
     int tlbstat;           /* ND500X_TLBSTAT              translation cache hit/miss at exit */
     int traplog;           /* ND500X_TRAPLOG              every trap */
+    /* One line per trap, written to this file: RAISE (trap number, trapping P,
+     * the instruction there, the data address), ENTER (the handler's start and
+     * the P it will go back to) and RETURN (the RETT and the P it went back to).
+     * NULL = off. Also set by --trap-trace <path> and the ini key trap-trace. */
+    const char* trap_trace_path; /* ND500X_TRAPTRACE         trap trace file, NULL = off */
     int tsbdbg;            /* ND500X_TSBDBG               PCTSB/DCTSB */
     int tsetdbg;           /* ND500X_TSETDBG              TSET in the 0x83A..0x852 window */
     int ttydbg;            /* ND500X_TTYDBG               terminal traffic */

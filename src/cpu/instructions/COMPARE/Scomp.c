@@ -55,8 +55,8 @@
  * | exact match                    | 0 | 1 | 0 | next element              |
  * | source-1 longer                | 0 | 0 | 0 | next element              |
  * | source-2 longer                | 0 | 0 | 1 | next element              |
- * | smaller byte in source-1       | 1 | 0 | 0 | differing elements        |
- * | greater byte in source-1       | 1 | 0 | 1 | differing elements        |
+ * | greater byte in source-1       | 1 | 0 | 0 | differing elements        |
+ * | smaller byte in source-1       | 1 | 0 | 1 | differing elements        |
  *
  * Data status bits (per ND-500 Reference Manual Page 240, 244):
  *   K = 1 if byte difference found, 0 if length mismatch
@@ -64,8 +64,10 @@
  *   S meaning depends on K:
  *     - K=0, S=0: source-1 longer (source-1 > source-2)
  *     - K=0, S=1: source-2 longer (source-1 < source-2)
- *     - K=1, S=0: smaller byte in source-1 (source-1 < source-2)
- *     - K=1, S=1: greater byte in source-1 (source-1 > source-2)
+ *     - K=1, S=0: greater byte in source-1 (source-1 > source-2)
+ *     - K=1, S=1: smaller byte in source-1 (source-1 < source-2)
+ *   (ND-05.009.4 SCOMP terminating conditions: greater byte K=1 Z=0 S=0,
+ *   smaller byte K=1 Z=0 S=1.)
  *   C = 0 (cleared for all string operations)
  *   O = 0 (cleared for all string operations)
  *

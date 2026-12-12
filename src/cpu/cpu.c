@@ -1062,8 +1062,8 @@ invalid00_done: ;
      * later dereferences a wild pointer -> PV at 0x080241FC.
      *
      * The type-confusion is upstream and NOT resolvable by tracing without a
-     * hardware/manual oracle (see docs/NC_CRASH_0x08023EA4_ROOTCAUSE.md
-     * UPDATE 39-43). This guard does not FIX it - it validates the record's
+     * hardware/manual oracle (see docs/cpu_implementation_changes.md section 26
+     * and docs/SYNC-BACKLOG.md, the float sections at the end). This guard does not FIX it - it validates the record's
      * type tag at the count read and, when the source is a type-3 object,
      * substitutes a 0 count contribution so execution proceeds past this
      * crash and exposes the NEXT blocker. Disabled unless the env var is set.
@@ -1706,6 +1706,84 @@ int nd500_ignorable_trap_enabled(Nd500Cpu* cpu, uint64_t trapBit) {
     return (trapBit & (ote | mte) & TRAP_IGNORABLE_MASK) != 0;
 }
 
+/* ---- Trap trace (see cpu_protos.h for the line forms) --------------------
+ * The file is opened at the first trap after the setting names it, and opened
+ * again (truncated) when the setting changes to another path. Each line is
+ * flushed, so the file is whole up to the last trap even when the run is
+ * ended from outside (a time limit, a kill). Several CPUs share the one file;
+ * each line is a single fprintf, which stdio writes under its own lock. */
+static FILE* s_trap_trace_file = NULL;
+static char  s_trap_trace_path[512];
+
+static FILE* trap_trace_out(void) {
+    const char* path = nd500_settings()->trap_trace_path;
+    if (!path || !*path) return NULL;
+    if (s_trap_trace_path[0] == '\0' || strcmp(path, s_trap_trace_path) != 0) {
+        if (s_trap_trace_file) fclose(s_trap_trace_file);
+        snprintf(s_trap_trace_path, sizeof s_trap_trace_path, "%s", path);
+        s_trap_trace_file = fopen(path, "w");
+        if (!s_trap_trace_file)
+            fprintf(stderr, "nd500x: trap trace: cannot open %s for writing\n", path);
+    }
+    return s_trap_trace_file;
+}
+
+void nd500_trap_trace_close(void) {
+    if (s_trap_trace_file) fclose(s_trap_trace_file);
+    s_trap_trace_file = NULL;
+    s_trap_trace_path[0] = '\0';
+}
+
+static int trap_number_of(uint64_t trapBit) {
+    return trapBit ? __builtin_ctzll(trapBit) : -1;
+}
+
+/* RAISE line. The instruction text comes from a second decode at the trapping
+ * P with the peek decoder, which cannot fault. That decoder also rebuilds the
+ * CPU's CALL/CALLG argument list (extra_operands) - a trap raised in the
+ * middle of a CALL must find the list as it was - so the list is saved and
+ * put back around it: the trace must not change what the program does. */
+static void trap_trace_raise(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataAddr) {
+    FILE* f = trap_trace_out();
+    if (!f) return;
+    char text[192] = "?";
+    if (cpu->machine) {
+        Nd500OperandDecoded saved_ops[ND500_MAX_OPERANDS];
+        uint16_t saved_count = cpu->extra_operand_count;
+        memcpy(saved_ops, cpu->extra_operands, sizeof saved_ops);
+        Nd500FetchedInstruction fi;
+        if (nd500_decode_at_peek(cpu->machine, trapPC, &fi) == 0)
+            nd500_format_instruction(text, sizeof text, &fi);
+        else
+            snprintf(text, sizeof text, "(no instruction readable at P)");
+        memcpy(cpu->extra_operands, saved_ops, sizeof saved_ops);
+        cpu->extra_operand_count = saved_count;
+    }
+    fprintf(f, "%llu CED=%u CAD=%u RAISE n=%d %s P=%08X data=%08X %s\n",
+            (unsigned long long)cpu->instruction_count, cpu->CED, cpu->CAD,
+            trap_number_of(trapBit), nd500_stop_reason_str(trap_to_stop_reason(trapBit)),
+            trapPC, dataAddr, text);
+    fflush(f);
+}
+
+static void trap_trace_enter(Nd500Cpu* cpu, int trapNumber, uint32_t trappingP,
+                             uint32_t handlerAddr, uint32_t resumeP) {
+    FILE* f = trap_trace_out();
+    if (!f) return;
+    fprintf(f, "%llu CED=%u CAD=%u ENTER n=%d P=%08X handler=%08X resume=%08X\n",
+            (unsigned long long)cpu->instruction_count, cpu->CED, cpu->CAD,
+            trapNumber, trappingP, handlerAddr, resumeP);
+    fflush(f);
+}
+
+void nd500_trap_trace_return(Nd500Cpu* cpu, uint32_t rettP, uint32_t toP) {
+    FILE* f = trap_trace_out();
+    if (!f || !cpu) return;
+    fprintf(f, "%llu CED=%u CAD=%u RETURN at=%08X to=%08X\n",
+            (unsigned long long)cpu->instruction_count, cpu->CED, cpu->CAD, rettP, toP);
+    fflush(f);
+}
+
 void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataAddr) {
     if (!cpu) return;
     trap_check_bound(cpu);
@@ -1762,6 +1840,10 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
             trapPC = cpu->cur_instr_pc;
         }
     }
+
+    /* After the PGF/PV correction above, so the line names the instruction
+     * that made the access. */
+    trap_trace_raise(cpu, trapBit, trapPC, dataAddr);
 
     /* NOTE on cpu->instr_aborted: it signals the currently-executing
      * instruction to ABORT (no destination commit) - invoke_trap_handler
@@ -2496,6 +2578,8 @@ void invoke_trap_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP) {
     /* Clear OTE to prevent recursive traps during handler execution */
     cpu->OTE1 = 0;
     cpu->OTE2 = 0;
+
+    trap_trace_enter(cpu, trapNumber, trappingP, handlerAddr, cpu->trap_resume_PC);
 
     /* Jump to handler - set PC to handler address */
     cpu->PC = handlerAddr;

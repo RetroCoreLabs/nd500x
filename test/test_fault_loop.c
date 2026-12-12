@@ -22,6 +22,8 @@
 
 #include "nd500_run.h"
 #include "nd500_mon_glue.h"
+#include "../src/cpu/cpu_protos.h"      /* nd500_trap_trace_close */
+#include "../src/cpu/nd500_settings.h"  /* trap_trace_path */
 #include "../src/ndlib/ndlib.h"
 #include <ndmon/mon.h>
 #include <ndmon/mon_config.h>
@@ -240,6 +242,42 @@ int main(void) {
     check(end == ND500_RUN_STEP_LIMIT, "off (-1): the instruction limit ends it");
     end = run_one(descp, "ALTERNATE", 0, 1, &res);
     check(g_debugger_stops == 2 && end == ND500_RUN_FAULTS, "a debugger gets the stop, goes on, and gets it again 1,000 traps later");
+
+    /* The trap trace (setting trap_trace_path). SAME calls 1 0B -> 2 0B (segment 2 is not the
+     * domain's: a protect violation, trap 36 = 44B); its handler at 1 400B (08000100H) is ENTT
+     * (BC CE 02 00 CE 04 00, 7 bytes) and RETT at 08000107H, back to the same call. Limit 3:
+     * three traps, then the fault-loop guard ends it. The trace must not change the run. */
+    {
+        Nd500RunResult plain;
+        run_one(descp, "SAME", 3, 0, &plain);
+        char tpath[700];
+        snprintf(tpath, sizeof tpath, "%s/traps.txt", root);
+        nd500_settings()->trap_trace_path = tpath;
+        end = run_one(descp, "SAME", 3, 0, &res);
+        nd500_settings()->trap_trace_path = NULL;
+        nd500_trap_trace_close();
+        check(end == ND500_RUN_FAULTS && res.steps == plain.steps,
+              "trap trace on: the run ends the same way after the same number of instructions");
+        char buf[4096] = { 0 };
+        FILE* tf = fopen(tpath, "r");
+        size_t got = tf ? fread(buf, 1, sizeof buf - 1, tf) : 0;
+        if (tf) fclose(tf);
+        int raises = 0, enters = 0, returns = 0;
+        for (const char* p = buf; (p = strstr(p, " RAISE n=36 ")) != NULL; p++) raises++;
+        for (const char* p = buf; (p = strstr(p, " ENTER n=36 P=08000000 handler=08000100 resume=08000000\n")) != NULL; p++) enters++;
+        for (const char* p = buf; (p = strstr(p, " RETURN at=08000107 to=08000000\n")) != NULL; p++) returns++;
+        check(got > 0 && raises == 3, "... a RAISE line for each of the 3 protect violations");
+        check(strstr(buf, "P=08000000 data=10000000 call") != NULL,
+              "... naming the trapping P, the data address and the instruction there");
+        /* The third trap is ended by the fault-loop guard in raise_trap, after its RAISE line and
+         * before any dispatch: so 2 ENTER and 2 RETURN lines. */
+        check(enters == 2, "... an ENTER line with the handler's start and the P RETT goes back to");
+        check(returns == 2, "... a RETURN line for the RETT of each handler run");
+        if (raises != 3 || enters != 2 || returns != 2) printf("  the trace file:\n%s", buf);
+        remove(tpath);
+        run_one(descp, "SAME", 3, 0, &res);
+        check(access(tpath, F_OK) != 0, "trap trace off: no file is written");
+    }
 
     nd500_run_machine_stop(&g_machine, &g_cpu);
     if (chdir(cwd) != 0) perror("chdir");

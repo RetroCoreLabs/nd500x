@@ -708,6 +708,19 @@ int  nd500_fe_int_pending(Nd500Cpu* cpu);
 
 void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataAddr);
 
+/* Trap trace (setting trap_trace_path: --trap-trace <path>, ini trap-trace,
+ * ND500X_TRAPTRACE). Off when the path is NULL or empty. One line per event:
+ *   RAISE  n=<trap number> P=<trapping P> data=<data address> <instruction text>
+ *   ENTER  n=<trap number> P=<trapping P> handler=<handler start> resume=<P RETT goes to>
+ *   RETURN at=<the RETT's P> to=<P taken from the trap frame>
+ * Every line starts with the instruction count, the current domain (CED) and
+ * the domain whose data is addressed (CAD). A RAISE with no ENTER after it was
+ * not given to a handler in this domain (status bit only, the ND-100, a halt). */
+void nd500_trap_trace_return(Nd500Cpu* cpu, uint32_t rettP, uint32_t toP);
+/* Close the trace file (flushes it). The next trap opens the file again,
+ * truncated, if the setting still names one. */
+void nd500_trap_trace_close(void);
+
 /* Non-zero if <trapBit> is enabled for the current domain, by the own-domain
  * mask (OTE) or the mother-domain mask (MTE, read from the kernel DIT when one
  * is present). Needed by the BP instruction, which raises BPT when that trap is

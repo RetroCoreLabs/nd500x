@@ -368,6 +368,7 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * Return to saved PC (retry the trapping instruction)
      * ======================================================================== */
     cpu->PC = saved_PC;
+    nd500_trap_trace_return(cpu, fi->address, saved_PC);
 
     /* Clear trap handler flag + cross-domain trap marker. For a cross-domain
      * (mother-domain) trap, CED/CAD were just restored from the register block

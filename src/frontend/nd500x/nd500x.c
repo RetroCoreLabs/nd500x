@@ -31,6 +31,7 @@
 /* nd500_fecall_local_unit() - which guest tty this window is attached to, so
  * the telnet server can be told not to offer that one. */
 #include "../../cpu/nd500_fecall.h"
+#include "../../cpu/nd500_settings.h"   /* --trap-trace and the ini key trap-trace */
 #include "ndix_menu.h"
 #include "uplink_tcp.h"   /* ND500X_ETH_UPLINK=tcp:host[:port] / listen:port */
 #include "uplink_tap.h"   /* ND500X_ETH_UPLINK=tap[:dev]  - Linux, host-visible */
@@ -89,6 +90,8 @@ static void print_usage(const char* prog) {
     printf("  --fault-limit <n>        Shell: end a program after n fatal traps without progress\n");
     printf("                           (default: 1000, 0: never)\n");
     printf("  --trace-file <path>      Write instruction trace to file\n");
+    printf("  --trap-trace <path>      Write one line per trap (raise, handler entry, RETT\n");
+    printf("                           return) to file (ini: trap-trace)\n");
     printf("  --sintran-root <path>    Set SINTRAN file system root directory\n");
     printf("  --user <name>            Set current SINTRAN user (default: GUEST)\n");
     printf("  --no-scratch-64          Disable automatic scratch file 64\n");
@@ -273,6 +276,15 @@ static int load_config(const char* path, int* telnet_port, int* monitor_mode, in
          * ND-500 program stop by name (ndmonlib mon_cpu_rate_set). */
         else if (strcasecmp(key, "cpu-instructions-per-second") == 0)
             mon_cpu_rate_set(MON_CPU_ND500, strtoull(val, NULL, 10));
+        /* One line per trap into this file (see --trap-trace). The value is copied:
+         * `line` is reused for the next line of the ini. */
+        else if (strcasecmp(key, "trap-trace") == 0) {
+            static char trap_trace_raw[512];
+            static char trap_trace_buf[512];
+            snprintf(trap_trace_raw, sizeof trap_trace_raw, "%s", val);
+            nd500_settings()->trap_trace_path =
+                expand_tilde(trap_trace_raw, trap_trace_buf, sizeof trap_trace_buf);
+        }
     }
     fclose(f);
     fprintf(stderr, "Loaded config: %s\n", path);
@@ -473,6 +485,8 @@ int main(int argc, char** argv) {
             nd500x_shell_set_fault_limit((int)strtol(argv[++i], NULL, 0));
         } else if (strcmp(argv[i], "--trace-file") == 0 && i + 1 < argc) {
             trace_file_path = argv[++i];
+        } else if (strcmp(argv[i], "--trap-trace") == 0 && i + 1 < argc) {
+            nd500_settings()->trap_trace_path = argv[++i];
         } else if (strcmp(argv[i], "--sintran-root") == 0 && i + 1 < argc) {
             /* Normally the shell has already expanded any '~' here, but not if
              * it was quoted. Expanding before --ndix sees it too (it realpath's
