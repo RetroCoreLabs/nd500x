@@ -232,5 +232,5 @@ PLCCN (not changed, not checked further). The C# side was owed PLCCN, ENTIER and
 `tools/gen_87_cases.py` adds 35 cases named `Ext87_*` to `test/nd500-conformance.json` (PLCCN,
 F and D ENTIER, DDIRT at 0xFFFA, CLINIT, CLREAD, and the privilege trap of REXT and WEXT), the same
 way `tools/gen_float_const_cases.py` adds `FConst_*`. A corpus regenerated from the C# generators
-would drop them; run both scripts again afterwards. test_corpus_coverage baselines: instructions
+dropped them until RetroCore d6f87e4c8 (2026-12-12), which ports both scripts to C# (ScriptCaseGenerators.cs); a full export now holds them and the file is a fresh export. test_corpus_coverage baselines: instructions
 241 -> 247, opcodes 495 -> 509.
