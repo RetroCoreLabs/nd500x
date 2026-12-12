@@ -1981,6 +1981,34 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
             te &= ~0x1FFULL;          /* 011036: bits 8..0 never local */
             locally_enabled = ((te & trapBit) != 0u) ? 1 : 0;
         }
+        /* A TRAP INSIDE A TRAP HANDLER IS NOT THE DOMAIN'S OWN. ND-05.009.4
+         * chapter 6 (the trap handler data area): "The trap handler data area
+         * is not re-entrant, due to the fixed location. As long as a trap is
+         * being handled, another trap condition should not arise in the same
+         * domain. The Own Trap Enable register (OTE) is therefore cleared,
+         * forcing propagation to the mother domain of any trap condition
+         * occurring during trap handler execution." invoke_trap_handler clears
+         * OTE on entry and RETT reloads it.
+         *
+         * The free-running gate above (locally_enabled = 1 with no sink) does
+         * not read OTE, so a protect violation inside the handler went to the
+         * same handler again: a second ENTT over the one frame, and its RETT
+         * then had no handler to return from (instruction sequence error,
+         * "RETT ... Not in trap handler"), and so on without end. Measured
+         * with LED-NEW:DOM in nd500x --monitor (sintranx PLAN item on LED):
+         * a stack underflow handled, then a write to data address 0 14B inside
+         * that handler, then 44B and 43B traps in turn until the fault limit.
+         * Now such a trap is not dispatched locally: it goes to the sink (the
+         * ND-100) or, with none, stops the program as the mother would.
+         *
+         * Only for a machine with no domain information table in memory. With
+         * one (NDIX), nd500_trap_maybe_cross_domain walks the mother chain
+         * and reads the in-trap-handler byte of each domain itself. */
+        if (cpu->DITBASE == 0u && cpu->in_trap_handler &&
+            ((((uint64_t)cpu->OTE2 << 32u) | cpu->OTE1) & trapBit) == 0u)
+        {
+            locally_enabled = 0;
+        }
         if (td && locally_enabled && cpu->THA != 0 && !cpu->trap_dispatch_pending) {
             int tn = 0; for (int i = 0; i < 64; i++) { if ((trapBit >> i) & 1) { tn = i; break; } }
             /* READ THE SLOT WITHOUT FAULTING. This probe runs on EVERY non-ignorable

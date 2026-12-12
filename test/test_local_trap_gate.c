@@ -17,7 +17,8 @@
  *
  * The gate applies only when a trap sink is attached. A free-running nd500x
  * (no ND-100 beside it) must keep its existing dispatch exactly, and the first
- * check below pins that.
+ * check below pins that - except inside a trap handler, where OTE is cleared
+ * (the last two checks).
  */
 
 #include <stdio.h>
@@ -137,6 +138,32 @@ int main(void)
     printf("  sink, every bit but 38: PC=0x%X sink_calls=%d\n", cpu.PC, sink_calls);
     CHECK(sink_calls == 1, "sink, every enable except 38: still reported to the sink");
     CHECK(cpu.PC == START_PC, "sink, every enable except 38: P does not move");
+
+    /* --- A trap INSIDE a trap handler, no sink. ND-05.009.4 chapter 6: OTE is
+     * cleared while a trap is handled, "forcing propagation to the mother
+     * domain of any trap condition occurring during trap handler execution".
+     * With no mother (no sink) the program stops; the handler is not entered a
+     * second time over its own frame. Found with LED-NEW:DOM: a protect
+     * violation inside the stack-underflow handler went to the PV handler, its
+     * RETT then met "not in trap handler", and the 44B/43B pair repeated. --- */
+    (void)nd500_cpu_set_trap_sink(&cpu, NULL, NULL);
+    reset_case(&m, &cpu);
+    nd500_set_in_trap_handler(&cpu, true);       /* OTE = 0, as after a dispatch */
+    raise_trap(&cpu, TRAP_PGF, START_PC, FAULT_ADDR);
+    printf("  no sink, inside a handler, OTE=0: PC=0x%X run=%d stop=%d\n",
+           cpu.PC, m.run_flag, (int)m.stop_reason);
+    CHECK(cpu.PC != HANDLER_AT, "no sink, inside a handler: not dispatched to the handler again");
+    CHECK(m.run_flag == 0 && m.stop_reason != STOP_NONE,
+          "no sink, inside a handler: the machine stops on the trap");
+
+    /* --- The same inside a handler that has enabled the trap in OTE again
+     * (OTE1:= and OTE2:= may run there): then it is the domain's own. --- */
+    reset_case(&m, &cpu);
+    nd500_set_in_trap_handler(&cpu, true);
+    cpu.OTE2 = PGF_OTE2_BIT;
+    raise_trap(&cpu, TRAP_PGF, START_PC, FAULT_ADDR);
+    printf("  no sink, inside a handler, OTE2 bit 6: PC=0x%X\n", cpu.PC);
+    CHECK(cpu.PC == HANDLER_AT, "no sink, inside a handler with OTE set: dispatched locally");
 
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
     nd500_machine_free(&m);

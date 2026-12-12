@@ -218,8 +218,15 @@ int main(void) {
     check(end == ND500_RUN_FAULTS, "two faults with nothing between them are ended at the limit 2");
     end = run_one(descp, "RETURNS", 3, 0, &res);
     check(end == ND500_RUN_ENDED, "100,000 traps, two in a row and then work, are not ended at the limit 3");
+    /* JUMPS leaves its handler by a jump, so no RETT reloads OTE. ND-05.009.4 chapter 6: OTE is
+     * cleared at the handler's entry, "forcing propagation to the mother domain of any trap
+     * condition occurring during trap handler execution". Its second protect violation is
+     * therefore not its own: with no mother here the run ends on that trap, not by the
+     * fault-loop guard (which needs 2 traps without progress) and not at MON 0B. Until
+     * 2026-12-12 nd500x gave the second trap to the same handler again and the run ended. */
     end = run_one(descp, "JUMPS", 2, 0, &res);
-    check(end == ND500_RUN_ENDED, "a program that leaves its handler by a jump, with 12,000 instructions between, is not ended");
+    check(end == ND500_RUN_FAULT && res.stop_reason == STOP_TRAP_PROTECTION_VIOLATION,
+          "a program that leaves its handler by a jump has OTE cleared: its next trap ends it");
     end = run_one(descp, "WRITES", 1000, 0, &res);
     check(end == ND500_RUN_FAULTS, "output is not progress");
     check(g_written >= 990, "... the program wrote to the terminal at each trap");
