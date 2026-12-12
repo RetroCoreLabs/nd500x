@@ -110,7 +110,7 @@ void nd500_domain_free(Nd500Cpu* cpu, uint8_t domain);
  * restoring these the caller resumes on a WRONG virtual-to-physical mapping
  * (its heap vars, THA vector and stack limits all read from another domain's
  * pages -> the NC exit "No trap handler at THA[27]" stack-overflow crash).
- * See docs/HANDOFF-NC-HEAP-CRASH-2026-07-27.md section 2c. */
+ * See docs/SINTRAN-SHELL-SPEC.md, "The NC-A06 stack-overflow trap after a compile (settled)". */
 void* nd500_mmu_state_save(Nd500Cpu* cpu);
 void  nd500_mmu_state_restore(Nd500Cpu* cpu, void* blob);
 

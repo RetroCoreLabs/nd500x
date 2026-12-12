@@ -2674,7 +2674,8 @@ void trap_stack_overflow(Nd500Cpu* cpu, uint32_t pc) {
     /* ND500X_STODBG: log the full dispatch-relevant state at every STO raise
      * (heap vars at TOS, THA[27], OTE bit 27, handler nesting) - discriminating
      * experiment for the NC exit crash, see
-     * docs/HANDOFF-NC-HEAP-CRASH-2026-07-27.md section 2b. */
+     * docs/SINTRAN-SHELL-SPEC.md, "The NC-A06 stack-overflow trap after a compile
+     * (settled)" (the old handoff note left the repository in cf9e963). */
     if (nd500_settings()->stodbg) {
         uint32_t hv[3] = { 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu };
         for (int i = 0; i < 3; i++) {

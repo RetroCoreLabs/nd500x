@@ -1745,7 +1745,7 @@ void nd500_mmu_clear_program_cache_tsb(Nd500Cpu* cpu) {
  * tables, so without this the caller resumes with a wrong virtual-to-
  * physical translation (heap vars, THA vector, stack limits all read from
  * another domain's pages). See
- * docs/HANDOFF-NC-HEAP-CRASH-2026-07-27.md section 2c. */
+ * docs/SINTRAN-SHELL-SPEC.md, "The NC-A06 stack-overflow trap after a compile (settled)". */
 
 typedef struct {
     PhysicalSegmentTableEntry pst[MAX_PST];
