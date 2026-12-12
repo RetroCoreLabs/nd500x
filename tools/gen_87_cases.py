@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# The source of these cases is now RetroCore's Emulated.Tests.ND500/Validation/Generators/ScriptCaseGenerators.cs (Ext87CaseGenerator, RetroCore d6f87e4c8); this script is kept for reference.
 """
 gen_87_cases.py - ND-5000 '87 extension instructions the emulator implements
 

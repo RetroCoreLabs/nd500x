@@ -234,3 +234,17 @@ F and D ENTIER, DDIRT at 0xFFFA, CLINIT, CLREAD, and the privilege trap of REXT 
 way `tools/gen_float_const_cases.py` adds `FConst_*`. A corpus regenerated from the C# generators
 dropped them until RetroCore d6f87e4c8 (2026-12-12), which ports both scripts to C# (ScriptCaseGenerators.cs); a full export now holds them and the file is a fresh export. test_corpus_coverage baselines: instructions
 241 -> 247, opcodes 495 -> 509.
+
+Why the negative-test sample of the file changed at 4b4cf49 (7,517 -> 7,522, different from the
+713th negative case on). RetroCore's NegativeTestGenerator (ComprehensiveTestFramework.cs) draws one
+number from a static Random(42) for every positive case that expects no trap, in the order the cases
+are made, and keeps the case when the number is below 0.05. A case that turns into a trap case
+therefore takes one draw out, and every sample after it moves. Checked on the two files: the first
+712 negatives are equal; the old 713th is Mul_ABSOLUTE_PI_Disp4096_Idx0, the new one
+Mul_ABSOLUTE_PI_Disp4096_Idx1 (one draw later); between the last equal one (Mul_MulPair_13_3_FE, file
+place 4477) and Idx0 (4501) the only trap case is Mul_MulOverflow_BY_V0_1000 (4486, IOS). That case
+became a trap case in RetroCore 070472781 (2026-11-23, Table 13 constant traps, "corpus keeps
+trapping cases as trap cases"), and nd500x 097f181 took it over by hand (the BY1 * 4096 cases, four
+Mul_MulOverflow_1000_FlagsPreset negatives deleted) without drawing the sample again; every file
+from 097f181 to 0cffec9 has the same 7,517 negatives. Not done: an export made at 070472781 and at
+the commit before it, which would show the shift on its own.
