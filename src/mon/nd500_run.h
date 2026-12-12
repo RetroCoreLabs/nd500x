@@ -108,6 +108,11 @@ typedef enum Nd500RunAbort {
     ND500_RUN_ABORT_ESCAPE_INPUT,  /* ESCAPE while it waited for a line from the terminal */
     ND500_RUN_ABORT_STOP_FLAG,     /* the caller's stop_flag */
     ND500_RUN_ABORT_DEBUGGER,      /* a debugger's pause or stop that debugger_stop ended */
+    ND500_RUN_ABORT_ESCAPE_CALL,   /* ESCAPE while it waited in a monitor call that ndmonlib ends
+                                    * as a user break (MonContext.user_break: 1B, 310B, 503B, 104B);
+                                    * p is the call's return address, which SINTRAN prints in
+                                    * ` *** N500 USER BREAK WHEN EXECUTING MONITOR CALL AT: ...`
+                                    * (sintranx PLAN H20, lane 2 IN01) */
     ND500_RUN_ABORT_CALL_WAIT      /* a monitor call's own wait ended neither woken nor timed out,
                                     * with no stop flag set */
 } Nd500RunAbort;

@@ -473,6 +473,7 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     if (end_glue) {
         memset(&end_glue->wait, 0, sizeof end_glue->wait);
         end_glue->wait.makes_waits = 1;
+        end_glue->user_break = 0;
         end_glue->wait.stop = req->stop_flag;
     }
 
@@ -602,7 +603,13 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
     nd500_cpu_set_external_driver(m, driver_before);
 
     if (!decided) {
-        if (m->stop_reason == STOP_MON_HALT)
+        if (m->stop_reason == STOP_MON_HALT && end_glue && end_glue->user_break) {
+            /* ESCAPE ended the program in a call that waited (ndmonlib MonContext.user_break):
+             * SINTRAN's user break in a monitor call, not a stop. P is the call's return address
+             * (the glue's out_resolved), the one SINTRAN prints (sintranx PLAN H20). */
+            end = ND500_RUN_ABORTED;
+            abort_kind = ND500_RUN_ABORT_ESCAPE_CALL;
+        } else if (m->stop_reason == STOP_MON_HALT)
             end = (end_glue && end_glue->program_ended) ? ND500_RUN_ENDED : ND500_RUN_MON_STOP;
         else if (m->stop_reason == STOP_MON_UNIMPLEMENTED)
             end = ND500_RUN_MON_STOP;

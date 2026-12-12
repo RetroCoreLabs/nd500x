@@ -83,6 +83,13 @@ static const uint8_t code_grow[] = {
 static const uint8_t code_waits[] = {0xC3, 0xF8, 0x00, 0x00, 0x44, 0x02, 0xC4, 0x08, 0x00, 0x01,
                                      0x80, 0xC4, 0x08, 0x00, 0x01, 0x84, CALL_0B};
 
+/* INBYTE: MON 1B (CALLG InByte, 2, DeviceNumber, ReturnValue) on device 1 (INBYTE_DEV in its
+ * data, the byte to INBYTE_DEV + 4), MON 0B. The MON 1B is at the program's start, 16 bytes long:
+ * it returns to 08000010H. */
+#define INBYTE_DEV 0x190u
+static const uint8_t code_inbyte[] = {0xC3, 0xF8, 0x00, 0x00, 0x01, 0x02, 0xC4, 0x08, 0x00,
+                                      0x01, 0x90, 0xC4, 0x08, 0x00, 0x01, 0x94, CALL_0B};
+
 /* BADARG: MON 104B, its first argument in segment 6, which the program has not; MON 0B. */
 static const uint8_t code_badarg[] = {0xC3, 0xF8, 0x00, 0x00, 0x44, 0x02, 0xC4, 0x30, 0x00, 0x01,
                                       0x80, 0xC4, 0x08, 0x00, 0x01, 0x84, CALL_0B};
@@ -104,6 +111,7 @@ static const Prog progs[] = {
     {"GROW", code_grow, sizeof code_grow, NULL, 0},
     {"WAITS", code_waits, sizeof code_waits, NULL, 0},
     {"BADARG", code_badarg, sizeof code_badarg, NULL, 0},
+    {"INBYTE", code_inbyte, sizeof code_inbyte, NULL, 0},
 };
 #define NPROGS (sizeof progs / sizeof progs[0])
 #define HANDLER_AT 0x100u
@@ -147,6 +155,7 @@ static void make_domains(const char *dir, char *descp, size_t n)
         memcpy(code, progs[i].code, progs[i].size);
         put32(data, WAIT_AT, 100u);
         put32(data, WAIT_AT + 4u, 2u);
+        put32(data, INBYTE_DEV, 1u);
         if (progs[i].handler)
         {
             memcpy(&code[HANDLER_AT], progs[i].handler, progs[i].handler_size);
@@ -289,6 +298,10 @@ static int esc_peek(void *c)
 static int esc_read(void *c)
 {
     return __atomic_exchange_n(&((Slot *)c)->escape, 0, __ATOMIC_ACQ_REL) ? 033 : -1;
+}
+static bool esc_available(void *c)
+{
+    return __atomic_load_n(&((Slot *)c)->escape, __ATOMIC_ACQUIRE) != 0;
 }
 
 typedef struct GlueCall
@@ -825,6 +838,35 @@ static void case_escape(void)
     slot_free(s);
 }
 
+/* ESCAPE typed while INBYTE waits in MON 1B for its terminal: ndmonlib ends the program as a user
+ * break in the call (MonContext.user_break). The run ends ABORTED with a kind of its own, not as an
+ * ordinary monitor-call stop, and P is where the call returns to: SINTRAN prints that address in
+ * ` *** N500 USER BREAK WHEN EXECUTING MONITOR CALL AT:  1      4346B ***` (sintranx PLAN H20,
+ * lane 2, IN01: MON 1B with resume address 4346B). */
+static void case_escape_call(void)
+{
+    char what[300];
+    Slot *s = slot_new();
+    s->console.context = s;
+    s->console.peek_char = esc_peek;
+    s->console.read_char = esc_read;
+    s->console.char_available = esc_available;
+    check(slot_place(s, "INBYTE"), "the program is placed");
+    __atomic_store_n(&s->escape, 1, __ATOMIC_RELEASE);
+    slot_thread(s);
+    check(slot_wait_done(s, 30), "ESCAPE ends the read");
+    pthread_join(s->thread, NULL);
+    (void)snprintf(what, sizeof what, "ABORTED by ESCAPE in a monitor call (end %d, abort %d, text %.120s)",
+                   (int)s->end, (int)s->res.abort, s->res.text);
+    check(s->end == ND500_RUN_ABORTED && s->res.abort == ND500_RUN_ABORT_ESCAPE_CALL, what);
+    (void)snprintf(what, sizeof what, "P is the return address of the MON 1B (P %08X, start %08X)",
+                   (unsigned)s->res.p, (unsigned)s->placed.start);
+    check(s->res.p == s->placed.start + 16u && s->res.p_segment == 1u &&
+              s->res.p_address == ((s->placed.start + 16u) & 0x07FFFFFFu),
+          what);
+    slot_free(s);
+}
+
 /* One program is held in a monitor call; the other runs to its end meanwhile. */
 static void case_held(void)
 {
@@ -1125,6 +1167,7 @@ static const struct
     {"traps", case_traps},
     {"same_second", case_same_second},
     {"escape", case_escape},
+    {"escape_call", case_escape_call},
     {"held", case_held},
     {"wait_104", case_wait_104},
     {"session_end", case_session_end},

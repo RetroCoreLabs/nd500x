@@ -30,6 +30,8 @@ typedef struct Nd500MonGlue {
     int  collect_stop;           /* 1: the stop notices go into stop_text, not to stdout */
     char stop_text[8192];        /* the stop notices of the call that stopped the program */
     int  program_ended;          /* the last halt was the program's own end (MON 0B, or 317B starting another) */
+    int  user_break;             /* the last halt was ESCAPE in a call that waited (1B, 310B, 503B, 104B):
+                                  * MonContext.user_break, a user break, not a stop (sintranx PLAN H20) */
     MonWaitState wait;           /* a call's own wait (ndmonlib mon_wait.h); nd500_run_execute makes it */
 } Nd500MonGlue;
 

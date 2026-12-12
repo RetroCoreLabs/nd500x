@@ -386,7 +386,10 @@ static int glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
 
     /* Check for halt request (MON 0B LEAVE or unimplemented) */
     if (ctx.halt_requested) {
-        if (glue) glue->program_ended = ctx.program_ended ? 1 : 0;
+        if (glue) {
+            glue->program_ended = ctx.program_ended ? 1 : 0;
+            glue->user_break = ctx.user_break ? 1 : 0;
+        }
         cpu->machine->run_flag = 0;
         cpu->machine->stop_reason = STOP_MON_HALT;
         cpu->machine->stop_addr = cpu->PC;
