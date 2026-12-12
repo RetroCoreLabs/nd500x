@@ -72,7 +72,7 @@ than inferred from behaviour.
 |---|---|
 | [CARVE_ANALYSIS_MON60_AND_HANDSHAKE.md](CARVE_ANALYSIS_MON60_AND_HANDSHAKE.md) | The MON 60B / N500M gateway and the CAT-500 handshake. |
 | [CARVE-QUESTION-321B-UEADM.md](CARVE-QUESTION-321B-UEADM.md) | MON 321B UEADM sub-function semantics. |
-| [CARVE-QUESTION-USER-SYSTEM-FILE-LOOKUP.md](CARVE-QUESTION-USER-SYSTEM-FILE-LOOKUP.md) | **Answered:** an unqualified OPEN tries the own directory, then `(SYSTEM)`, inside SINTRAN's own resolver. |
+| NDInsight `tools/sintran-segment-carver/versions/L-VSX-500/re/segments-ref/006-S3FS/CARVE-ANSWER-UNQUALIFIED-OPEN-USER-SYSTEM-FALLBACK.md` | **Answered:** an unqualified OPEN tries the own directory, then `(SYSTEM)`, inside SINTRAN's own resolver (GFILI); built in ndmonlib `mon_translate_path_lookup`. |
 
 ## NDIX (BSD on the ND-5000)
 
