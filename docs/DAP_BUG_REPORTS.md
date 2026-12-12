@@ -119,3 +119,22 @@ each frame's Locals read at its own B) and MAIN on line 51; the walk ends at MAI
 PREVB, RETA is 0 or PREVB equals its B; which one was not read out). `scopes` gives the Locals of the frame asked for.
 Not covered: a routine inside a routine (ENTD) makes no frame, so it shows in place of the
 routine around it; not measured.
+
+## BUG-5 (OPEN, 2026-12-12): an `ispace:`/`I:` watchpoint is translated with the DATA page tables
+- Found by reading the code (debugger capability review).
+- `dataBreakpointInfo` maps `ispace:`, `I:`, `dspace:`, `D:` and `V:` all to V
+  (`src/debugger/dap_adapter.c` ~1852-1858), and `setDataBreakpoints` translates every V address
+  with the data-space tables (`DAP_DATA_BP_ADDR_VIRTUAL`, ~1977-1983). An instruction-space watch
+  therefore lands on the wrong physical address. Watches are also frozen at the physical address
+  found when they are set, so a domain switch makes them stale.
+
+## BUG-6 (OPEN, 2026-12-12): an unknown access type is answered verified but sets nothing
+- `setDataBreakpoints` with an access type other than read / write / readWrite (e.g. a guessed
+  `execute`) creates no watch and still answers `verified:true` (`dap_adapter.c` ~1986-2019).
+
+## BUG-7 (OPEN, 2026-12-12): hit conditions on instruction breakpoints are silently ignored
+- libdap never parses `hitCondition` for `setInstructionBreakpoints`
+  (`external/libdap/libdap/src/dap_server_cmds.c` ~885-908); source breakpoints refuse it
+  (`dap_adapter.c` ~477-481). Also: `docs/DAP_COMMAND_TEST_MATRIX.md:115` says instruction-breakpoint
+  conditions are "not evaluated"; the code evaluates them (`src/machine/breakpoints.c` 363-440) -
+  that line is out of date.
