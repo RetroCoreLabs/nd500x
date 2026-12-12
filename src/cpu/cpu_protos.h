@@ -745,6 +745,7 @@ void nd500_dit_write_ith(Nd500Cpu* cpu, uint32_t domain, bool inside);
  * block but NEWCNTXT does not load it from there, so a context load must take
  * it from here. Returns 0 when no DIT has been configured. */
 uint32_t nd500_dit_read_tha(Nd500Cpu* cpu, uint32_t domain);
+void nd500_dit_write_tha(Nd500Cpu* cpu, uint32_t domain, uint32_t value);
 /* Apply a domain's PiA (privilege) to live ST1; privilege follows CED across
  * domain transitions (trap dispatch, RETT, domain return). No-op without a DIT. */
 void nd500_apply_domain_pia(Nd500Cpu* cpu, uint32_t domain);

@@ -1293,6 +1293,19 @@ uint32_t nd500_dit_read_tha(Nd500Cpu* cpu, uint32_t domain) {
     return ndix_dit_r32(cpu, domain, DIT_OFF_THA);
 }
 
+/* THA:= GOES INTO THE DOMAIN INFORMATION TABLE TOO. ND-05.009.4 section 16.27:
+ * "Registers residing in the domain information table are modified whenever
+ * they are changed. These registers are loaded from the domain information
+ * table before execution is started." THA is one of them (Table 6, 266B,
+ * category O/M). A lane that reloads THA from the table on activation (nd100x
+ * mfbus_bridge.c, the octobus lane) otherwise hands a program that set its own
+ * handler with THA:= the old table value again at its next monitor call or
+ * park. No table declared (free-running nd500x): nothing is written. */
+void nd500_dit_write_tha(Nd500Cpu* cpu, uint32_t domain, uint32_t value) {
+    if (!cpu || !cpu->machine || !cpu->dit_configured) return;
+    ndix_dit_w32(cpu, domain, DIT_OFF_THA, value);
+}
+
 /* THE INSIDE-TRAP-HANDLER FLAG IS A DIT FIELD TOO, and keeping it only in a C
  * field loses it across a context switch.
  *

@@ -441,6 +441,12 @@ add_executable(test_page_bits
 )
 target_link_libraries(test_page_bits PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
 
+# THA:= writes the domain information table (ND-05.009.4 16.27).
+add_executable(test_tha_dit
+    test_tha_dit.c
+)
+target_link_libraries(test_tha_dit PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
 # RPGU/RWIP operand width. The page-number operand must be read at full width;
 # a byte read yields 0 for every page below 0x1000000 on a big-endian guest.
 add_executable(test_rphs_wphs
@@ -700,6 +706,7 @@ add_test(NAME segment_writeback COMMAND test_segment_writeback)
 add_test(NAME old_domain COMMAND test_old_domain)
 add_test(NAME rpgu_operand COMMAND test_rpgu_operand)
 add_test(NAME rphs_wphs COMMAND test_rphs_wphs)
+add_test(NAME tha_dit COMMAND test_tha_dit)
 add_test(NAME wext_clock COMMAND test_wext_clock)
 add_test(NAME plccn_entier COMMAND test_plccn_entier)
 add_test(NAME abort_guard COMMAND test_abort_guard)

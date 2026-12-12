@@ -28,7 +28,9 @@
  *
  * Description:
  *   Reads the source operand as a word (32-bit) and stores it to the THA
- *   (Trap Handler Address) register. Updates Z and S flags based on the value.
+ *   (Trap Handler Address) register, and to the THA word (266B) of the
+ *   current domain's domain information table when one is declared
+ *   (ND-05.009.4 16.27). Updates Z and S flags based on the value.
  *
  *   The THA register contains the address of the current trap handler
  *   and is used for exception and interrupt handling.
@@ -60,6 +62,8 @@ void nd500_instr_ThaSet(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
     cpu->THA = value;
+    /* The table copy as well (ND-05.009.4 16.27) - see nd500_dit_write_tha. */
+    nd500_dit_write_tha(cpu, cpu->CED, value);
 
     // Set Z and S flags based on the value
     if (value == 0) {

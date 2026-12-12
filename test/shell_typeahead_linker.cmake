@@ -12,7 +12,10 @@ file(MAKE_DIRECTORY "${WORK}/GUEST" "${WORK}/SCRATCH")
 file(CREATE_LINK "${SYSTEM}" "${WORK}/SYSTEM" SYMBOLIC)
 file(COPY "${USERS}" DESTINATION "${WORK}")
 file(WRITE "${WORK}/nd500x.ini" "sintran-root = ${WORK}\nuser = GUEST\n")
-file(WRITE "${WORK}/in.txt" "LINKER-B01\nEXIT\nLINKER-B01\nEXIT\n")
+# The terminal type is set first. With none set, 16B answers 0 as on SINTRAN after a boot
+# (ndmonlib M24, measured on lane 2), and LINKER-B01 then asks "What is your terminal type?"
+# and reads the typed-ahead lines as answers. ",93" = own terminal, type 93.
+file(WRITE "${WORK}/in.txt" "SET-TERMINAL-TYPE ,93\nLINKER-B01\nEXIT\nLINKER-B01\nEXIT\n")
 execute_process(COMMAND "${ND500X}" --monitor --config "${WORK}/nd500x.ini"
                 WORKING_DIRECTORY "${WORK}"
                 INPUT_FILE "${WORK}/in.txt"
