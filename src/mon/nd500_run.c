@@ -378,9 +378,13 @@ static const char* fatal_trap_name(unsigned number) {
 /* The stop notice of a program that faulted without end: how many, and the last ones, oldest
  * first; addresses as segment and octal address, as SINTRAN III prints them. */
 static void faults_text(const Nd500FaultLoop* f, char* out, size_t size) {
-    size_t n = (size_t)snprintf(out, size, "[STOP] faults without end: %u traps in a row and no progress; "
-                                "the last %u:\n", (unsigned)f->count,
-                                (unsigned)(f->total < ND500_FAULT_LOOP_KEPT ? f->total : ND500_FAULT_LOOP_KEPT));
+    char reason[160];
+    snprintf(reason, sizeof reason, "faults without end: %u traps in a row and no progress; the last %u:",
+             (unsigned)f->count, (unsigned)(f->total < ND500_FAULT_LOOP_KEPT ? f->total : ND500_FAULT_LOOP_KEPT));
+    if (size == 0u) return;
+    out[0] = '\0';
+    nd500_stop_text_append(out, size, reason);
+    size_t n = strlen(out);
     const uint64_t first = f->total > ND500_FAULT_LOOP_KEPT ? f->total - ND500_FAULT_LOOP_KEPT : 0;
     for (uint64_t i = first; i < f->total && n < size; i++) {
         const unsigned at = (unsigned)(i % ND500_FAULT_LOOP_KEPT);
@@ -637,10 +641,12 @@ Nd500RunEnd nd500_run_execute(const Nd500RunRequest* req, Nd500RunResult* res) {
      * way SINTRAN III prints them ("At program address: 1 226350B"). */
     if (end == ND500_RUN_FAULT && res->text[0] == '\0') {
         const uint32_t p = m->stop_addr, d = m->stop_data;
-        snprintf(res->text, sizeof res->text,
-                 "[STOP] %s: at program address %u %oB, data address %u %oB, not handled by the program\n",
+        char reason[200];
+        snprintf(reason, sizeof reason,
+                 "%s: at program address %u %oB, data address %u %oB, not handled by the program",
                  nd500_stop_reason_str(m->stop_reason), (unsigned)(p >> 27), (unsigned)(p & 0x07FFFFFFu),
                  (unsigned)(d >> 27), (unsigned)(d & 0x07FFFFFFu));
+        nd500_stop_text_append(res->text, sizeof res->text, reason);
     }
 
     if (end == ND500_RUN_FAULTS) faults_text(&cpu->fault_loop, res->text, sizeof res->text);

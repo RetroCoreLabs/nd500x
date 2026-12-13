@@ -125,7 +125,25 @@ static Nd500RunEnd run_one(const char* descp, const char* name, Nd500RunResult* 
     return end;
 }
 
+/* Every stop line 80 columns at most, each "[STOP] " (nd500_stop_text_append): the reasons ndmonlib gives
+ * are often longer, and the end was cut off at the edge of an 80-column console. */
+static void test_stop_wrap(void) {
+    static const char why[] = "MON halt: UEAdministrator (321B) function 7 after a program that ended neither "
+                              "by 0B, 65B nor a user break: not measured";
+    char text[512] = "", back[512] = "";
+    int lines = 0, ok = 1;
+    nd500_stop_text_append(text, sizeof text, why);
+    for (char *p = text, *e; *p && (e = strchr(p, '\n')) != NULL; p = e + 1, lines++) {
+        ok = ok && (size_t)(e - p) <= 80u && strncmp(p, "[STOP] ", 7) == 0;
+        if (lines) strcat(back, " ");
+        strncat(back, p + 7, (size_t)(e - p) - 7u);
+    }
+    check(ok && lines == 2, "a 114-character stop reason is two lines of 80 columns at most, each [STOP]");
+    check(strcmp(back, why) == 0, "the lines hold the whole reason, word for word");
+}
+
 int main(void) {
+    test_stop_wrap();
     char root[] = "/tmp/nd500x-runstops-XXXXXX";
     if (!mkdtemp(root)) { perror("mkdtemp"); return 1; }
     char dir[600], descp[700], path[700], why[400], what[900];

@@ -48,6 +48,12 @@ const Nd500MonServices* nd500_mon_glue_services(void);
  * the CPU the handler with glue as its context (NULL: the console session). */
 void nd500_mon_install(Nd500Cpu* cpu, Nd500MonGlue* glue);
 
+/* A stop reason in lines of at most 80 characters, each "[STOP] " and part of it, broken at a space;
+ * line is called once per line (no new line in s). */
+void nd500_stop_wrap(const char* text, void (*line)(void* arg, const char* s), void* arg);
+/* The same lines, each with a new line, added to the end of out (a NUL-ended text of size bytes). */
+void nd500_stop_text_append(char* out, size_t size, const char* reason);
+
 #ifdef __cplusplus
 }
 #endif

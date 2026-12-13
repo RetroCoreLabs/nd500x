@@ -257,6 +257,51 @@ static void glue_say(Nd500MonGlue* glue, const char* fmt, ...) {
     va_end(ap);
 }
 
+/* The stop text in lines of at most 80 characters, each "[STOP] " and part of text, broken at a space
+ * (a word longer than a line is cut where the line is full), each ending in a new line. The consoles
+ * are 80 columns wide; a longer line was cut off at the edge and the end of the reason was lost. */
+void nd500_stop_wrap(const char* text, void (*line)(void* arg, const char* s), void* arg) {
+    static const char prefix[] = "[STOP] ";
+    enum { COLUMNS = 80 };
+    const size_t room = COLUMNS - (sizeof prefix - 1u);
+    char out[COLUMNS + 1];
+    while (*text == ' ') text++;
+    do {
+        size_t n = strlen(text);
+        if (n > room) {
+            n = room;
+            while (n > 0u && text[n] != ' ') n--;
+            if (n == 0u) n = room;
+        }
+        snprintf(out, sizeof out, "%s%.*s", prefix, (int)n, text);
+        line(arg, out);
+        text += n;
+        while (*text == ' ') text++;
+    } while (*text != '\0');
+}
+
+typedef struct StopText { char* out; size_t size; } StopText;
+
+static void stop_text_line(void* arg, const char* s) {
+    StopText* t = (StopText*)arg;
+    const size_t n = strlen(t->out);
+    if (n + 1u < t->size) snprintf(t->out + n, t->size - n, "%s\n", s);
+}
+
+void nd500_stop_text_append(char* out, size_t size, const char* reason) {
+    StopText t = {out, size};
+    if (size == 0u) return;
+    nd500_stop_wrap(reason, stop_text_line, &t);
+}
+
+static void glue_stop_line(void* arg, const char* s) {
+    glue_say((Nd500MonGlue*)arg, "%s\n", s);
+}
+
+static void glue_stop(Nd500MonGlue* glue, const char* reason) {
+    nd500_stop_wrap(reason, glue_stop_line, glue);
+}
+
 static int glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
                         uint32_t* out_resolved)
 {
@@ -400,8 +445,11 @@ static int glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
          * that is ndmonlib refusing a form nobody measured, and without the reason the run
          * looked like a clean end (nd-lang moncall probe M70: 70B with a file name ndmonlib
          * does not take). */
-        if (!nd500_quiet || !ctx.program_ended) glue_say(glue, "[STOP] MON halt: %s\n",
-               ctx.halt_reason ? ctx.halt_reason : "unknown reason");
+        if (!nd500_quiet || !ctx.program_ended) {
+            char reason[1024];
+            snprintf(reason, sizeof reason, "MON halt: %s", ctx.halt_reason ? ctx.halt_reason : "unknown reason");
+            glue_stop(glue, reason);
+        }
         *out_resolved = ctx.return_address;
         return INDIRECT_ERROR;
     }
@@ -417,10 +465,12 @@ static int glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
         /* The number comes from ctx.mon_number itself, not from ndmonlib's name table: a call
          * that is not in that table (BM-FILERE-B02 makes one) printed "MON ? (UNKNOWN)", so
          * the stop could not be named. */
-        glue_say(glue, "[STOP] Unimplemented MON %oB (%s) with %u args\n",
-               (unsigned)ctx.mon_number,
-               mon_name ? mon_name : "not in ndmonlib's name table",
-               ctx.arg_count);
+        {
+            char reason[256];
+            snprintf(reason, sizeof reason, "Unimplemented MON %oB (%s) with %u args", (unsigned)ctx.mon_number,
+                     mon_name ? mon_name : "not in ndmonlib's name table", ctx.arg_count);
+            glue_stop(glue, reason);
+        }
         for (uint32_t i = 0; i < ctx.arg_count && i < MON_MAX_ARGS; i++) {
             uint16_t val = ctx.read_word ? ctx.read_word(ctx.cpu, ctx.arg_addresses[i]) : 0;
             glue_say(glue, "  Arg[%u] @ 0x%08X = 0x%04X (%u)\n",
