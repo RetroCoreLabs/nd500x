@@ -95,8 +95,8 @@ static void domain_info_from_path(Nd500StagedDom* staged, const char* path, MonD
  * not on the pack, with "BM-FILERE-XX-B02:SEG" (the quotes included) and FREE SEGMENT NOT FOUND;
  * nd500x ran it without the segment. The file is looked for in the folder of the user in the
  * name, or the domain's own folder and then SYSTEM's, never the folder of the user who started it
- * (lane 2, nd-lang docs/measurements/core-round33-2026-12-14.md). nd500x does not place a free segment, so a domain whose segment is there is refused
- * by name. 0 nothing linked, -2 with why[] set. */
+ * (lane 2, nd-lang docs/measurements/core-round33-2026-12-14.md). A segment that is there is placed into
+ * the domain (ndlib_staged_place_free_segment). 0 all placed or nothing linked, -2 with why[] set. */
 /* The file part of a host path: the texts a user sees name the file, never the host folder that
  * holds it (sintranx BUGS S76). */
 static const char* file_part(const char* path) {
@@ -131,9 +131,10 @@ static int check_linked_segments(Nd500StagedDom* staged, const char* path, const
         char own[1300], other[1300];
         snprintf(own, sizeof own, "%s/%s", dir, file);
         snprintf(other, sizeof other, "%s/../%s/%s", dir, user[0] ? user : "SYSTEM", file);
-        if ((!user[0] && access(own, F_OK) == 0) || access(other, F_OK) == 0) {
-            snprintf(why, whyn, "%s links the free segment %s, which nd500x does not place", file_part(path), name);
-            return -2;
+        const char* found = (!user[0] && access(own, F_OK) == 0) ? own : (access(other, F_OK) == 0 ? other : NULL);
+        if (found) {
+            if (ndlib_staged_place_free_segment(staged, s, found, name, why, whyn) != 0) return -2;
+            continue;
         }
         /* Lane 2 (nd-lang docs/measurements/core-round33-2026-12-14.md): ND (SYSTEM)BM-FILERE-B02 typed by
          * LANE2 gives "(SYSTEM)BM-FILERE-XX-B02:SEG"; a LANE2 copy of the same domain gives the name bare.

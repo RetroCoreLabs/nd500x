@@ -132,6 +132,10 @@ int ndlib_staged_segment_count(Nd500StagedDom* d);
 const uint8_t* ndlib_staged_segment_data(Nd500StagedDom* d, int index, uint32_t* out_size, uint32_t* out_load_addr);
 const uint8_t* ndlib_staged_data_section(Nd500StagedDom* d, int index, uint32_t* out_size, uint32_t* out_load_addr);
 int ndlib_staged_linked_segment(Nd500StagedDom* d, int index, char* name, size_t size);
+/* Place the parts of segment `index` that the staged :DOM links to the free segment file at
+ * seg_path (ndlib_dom.c). 0 placed, -2 with why[] set. */
+int ndlib_staged_place_free_segment(Nd500StagedDom* d, int index, const char* seg_path, const char* seg_name,
+                                    char* why, size_t whyn);
 int ndlib_staged_segment_info(Nd500StagedDom* d, int index, uint32_t* prog_size, uint32_t* prog_addr,
                                uint32_t* data_size, uint32_t* data_addr,
                                int* is_linked, int* is_used);

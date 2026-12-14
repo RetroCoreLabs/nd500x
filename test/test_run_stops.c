@@ -11,8 +11,9 @@
  *  2. The next program in the same process starts clean: it does not stop at its first
  *     instruction with the trap of the one before (CPU-STAT after CONVERT-DOM-A03).
  *  3. A :DOM that links a free segment (:SEG) which is not there is refused with the two lines
- *     SINTRAN III VSX/500 L printed for BM-FILERE-B02 on lane 2; one whose segment is there is
- *     refused by name, since nd500x does not place free segments.
+ *     SINTRAN III VSX/500 L printed for BM-FILERE-B02 on lane 2; one whose segment is there gets
+ *     the segment's part placed as its own segment, and a segment file that does not fit (link
+ *     key, segment number, too short) is refused by name.
  *
  * The domains are old-format ones (DESCRIPTION-FILE:DESC, :PSEG, :DSEG), as in
  * test_run_mon_thread.c:  call 0xf8000000,$0 (MON 0B) and call 0x10000000,$0 (segment 2, which
@@ -95,6 +96,21 @@ static void make_linked_dom(const char* dir, const char* file, const char* seg) 
     memcpy(&h[0x954], seg, strlen(seg));
     h[0x954 + strlen(seg)] = '\'';
     write_file(dir, file, h, sizeof h);
+}
+
+/* A segment file in the shape of the BACKUP-MANAGER B02 ones (floppy 211226B02-EN-01D): lock
+ * FFFF0000, the program part at 0x10 (LB 0x1800, SZ 0x800, ATT 10002000), its segment number at
+ * 0x48, the data part at 0x2C unused. The program bytes count 0, 1, 2, ... */
+static void make_seg(const char* dir, const char* file, uint32_t lock, uint8_t number) {
+    static uint8_t f[0x2000];
+    memset(f, 0, sizeof f);
+    put32(f, 0, lock);
+    put32(f, 0x10, 0x1800u);
+    put32(f, 0x14, 0x800u);
+    put32(f, 0x18, 0x10002000u);
+    f[0x48] = number;
+    for (int i = 0; i < 0x800; i++) f[0x1800 + i] = (uint8_t)i;
+    write_file(dir, file, f, sizeof f);
 }
 
 static Nd500Machine g_machine;
@@ -197,16 +213,41 @@ int main(void) {
     check(rc == -2 && strstr(why, "FREE SEGMENT NOT FOUND") != NULL, what);
     snprintf(dir, sizeof dir, "%s/U", root);
 
-    static const uint8_t seg[4] = { 0, 0, 0, 0 };
-    write_file(dir, "THERE.SEG", seg, sizeof seg);
+    make_seg(dir, "THERE.SEG", 0xFFFF0000u, 1);
     make_linked_dom(dir, "LINKS2.DOM", "(U)THERE:SEG");
     snprintf(path, sizeof path, "%s/LINKS2.DOM", dir);
     rc = nd500_run_stage_dom(path, &info, why, sizeof why);
-    snprintf(what, sizeof what, "one that is there is refused by name (%d, \"%s\")", rc, why);
-    check(rc == -2 && strstr(why, "(U)THERE:SEG, which nd500x does not place") != NULL, what);
+    snprintf(what, sizeof what, "one that is there is placed (%d, \"%s\")", rc, rc == 1 ? "" : why);
+    check(rc == 1, what);
+    uint32_t size = 0, at = 1;
+    const uint8_t* bytes = ndlib_staged_segment_data(ndlib_staged_default(), 1, &size, &at);
+    check(bytes != NULL && size == 0x800u && at == 0 && bytes[0] == 0 && bytes[0x7FF] == 0xFF,
+          "segment 1 of the domain holds the segment file's program part (0x800 bytes from 0x1800)");
+
+    make_seg(dir, "BADKEY.SEG", 0x12340000u, 1);
+    make_linked_dom(dir, "LINKS3.DOM", "(U)BADKEY:SEG");
+    snprintf(path, sizeof path, "%s/LINKS3.DOM", dir);
+    rc = nd500_run_stage_dom(path, &info, why, sizeof why);
+    snprintf(what, sizeof what, "a link key that does not match the lock is refused (%d, \"%s\")", rc, why);
+    check(rc == -2 && strstr(why, "(U)BADKEY:SEG: link key FFFF0000 does not match the segment's lock 12340000"), what);
     /* sintranx BUGS S76: a refusal names the file, never the host folder it is in. */
     snprintf(what, sizeof what, "that text names the file only (\"%s\")", why);
-    check(strncmp(why, "LINKS2.DOM links", 16) == 0 && strstr(why, root) == NULL, what);
+    check(strstr(why, root) == NULL, what);
+
+    make_seg(dir, "SEG5.SEG", 0xFFFF0000u, 5);
+    make_linked_dom(dir, "LINKS4.DOM", "(U)SEG5:SEG");
+    snprintf(path, sizeof path, "%s/LINKS4.DOM", dir);
+    rc = nd500_run_stage_dom(path, &info, why, sizeof why);
+    snprintf(what, sizeof what, "a segment file of another segment number is refused (%d, \"%s\")", rc, why);
+    check(rc == -2 && strstr(why, "its program part is segment 5, the domain links it as segment 1"), what);
+
+    static const uint8_t shortseg[4] = { 0, 0, 0, 0 };
+    write_file(dir, "SHORT.SEG", shortseg, sizeof shortseg);
+    make_linked_dom(dir, "LINKS5.DOM", "(U)SHORT:SEG");
+    snprintf(path, sizeof path, "%s/LINKS5.DOM", dir);
+    rc = nd500_run_stage_dom(path, &info, why, sizeof why);
+    snprintf(what, sizeof what, "a file shorter than a segment header is refused (%d, \"%s\")", rc, why);
+    check(rc == -2 && strstr(why, "(U)SHORT:SEG is shorter than a segment file header"), what);
 
     snprintf(path, sizeof path, "%s/NONE.DOM", dir);
     rc = nd500_run_stage_dom(path, &info, why, sizeof why);

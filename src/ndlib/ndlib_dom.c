@@ -238,10 +238,18 @@ static int load_dom_segments(Nd500StagedDom* d) {
  * Load SEG file segments (single segment in SEG-specific area)
  *============================================================================*/
 
-/* SEG-specific offsets (per ND-860289-2-EN page 250)
- * Reference: C# SEGHeader.cs uses progOffset: 0x14, dataOffset: 0x30 */
-#define OFF_SEG_PROGRAM 0x14    /* Program part at 0024 octal = 0x14 */
-#define OFF_SEG_DATA    0x30    /* Data part at 0060 octal = 0x30 */
+/* :SEG header offsets, read off the four BACKUP-MANAGER B02 segment files on floppy
+ * 211226B02-EN-01D (BM-FILERE/OPERAT/DEFINI/SCHED-EN-B02:SEG): the program part's ATT
+ * (10002000) is at byte 0x18 and the data part's (E1002000) at 0x34, so the 28-byte parts start at
+ * 0x10 and 0x2C; in all four the data part ends exactly at the end of the file. The OCR of
+ * ND-860289-2-EN page 250 reads 0024/0060, and C# SEGHeader.cs used 0x14/0x30 from it: 4 bytes
+ * too far. The two bytes at 0x48 (manual 0110, "PR DA") are the logical segment numbers of the
+ * program and the data part: 1 and 2 in all four, where BM-FILERE-B02:DOM links its segment 1
+ * program part and its segment 2 data part. */
+#define OFF_SEG_PROGRAM 0x10
+#define OFF_SEG_DATA    0x2C
+#define OFF_SEG_PR_NO   0x48
+#define OFF_SEG_DA_NO   0x49
 
 static int load_seg_segments(Nd500StagedDom* d) {
     FILE* f = d->file;
@@ -478,6 +486,97 @@ int ndlib_staged_linked_segment(Nd500StagedDom* d, int index, char* name, size_t
         name[last - first] = '\0';
         return 1;
     }
+    return 0;
+}
+
+/* Place the linked parts of segment `index` of the staged :DOM from the free segment file at
+ * `seg_path` (`seg_name` is the name as the domain gives it, used in the texts).
+ *
+ * ND-860289-2-EN 3.1.2: a free segment has a number 0..31 and occupies that number in the domain
+ * linked to it; the domain part holds, instead of LB and SZ, the name indexes and the LINKKEY,
+ * which "should match the LINK LOCK" of the segment file (Appendix E, and BM-FILERE-B02:DOM's
+ * key FFFF0000 is the lock of BM-FILERE-XX-B02:SEG's English copies). Each domain gets its own
+ * copy of the data part unless SHARED-DATA-SEGMENT is set (ND-860289-2-EN, OPEN-SEGMENT); one
+ * run places one domain, so a copy is what is placed here.
+ *
+ * Not placed, and refused by name: a segment file with free segments of its own (included
+ * segments), a link key that does not match, a part whose number is not `index`. The real
+ * monitor's texts for these (ILLEGAL FREE SEGMENT, IS NOT A SEGMENT FILE, ... in ND-500-MON's
+ * error list) are not measured, so the texts are nd500x's own.
+ *
+ * 0 placed, -2 with why[] set. */
+int ndlib_staged_place_free_segment(Nd500StagedDom* d, int index, const char* seg_path, const char* seg_name,
+                                    char* why, size_t whyn) {
+    if (!d->is_loaded || !d->is_dom || index < 0 || index >= 32) {
+        snprintf(why, whyn, "%s: no domain staged to link it to", seg_name);
+        return -2;
+    }
+    FILE* f = dom_open(seg_path);
+    if (!f) {
+        snprintf(why, whyn, "%s cannot be opened", seg_name);
+        return -2;
+    }
+    static uint8_t h[ND500_HEADER_SIZE];
+    fseek(f, 0, SEEK_END);
+    const long file_size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (file_size < (long)sizeof h || fread(h, 1, sizeof h, f) != sizeof h) {
+        fclose(f);
+        snprintf(why, whyn, "%s is shorter than a segment file header", seg_name);
+        return -2;
+    }
+    /* The segment file's own linked segments: the 32 descriptors at the same place as a domain's
+     * (Appendix E: the common part of the two headers is aligned), one with ATT.LINKED is an
+     * included segment. */
+    for (int s = 0; s < 32; s++)
+        for (int part = 0; part < 2; part++)
+            if (is_linked_segment(&h[OFF_DOM_SEGTAB + s * SEG_DESC_SIZE + part * SEG_PART_SIZE + SEG_OFF_ATT])) {
+                fclose(f);
+                snprintf(why, whyn, "%s links free segments of its own, which nd500x does not place", seg_name);
+                return -2;
+            }
+    const uint32_t lock = nd500_read32(&h[OFF_LINKLOCK]);
+    const uint8_t* dom = &d->header.raw[OFF_DOM_SEGTAB + index * SEG_DESC_SIZE];
+    for (int part = 0; part < 2; part++) {
+        const uint8_t* dp = &dom[part * SEG_PART_SIZE];
+        if (!is_linked_segment(&dp[SEG_OFF_ATT])) continue;
+        const uint32_t key = nd500_read32(&dp[SEG_OFF_SZ]);
+        if (key != lock) {
+            fclose(f);
+            snprintf(why, whyn, "%s: link key %08X does not match the segment's lock %08X", seg_name, key, lock);
+            return -2;
+        }
+        const uint8_t* sp = &h[part == 0 ? OFF_SEG_PROGRAM : OFF_SEG_DATA];
+        const int number = h[part == 0 ? OFF_SEG_PR_NO : OFF_SEG_DA_NO];
+        if (number != index || !is_segment_used(&sp[SEG_OFF_ATT])) {
+            fclose(f);
+            snprintf(why, whyn, "%s: its %s part is segment %d, the domain links it as segment %d", seg_name,
+                     part == 0 ? "program" : "data", number, index);
+            return -2;
+        }
+        const uint32_t lb = nd500_read32(&sp[SEG_OFF_LB]);
+        const uint32_t sz = nd500_read32(&sp[SEG_OFF_SZ]);
+        uint8_t* bytes = NULL;
+        if (validate_segment_bounds(lb, sz, file_size) != 1 || (bytes = malloc(sz)) == NULL ||
+            fseek(f, (long)lb, SEEK_SET) != 0 || fread(bytes, 1, sz, f) != sz) {
+            free(bytes);
+            fclose(f);
+            snprintf(why, whyn, "%s: its %s part (%u bytes at %u) cannot be read", seg_name,
+                     part == 0 ? "program" : "data", (unsigned)sz, (unsigned)lb);
+            return -2;
+        }
+        uint8_t** slot = part == 0 ? &d->segment_data[index] : &d->data_data[index];
+        free(*slot);
+        *slot = bytes;
+        if (part == 0) {
+            d->segment_size[index] = sz;
+            d->segment_load_addr[index] = nd500_read32(&sp[SEG_OFF_FLA]);
+        } else {
+            d->data_size[index] = sz;
+            d->data_load_addr[index] = nd500_read32(&sp[SEG_OFF_FLA]);
+        }
+    }
+    fclose(f);
     return 0;
 }
 
