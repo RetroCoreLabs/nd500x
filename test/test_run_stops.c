@@ -178,6 +178,24 @@ int main(void) {
     int rc = nd500_run_stage_dom(path, &info, why, sizeof why);
     snprintf(what, sizeof what, "a free segment that is not there refuses the domain (%d, \"%s\")", rc, why);
     check(rc == -2 && strcmp(why, "\"NOT-THERE-B02:SEG\"\nFREE SEGMENT NOT FOUND") == 0, what);
+    /* Lane 2 (nd-lang docs/measurements/core-round33-2026-12-14.md): a domain of another user names the
+     * free segment with that user in front, "(SYSTEM)BM-FILERE-XX-B02:SEG" for LANE2; the user's own
+     * domain names it bare. */
+    rc = nd500_run_stage_dom_as(ndlib_staged_default(), path, "OTHER", &info, why, sizeof why);
+    snprintf(what, sizeof what, "run by another user it names the domain's user (%d, \"%s\")", rc, why);
+    check(rc == -2 && strcmp(why, "\"(U)NOT-THERE-B02:SEG\"\nFREE SEGMENT NOT FOUND") == 0, what);
+    rc = nd500_run_stage_dom_as(ndlib_staged_default(), path, "U", &info, why, sizeof why);
+    snprintf(what, sizeof what, "run by the domain's own user it names it bare (%d, \"%s\")", rc, why);
+    check(rc == -2 && strcmp(why, "\"NOT-THERE-B02:SEG\"\nFREE SEGMENT NOT FOUND") == 0, what);
+    /* The same lane-2 runs: the logged-in user's folder is not looked in (only the domain's, then SYSTEM). */
+    snprintf(dir, sizeof dir, "%s/OTHER", root);
+    mkdir(dir, 0755);
+    static const uint8_t other_seg[4] = { 0, 0, 0, 0 };
+    write_file(dir, "NOT-THERE-B02.SEG", other_seg, sizeof other_seg);
+    rc = nd500_run_stage_dom_as(ndlib_staged_default(), path, "OTHER", &info, why, sizeof why);
+    snprintf(what, sizeof what, "a segment in the logged-in user's folder is not found (%d, \"%s\")", rc, why);
+    check(rc == -2 && strstr(why, "FREE SEGMENT NOT FOUND") != NULL, what);
+    snprintf(dir, sizeof dir, "%s/U", root);
 
     static const uint8_t seg[4] = { 0, 0, 0, 0 };
     write_file(dir, "THERE.SEG", seg, sizeof seg);

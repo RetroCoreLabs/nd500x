@@ -152,6 +152,13 @@ int nd500_run_stage_dom(const char* path, MonDomainInfo* info, char* why, size_t
 int nd500_run_stage_dom_to(Nd500StagedDom* staged, const char* path, MonDomainInfo* info, char* why,
                            size_t whyn);
 
+/* The same for a program started by `user` (the logged-in user; NULL or empty: not known). A free
+ * segment the domain names without a user is looked for in the domain's folder, then SYSTEM's; when
+ * it is not there and the domain is another user's, the refusal names it with the domain's user in
+ * front (lane 2, nd-lang docs/measurements/core-round33-2026-12-14.md). */
+int nd500_run_stage_dom_as(Nd500StagedDom* staged, const char* path, const char* user,
+                           MonDomainInfo* info, char* why, size_t whyn);
+
 /* Fill *info for a staged domain: the user whose directory held it, its name, old format or
  * not (then 421B names its segment), the segments it uses. */
 void nd500_run_domain_info(const char* owner, const char* name, int old_format, MonDomainInfo* info);

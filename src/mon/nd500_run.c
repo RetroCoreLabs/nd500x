@@ -31,6 +31,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #ifdef _WIN32
 #include <io.h>
 #ifndef F_OK
@@ -93,8 +94,8 @@ static void domain_info_from_path(Nd500StagedDom* staged, const char* path, MonD
  * VSX/500 L on nd100x (lane 2, 2026-12-02) refused BM-FILERE-B02, whose BM-FILERE-XX-B02:SEG is
  * not on the pack, with "BM-FILERE-XX-B02:SEG" (the quotes included) and FREE SEGMENT NOT FOUND;
  * nd500x ran it without the segment. The file is looked for in the folder of the user in the
- * name, or the domain's own folder and then SYSTEM's (inference: the order SINTRAN uses was not
- * measured). nd500x does not place a free segment, so a domain whose segment is there is refused
+ * name, or the domain's own folder and then SYSTEM's, never the folder of the user who started it
+ * (lane 2, nd-lang docs/measurements/core-round33-2026-12-14.md). nd500x does not place a free segment, so a domain whose segment is there is refused
  * by name. 0 nothing linked, -2 with why[] set. */
 /* The file part of a host path: the texts a user sees name the file, never the host folder that
  * holds it (sintranx BUGS S76). */
@@ -103,7 +104,8 @@ static const char* file_part(const char* path) {
     return slash ? slash + 1 : path;
 }
 
-static int check_linked_segments(Nd500StagedDom* staged, const char* path, char* why, size_t whyn) {
+static int check_linked_segments(Nd500StagedDom* staged, const char* path, const char* run_by, char* why,
+                                 size_t whyn) {
     for (int s = 0; s < 32; s++) {
         char name[128];
         const int r = ndlib_staged_linked_segment(staged, s, name, sizeof name);
@@ -133,7 +135,15 @@ static int check_linked_segments(Nd500StagedDom* staged, const char* path, char*
             snprintf(why, whyn, "%s links the free segment %s, which nd500x does not place", file_part(path), name);
             return -2;
         }
-        snprintf(why, whyn, "\"%s\"\nFREE SEGMENT NOT FOUND", name);
+        /* Lane 2 (nd-lang docs/measurements/core-round33-2026-12-14.md): ND (SYSTEM)BM-FILERE-B02 typed by
+         * LANE2 gives "(SYSTEM)BM-FILERE-XX-B02:SEG"; a LANE2 copy of the same domain gives the name bare.
+         * So a name with no user gets the domain's user in front when that is not the one who started it. */
+        const char* owner = strrchr(dir, '/');
+        owner = owner ? owner + 1 : dir;
+        if (!close && run_by && run_by[0] && strcasecmp(owner, run_by) != 0)
+            snprintf(why, whyn, "\"(%s)%s\"\nFREE SEGMENT NOT FOUND", owner, name);
+        else
+            snprintf(why, whyn, "\"%s\"\nFREE SEGMENT NOT FOUND", name);
         return -2;
     }
     return 0;
@@ -145,9 +155,14 @@ int nd500_run_stage_dom(const char* path, MonDomainInfo* info, char* why, size_t
 
 int nd500_run_stage_dom_to(Nd500StagedDom* staged, const char* path, MonDomainInfo* info, char* why,
                            size_t whyn) {
+    return nd500_run_stage_dom_as(staged, path, NULL, info, why, whyn);
+}
+
+int nd500_run_stage_dom_as(Nd500StagedDom* staged, const char* path, const char* user,
+                           MonDomainInfo* info, char* why, size_t whyn) {
     if (ndlib_staged_load_header(staged, path) != 0) { snprintf(why, whyn, "DOM load failed: %s", file_part(path)); return -2; }
     if (ndlib_staged_load_segments(staged) != 0) { snprintf(why, whyn, "DOM segment load failed: %s", file_part(path)); return -2; }
-    if (check_linked_segments(staged, path, why, whyn) != 0) return -2;
+    if (check_linked_segments(staged, path, user, why, whyn) != 0) return -2;
     domain_info_from_path(staged, path, info);
     return 1;
 }
@@ -694,7 +709,7 @@ Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd50
     }
     MonDomainInfo info;
     Nd500Placed placed;
-    if (nd500_run_stage_dom_to(r.staged, path, &info, why, whyn) == 1) {
+    if (nd500_run_stage_dom_as(r.staged, path, r.session ? r.session->user : NULL, &info, why, whyn) == 1) {
         if (!r.domain) r.domain = &info;
         if (!r.program_name) r.program_name = path;
         if (nd500_run_place(&r, &placed) != 0) {

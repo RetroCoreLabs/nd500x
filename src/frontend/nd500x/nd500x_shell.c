@@ -289,7 +289,8 @@ static void staged_domain_set(const char* owner, const char* fname, int old_form
 
 /* Stage the :DOM file at host path `path` (nd500_run_stage_dom). Returns 1, or -2 with why[] set. */
 static int stage_domain_file(const char* path, char* why, size_t whyn) {
-    return nd500_run_stage_dom(path, &g_staged_domain, why, whyn);
+    return nd500_run_stage_dom_as(ndlib_staged_default(), path, mon_config_get_current_user(),
+                                  &g_staged_domain, why, whyn);
 }
 
 static int stage_domain(const char* name, char* path, size_t n, char* why, size_t whyn) {
