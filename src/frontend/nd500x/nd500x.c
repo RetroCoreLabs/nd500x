@@ -598,6 +598,17 @@ int main(int argc, char** argv) {
     if (dump_path) return serve_dump(dump_path, dap_port);
     nd500_run_machine_start(&machine, &cpu, NULL, ND500_RUN_MACHINE_MEMORY);
 
+    /* nd500x and ndmonlib must agree on MonSystem, MonSession and MonProgram: built from two versions
+     * of mon_session.h, every field after the change is read at the wrong place with no error
+     * (ndmonlib MON_LAYOUT_CHECK; sintranx BUGS S108). nd500x stops, naming the record. */
+    {
+        char layout_why[200];
+        if (MON_LAYOUT_CHECK(layout_why, sizeof layout_why) != 0) {
+            fprintf(stderr, "nd500x: %s\n", layout_why);
+            return 1;
+        }
+    }
+
     /* Initialize SINTRAN MON call emulation */
     mon_init();
 
