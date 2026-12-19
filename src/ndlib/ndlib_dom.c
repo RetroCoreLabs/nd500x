@@ -18,6 +18,7 @@
 #include <string.h>
 #include <stdarg.h>
 #ifdef ND500X_WITH_NDMON
+#include <ndmon/mon_host_files.h>
 #include <ndmon/mon_path.h>
 #endif
 
@@ -56,11 +57,14 @@ void ndlib_staged_free(Nd500StagedDom* d) {
     free(d);
 }
 
-/* A FIFO, a socket or a device is not opened, and the open never waits (ndmonlib mon_host_open). In
+/* As ndmonlib opens files (mon_hf_open_read_stream): through the host's own file entry when it has one
+ * (a domain on an entered disc image, sintranx BUGS S113), else a FIFO, a socket or a device is not
+ * opened and the open never waits. The reason is not used: the callers answer with their own codes. In
  * the build without ndmonlib there is no SINTRAN root and no shell: a plain open. */
 static FILE* dom_open(const char* path) {
 #ifdef ND500X_WITH_NDMON
-    return mon_host_open(path, "rb");
+    const char* why = NULL;
+    return mon_hf_open_read_stream(path, &why);
 #else
     return fopen(path, "rb");
 #endif

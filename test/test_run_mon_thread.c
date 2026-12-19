@@ -120,6 +120,8 @@ const char* __real_mon_get_octal(uint32_t n);
 const char* __wrap_mon_get_octal(uint32_t n) { seen("mon_get_octal"); return __real_mon_get_octal(n); }
 FILE* __real_mon_host_open(const char* path, const char* mode);
 FILE* __wrap_mon_host_open(const char* path, const char* mode) { seen("mon_host_open"); return __real_mon_host_open(path, mode); }
+FILE* __real_mon_hf_open_read_stream(const char* path, const char** why);
+FILE* __wrap_mon_hf_open_read_stream(const char* path, const char** why) { seen("mon_hf_open_read_stream"); return __real_mon_hf_open_read_stream(path, why); }
 bool __real_mon_is_escape_break(uint32_t dev, uint8_t c);
 bool __wrap_mon_is_escape_break(uint32_t dev, uint8_t c) { seen("mon_is_escape_break"); return __real_mon_is_escape_break(dev, c); }
 void __real_mon_logv(MonLogLevel l, const char* fmt, va_list ap);
