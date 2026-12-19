@@ -886,41 +886,19 @@ static void cmd_shell_parity(int argc, char** argv) {
     mon_parity_command(stdout, "SHELL-PARITY", argc - 1, argv + 1, 1);
 }
 
-/* One command line through ndmonlib: its questions are asked here. The last step's result. */
+/* The shell's ask for ndmonlib's mon_command_line, which answers from a MODE job itself first. */
+static char* command_ask(const char* prompt, bool secret, void* ctx) {
+    (void)ctx;
+    return secret ? shell_secret(prompt) : shell_answer(prompt);
+}
+
+/* One command line through ndmonlib (mon_command_line: its questions asked by command_ask, the MODE
+ * job's console while a job runs; nd-lang docs/ndmon-to-ndmonlib-2026-12-19.md step D). The last
+ * step's result. */
 static int run_command_line(const char* line, MonCommandStep* step) {
     const char* own[NCOMMANDS];
-    char* answer = NULL;
     for (int i = 0; i < NCOMMANDS; i++) own[i] = COMMANDS[i].name;
-    ConsoleIO* prev = mon_file_table_get_console();
-    ConsoleIO* const cmd_console = mon_mode_running() ? mon_mode_console() : &g_cmd_console;
-    mon_file_table_set_console(cmd_console);
-    int r = mon_command_begin(line, own, (size_t)NCOMMANDS, step);
-    while (r == MON_COMMAND_ASK || r == MON_COMMAND_CHECK) {
-        if (r == MON_COMMAND_CHECK) {
-            mon_command_password_work(step->job);
-            r = mon_command_answer(NULL, step);
-            continue;
-        }
-        mon_file_table_set_console(prev);
-        fflush(stdout);
-        answer = step->secret ? shell_secret(step->prompt) : shell_answer(step->prompt);
-        mon_file_table_set_console(cmd_console);
-        if (!answer) {                   /* the MODE file has ended, or the line is gone */
-            if (mon_mode_running())
-                printf("%s: not carried out (the MODE file ended before the answer; not measured)\n",
-                       step->command ? step->command : "the command");
-            mon_command_cancel();
-            r = MON_COMMAND_DONE;
-            step->command = NULL;
-            break;
-        }
-        r = mon_command_answer(answer, step);
-        mon_password_wipe(answer, strlen(answer));
-        free(answer);
-    }
-    mon_file_table_set_console(prev);
-    fflush(stdout);
-    return r;
+    return mon_command_line(line, own, (size_t)NCOMMANDS, &g_cmd_console, command_ask, NULL, stdout, step);
 }
 
 /* The commands of SINTRAN III the shell also takes with nobody logged in. */
