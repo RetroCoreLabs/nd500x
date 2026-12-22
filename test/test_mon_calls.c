@@ -1644,13 +1644,13 @@ static void test_mon_413B_fscdnt_file_not_open(void) {
         TEST_FAIL("MON 413B returns error for unopened file", "should fail");
     }
 
-    /* Check error code is 90 (132B No file opened with this number) */
-    if (cpu.I[0] == MON_ERR_FILE_NOT_OPEN) {
-        TEST_PASS("MON 413B error code is 90 (file not open)");
+    /* 413B of a file that is not open was not measured on SINTRAN III (lane 2 measured only the normal case, nd-lang
+     * probe M2G43), so ndmonlib stops the call by name instead of giving a made-up error number (ndmonlib 95cbb76). */
+    if (ctx.halt_requested && ctx.halt_reason != NULL && strstr(ctx.halt_reason, "not open") != NULL) {
+        TEST_PASS("MON 413B of a file not open stops by name (not measured)");
     } else {
-        char msg[64];
-        snprintf(msg, sizeof(msg), "got %u", cpu.I[0]);
-        TEST_FAIL("MON 413B error code is 90 (file not open)", msg);
+        TEST_FAIL("MON 413B of a file not open stops by name (not measured)",
+                  ctx.halt_reason != NULL ? ctx.halt_reason : "no stop");
     }
 
     teardown();
