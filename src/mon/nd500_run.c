@@ -705,7 +705,10 @@ Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd50
     Nd500StagedDom* own = NULL;
     if (!r.staged) {
         own = ndlib_staged_new();
-        if (!own) { snprintf(why, whyn, "no memory for the domain"); return res->end; }
+        if (!own) {
+          snprintf(why, whyn, "no memory for the domain: %s", file_part(path));
+          return res->end;
+        }
         r.staged = own;
     }
     MonDomainInfo info;
@@ -714,7 +717,9 @@ Nd500RunEnd nd500_run_program(const Nd500RunRequest* req, const char* path, Nd50
         if (!r.domain) r.domain = &info;
         if (!r.program_name) r.program_name = path;
         if (nd500_run_place(&r, &placed) != 0) {
-            snprintf(why, whyn, "DOM configuration failed");
+          /* The file is named, as in "DOM load failed: <file>": the host prints
+           * this text as it is (sintranx BUGS S76). */
+          snprintf(why, whyn, "DOM configuration failed: %s", file_part(path));
         } else {
             (void)nd500_run_execute(&r, res);
             nd500_run_release(&r, &placed);

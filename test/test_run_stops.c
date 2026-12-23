@@ -224,6 +224,35 @@ int main(void) {
     check(bytes != NULL && size == 0x800u && at == 0 && bytes[0] == 0 && bytes[0x7FF] == 0xFF,
           "segment 1 of the domain holds the segment file's program part (0x800 bytes from 0x1800)");
 
+    /* A domain that is staged but cannot be placed: on a machine too small for
+     * it the run ends PLACE_FAILED, and the text names the file, as "DOM load
+     * failed: <file>" does (sintranx prints nd500x's text as it is, BUGS S76
+     * there: SINTRAN's own FREE SEGMENT NOT FOUND text must come without a name
+     * in front). */
+    {
+      static Nd500Machine small;
+      static Nd500Cpu small_cpu;
+      Nd500MonGlue small_glue;
+      memset(&small_glue, 0, sizeof small_glue);
+      nd500_run_machine_start(&small, &small_cpu, &small_glue, 4096u);
+      Nd500RunRequest req;
+      memset(&req, 0, sizeof req);
+      req.machine = &small;
+      req.cpu = &small_cpu;
+      Nd500RunResult small_res;
+      char pwhy[400] = "";
+      Nd500RunEnd pend =
+          nd500_run_program(&req, path, &small_res, pwhy, sizeof pwhy);
+      snprintf(what, sizeof what,
+               "a domain too big for the machine is not placed, and the text "
+               "names it (%d, \"%s\")",
+               (int)pend, pwhy);
+      check(pend == ND500_RUN_PLACE_FAILED &&
+                strcmp(pwhy, "DOM configuration failed: LINKS2.DOM") == 0,
+            what);
+      nd500_run_machine_stop(&small, &small_cpu);
+    }
+
     make_seg(dir, "BADKEY.SEG", 0x12340000u, 1);
     make_linked_dom(dir, "LINKS3.DOM", "(U)BADKEY:SEG");
     snprintf(path, sizeof path, "%s/LINKS3.DOM", dir);
