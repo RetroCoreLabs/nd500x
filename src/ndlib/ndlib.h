@@ -141,6 +141,10 @@ int ndlib_staged_segment_info(Nd500StagedDom* d, int index, uint32_t* prog_size,
                                int* is_linked, int* is_used);
 int ndlib_staged_load_old(Nd500StagedDom* d, const char* desc_path, const char* domain_name,
                           char* err, size_t err_len);
+/* A standard domain of one :PSEG and :DSEG pair (60B 127B): both files whole at segment p >> 27, with P
+ * and THA from its record (ndlib_dom.c). 0 staged; -1 with err[] set (the file name only). */
+int ndlib_staged_load_pair(Nd500StagedDom* d, const char* name, const char* pseg_path,
+                           const char* dseg_path, uint32_t p, uint32_t tha, char* err, size_t err_len);
 
 /* Load DOM/SEG file header (4096 bytes). File stays open for segment loading.
  * Returns: 0 on success, -1 file not found, -2 read error */

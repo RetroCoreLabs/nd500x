@@ -381,12 +381,19 @@ static int glue_call(void* context, Nd500Cpu* cpu, const Nd500MonCall* call,
 
     /* CPU time (ndmonlib mon_cpu_executed): the instructions this CPU executed since the last
      * monitor call, for the program that calls now. A reset of the count (a new machine) starts
-     * again from 0. */
+     * again from 0. mon_cpu_executed adds to the session being served, and ndmonlib serves the
+     * program's own session only inside mon_dispatch, so it is served here for the count: before,
+     * every instruction went to whichever session was served (sintranx gave each ND-500 program 0
+     * from 114B). What was reported is kept per machine (the glue), not once for every CPU in the
+     * process: sintranx runs one ND-500 machine for each domain. */
     {
-        static uint64_t reported;
+        static uint64_t reported_no_glue;
+        uint64_t* reported = glue ? &glue->cpu_reported : &reported_no_glue;
         const uint64_t now = cpu->instruction_count;
-        mon_cpu_executed(MON_CPU_ND500, now >= reported ? now - reported : now);
-        reported = now;
+        MonSession* before = ctx.session ? mon_session_serve(ctx.session) : NULL;
+        mon_cpu_executed(MON_CPU_ND500, now >= *reported ? now - *reported : now);
+        if (ctx.session) (void)mon_session_serve(before);
+        *reported = now;
     }
 
     /* Dispatch MON call */

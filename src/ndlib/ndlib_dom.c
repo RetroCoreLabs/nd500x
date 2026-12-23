@@ -939,6 +939,98 @@ static int olddom_read_segment(const char* desc_path, const char* sname, const c
     return 0;
 }
 
+/* Stages the segments read (pbufs/dbufs, taken over) as a DOM, with the values CONVERT-DOMAIN A03
+ * writes; for a DESCRIPTION-FILE entry (ndlib_staged_load_old) and a standard domain's :PSEG and
+ * :DSEG pair (ndlib_staged_load_pair). */
+static void olddom_stage(Nd500StagedDom* d, uint8_t* pbufs[], uint8_t* dbufs[], const uint32_t psizes[],
+                         const uint32_t dsizes[], uint32_t stadr, uint32_t tha, uint32_t enabint,
+                         const char* own_sname, const char* own_path, int own_segno,
+                         uint32_t own_pbytes, uint32_t own_dbytes, const char* domain_name,
+                         const char* desc_path) {
+    /* ---- stage it as a DOM (values as CONVERT-DOMAIN A03 writes them) ---- */
+    ndlib_staged_close(d);
+    uint8_t* raw = d->header.raw;
+    raw[OFF_VERSION]  = 97;     /* both converted samples */
+    raw[OFF_REVISION] = 3;
+    raw[OFF_FLAGS]    = 0xF8;   /* includes ND500_FLAG_IS_DOMAIN_FILE */
+    raw[OFF_MACHINE]  = 0;
+    olddom_write32(&raw[OFF_STADDR],   stadr);
+    olddom_write32(&raw[OFF_RESTADDR], 0xFFFFFFFFu);
+    olddom_write32(&raw[OFF_THA],      tha);
+    olddom_write32(&raw[0xEC],  enabint >> 23);           /* OTE2 */
+    olddom_write32(&raw[0xF0],  enabint << 9);            /* OTE1 */
+    olddom_write32(&raw[0xFC],  0x0000001Fu);             /* TEMM2 */
+    olddom_write32(&raw[0x100], 0xFFFFFA00u);             /* TEMM1 */
+
+    /* The attribute words are the ones CONVERT-DOMAIN A03 wrote for the one segment of the
+     * converted samples. That a segment of another domain gets the same words is inference:
+     * no converted domain with such a segment was compared. */
+    for (int no = 0; no < ND500_MAX_SEGMENTS; no++) {
+        if (pbufs[no] && psizes[no] > 0) {
+            uint8_t* part = &raw[OFF_DOM_SEGTAB + no * SEG_DESC_SIZE];
+            olddom_write32(&part[SEG_OFF_SZ], psizes[no]);
+            olddom_write32(&part[SEG_OFF_ATT], 0x10002000u);
+            d->segment_data[no] = pbufs[no];
+            d->segment_size[no] = psizes[no];
+            d->segment_load_addr[no] = 0;
+            pbufs[no] = NULL;
+        }
+        if (dbufs[no] && dsizes[no] > 0) {
+            uint8_t* part = &raw[OFF_DOM_SEGTAB + no * SEG_DESC_SIZE + SEG_PART_SIZE];
+            olddom_write32(&part[SEG_OFF_SZ], dsizes[no]);
+            olddom_write32(&part[SEG_OFF_ATT], 0xE1002000u);
+            d->data_data[no] = dbufs[no];
+            d->data_size[no] = dsizes[no];
+            d->data_load_addr[no] = 0;
+            dbufs[no] = NULL;
+        }
+        free(pbufs[no]); free(dbufs[no]);
+    }
+    const char* sname = own_sname;
+    const char* ppath = own_path;
+    const char* dpath = own_path;
+    int pseg_no = own_segno, dseg_no = own_segno;
+    uint32_t pbytes = own_pbytes, dbytes = own_dbytes;
+
+    d->is_dom = 1;
+    d->file = NULL;
+    /* The PSEG path names the domain for the debugger's domain registry
+     * (basename without extension), the same way a :DOM path does. */
+    snprintf(d->filepath, sizeof d->filepath, "%s",
+             ppath[0] ? ppath : dpath);
+    d->is_loaded = 1;
+
+    /* The segment's name without its (directory:user) part, and the folder that held its
+     * files: the user 421B GetActiveSegment puts in the name it gives. */
+    {
+        const char* bare = sname;
+        if (*sname == '(') {
+            const char* close = strchr(sname, ')');
+            if (close) bare = close + 1;
+        }
+        char seg_dir[512];
+        olddom_dirname(ppath[0] ? ppath : dpath, seg_dir, sizeof seg_dir);
+        const char* slash = olddom_last_sep(seg_dir);
+        const char* owner = slash ? slash + 1 : seg_dir;
+        size_t bare_len = strlen(bare);
+        size_t owner_len = strlen(owner);
+        /* A name or folder that does not fit the fields is not a SINTRAN segment or
+         * user name: leave the old segment unset (421B then has no name to give)
+         * rather than give a cut-off name. */
+        if (bare_len < sizeof d->old_segment_name && owner_len < sizeof d->old_segment_owner) {
+            memcpy(d->old_segment_name, bare, bare_len + 1);
+            memcpy(d->old_segment_owner, owner, owner_len + 1);
+            d->old_segment_set = 1;
+        } else {
+            nd500_log("OLD-FORMAT Load: segment name or folder too long for the 421B name, not set\n");
+        }
+    }
+
+    nd500_log("OLD-FORMAT Load: %s from %s: PSEG seg %d %u bytes, DSEG seg %d %u bytes, "
+              "start 0x%08X THA 0x%08X ENABLEINT 0x%08X",
+              domain_name, desc_path, pseg_no, pbytes, dseg_no, dbytes, stadr, tha, enabint);
+}
+
 int ndlib_staged_load_old(Nd500StagedDom* d, const char* desc_path, const char* domain_name,
                           char* err, size_t err_len) {
     if (err && err_len) err[0] = '\0';
@@ -1061,88 +1153,53 @@ int ndlib_staged_load_old(Nd500StagedDom* d, const char* desc_path, const char* 
         return -1;
     }
 
-    /* ---- stage it as a DOM (values as CONVERT-DOMAIN A03 writes them) ---- */
-    ndlib_staged_close(d);
-    uint8_t* raw = d->header.raw;
-    raw[OFF_VERSION]  = 97;     /* both converted samples */
-    raw[OFF_REVISION] = 3;
-    raw[OFF_FLAGS]    = 0xF8;   /* includes ND500_FLAG_IS_DOMAIN_FILE */
-    raw[OFF_MACHINE]  = 0;
-    olddom_write32(&raw[OFF_STADDR],   stadr);
-    olddom_write32(&raw[OFF_RESTADDR], 0xFFFFFFFFu);
-    olddom_write32(&raw[OFF_THA],      tha);
-    olddom_write32(&raw[0xEC],  enabint >> 23);           /* OTE2 */
-    olddom_write32(&raw[0xF0],  enabint << 9);            /* OTE1 */
-    olddom_write32(&raw[0xFC],  0x0000001Fu);             /* TEMM2 */
-    olddom_write32(&raw[0x100], 0xFFFFFA00u);             /* TEMM1 */
+    olddom_stage(d, pbufs, dbufs, psizes, dsizes, stadr, tha, enabint, own_sname, own_path, own_segno,
+                 own_pbytes, own_dbytes, domain_name, desc_path);
+    return 0;
+}
 
-    /* The attribute words are the ones CONVERT-DOMAIN A03 wrote for the one segment of the
-     * converted samples. That a segment of another domain gets the same words is inference:
-     * no converted domain with such a segment was compared. */
-    for (int no = 0; no < ND500_MAX_SEGMENTS; no++) {
-        if (pbufs[no] && psizes[no] > 0) {
-            uint8_t* part = &raw[OFF_DOM_SEGTAB + no * SEG_DESC_SIZE];
-            olddom_write32(&part[SEG_OFF_SZ], psizes[no]);
-            olddom_write32(&part[SEG_OFF_ATT], 0x10002000u);
-            d->segment_data[no] = pbufs[no];
-            d->segment_size[no] = psizes[no];
-            d->segment_load_addr[no] = 0;
-            pbufs[no] = NULL;
-        }
-        if (dbufs[no] && dsizes[no] > 0) {
-            uint8_t* part = &raw[OFF_DOM_SEGTAB + no * SEG_DESC_SIZE + SEG_PART_SIZE];
-            olddom_write32(&part[SEG_OFF_SZ], dsizes[no]);
-            olddom_write32(&part[SEG_OFF_ATT], 0xE1002000u);
-            d->data_data[no] = dbufs[no];
-            d->data_size[no] = dsizes[no];
-            d->data_load_addr[no] = 0;
-            dbufs[no] = NULL;
-        }
-        free(pbufs[no]); free(dbufs[no]);
+/* A standard domain of one :PSEG and :DSEG pair (60B 127B: Ada, COBOL, FORTRAN on lane 2). Lane 2
+ * (nd-lang nd500-registers-2026-12-23.md sections 16, 19, 23): the segment is bits 31-27 of P (and of
+ * THA); the 12B showed P and THA from the record, OTE 0, TEMM1 FFFFFA00, TEMM2 1F. The record gives no
+ * size, so each file is taken whole: a DESCRIPTION-FILE entry's size is only a check here
+ * (olddom_read_segment). NOT VALIDATED: that SINTRAN maps the whole file for a standard domain. A
+ * domain of more segments (the DESC bitmaps show some, WP-500 1 and 3) cannot be told from the record:
+ * THA in another segment than P stops by name. */
+static const char* olddom_file_part(const char* path) {
+    const char* sep = olddom_last_sep(path);
+    return sep ? sep + 1 : path;
+}
+
+int ndlib_staged_load_pair(Nd500StagedDom* d, const char* name, const char* pseg_path,
+                           const char* dseg_path, uint32_t p, uint32_t tha, char* err, size_t err_len) {
+    if (err && err_len) err[0] = '\0';
+    if (!d || !name || !pseg_path || !dseg_path) return -1;
+    const int no = (int)(p >> 27);
+    if (no <= 0 || no >= ND500_MAX_SEGMENTS) {
+        olddom_err(err, err_len, "%s: start address %08X is in segment %d", name, p, no);
+        return -1;
     }
-    const char* sname = own_sname;
-    const char* ppath = own_path;
-    const char* dpath = own_path;
-    int pseg_no = own_segno, dseg_no = own_segno;
-    uint32_t pbytes = own_pbytes, dbytes = own_dbytes;
-
-    d->is_dom = 1;
-    d->file = NULL;
-    /* The PSEG path names the domain for the debugger's domain registry
-     * (basename without extension), the same way a :DOM path does. */
-    snprintf(d->filepath, sizeof d->filepath, "%s",
-             ppath[0] ? ppath : dpath);
-    d->is_loaded = 1;
-
-    /* The segment's name without its (directory:user) part, and the folder that held its
-     * files: the user 421B GetActiveSegment puts in the name it gives. */
-    {
-        const char* bare = sname;
-        if (*sname == '(') {
-            const char* close = strchr(sname, ')');
-            if (close) bare = close + 1;
-        }
-        char seg_dir[512];
-        olddom_dirname(ppath[0] ? ppath : dpath, seg_dir, sizeof seg_dir);
-        const char* slash = olddom_last_sep(seg_dir);
-        const char* owner = slash ? slash + 1 : seg_dir;
-        size_t bare_len = strlen(bare);
-        size_t owner_len = strlen(owner);
-        /* A name or folder that does not fit the fields is not a SINTRAN segment or
-         * user name: leave the old segment unset (421B then has no name to give)
-         * rather than give a cut-off name. */
-        if (bare_len < sizeof d->old_segment_name && owner_len < sizeof d->old_segment_owner) {
-            memcpy(d->old_segment_name, bare, bare_len + 1);
-            memcpy(d->old_segment_owner, owner, owner_len + 1);
-            d->old_segment_set = 1;
-        } else {
-            nd500_log("OLD-FORMAT Load: segment name or folder too long for the 421B name, not set\n");
-        }
+    if ((int)(tha >> 27) != no) {
+        olddom_err(err, err_len, "%s: the trap handler %08X is in segment %d, the start address in %d: "
+                   "a standard domain of more than one segment is not measured", name, tha,
+                   (int)(tha >> 27), no);
+        return -1;
     }
-
-    nd500_log("OLD-FORMAT Load: %s from %s: PSEG seg %d %u bytes, DSEG seg %d %u bytes, "
-              "start 0x%08X THA 0x%08X ENABLEINT 0x%08X",
-              domain_name, desc_path, pseg_no, pbytes, dseg_no, dbytes, stadr, tha, enabint);
+    uint8_t* pbufs[ND500_MAX_SEGMENTS] = {0};
+    uint8_t* dbufs[ND500_MAX_SEGMENTS] = {0};
+    uint32_t psizes[ND500_MAX_SEGMENTS] = {0};
+    uint32_t dsizes[ND500_MAX_SEGMENTS] = {0};
+    if (olddom_read_file(pseg_path, &pbufs[no], &psizes[no]) != 0) {
+        olddom_err(err, err_len, "%s: cannot read %s", name, olddom_file_part(pseg_path));
+        return -1;
+    }
+    if (olddom_read_file(dseg_path, &dbufs[no], &dsizes[no]) != 0) {
+        olddom_err(err, err_len, "%s: cannot read %s", name, olddom_file_part(dseg_path));
+        free(pbufs[no]);
+        return -1;
+    }
+    olddom_stage(d, pbufs, dbufs, psizes, dsizes, p, tha, 0u, name, pseg_path, no, psizes[no],
+                 dsizes[no], name, pseg_path);
     return 0;
 }
 

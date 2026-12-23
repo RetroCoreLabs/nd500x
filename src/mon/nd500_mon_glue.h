@@ -33,6 +33,7 @@ typedef struct Nd500MonGlue {
     int  user_break;             /* the last halt was ESCAPE in a call that waited (1B, 310B, 503B, 104B):
                                   * MonContext.user_break, a user break, not a stop (sintranx PLAN H20) */
     MonWaitState wait;           /* a call's own wait (ndmonlib mon_wait.h); nd500_run_execute makes it */
+    uint64_t cpu_reported;       /* the CPU's instruction count at the last monitor call (mon_cpu_executed) */
 } Nd500MonGlue;
 
 /* The monitor-call handler (Nd500MonHandler). context is an Nd500MonGlue*, or NULL for the

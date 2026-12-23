@@ -14,6 +14,10 @@
  *     SINTRAN III VSX/500 L printed for BM-FILERE-B02 on lane 2; one whose segment is there gets
  *     the segment's part placed as its own segment, and a segment file that does not fit (link
  *     key, segment number, too short) is refused by name.
+ *  4. The instructions a program runs count for the session it runs in (MON 114B GetTimeUsed), not for the
+ *     session that happens to be served when its call comes (sintranx gave each ND-500 program 0).
+ *  5. A standard domain of one :PSEG and :DSEG pair (60B 127B, Ada, COBOL, FORTRAN on lane 2) is staged at
+ *     segment P >> 27 with P and THA from its record and the registers lane 2 showed at its 12B.
  *
  * The domains are old-format ones (DESCRIPTION-FILE:DESC, :PSEG, :DSEG), as in
  * test_run_mon_thread.c:  call 0xf8000000,$0 (MON 0B) and call 0x10000000,$0 (segment 2, which
@@ -27,10 +31,12 @@
 #include <sys/stat.h>
 
 #include "nd500_run.h"
+#include "nd500_dom.h"
 #include "nd500_mon_glue.h"
 #include "../src/ndlib/ndlib.h"
 #include <ndmon/mon.h>
 #include <ndmon/mon_config.h>
+#include <ndmon/mon_session.h>
 
 static int failures = 0;
 static void check(int ok, const char* what) {
@@ -116,6 +122,31 @@ static void make_seg(const char* dir, const char* file, uint32_t lock, uint8_t n
 static Nd500Machine g_machine;
 static Nd500Cpu     g_cpu;
 
+static uint32_t be32(const uint8_t* b) {
+    return ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3];
+}
+
+/* Places and runs what is staged in the default object, in session s (NULL: the console session). */
+static Nd500RunEnd run_staged(const char* name, struct MonSession* s, Nd500RunResult* res) {
+    MonDomainInfo info;
+    nd500_run_domain_info("U", name, 1, &info);
+    Nd500RunRequest req;
+    memset(&req, 0, sizeof req);
+    req.machine = &g_machine;
+    req.cpu = &g_cpu;
+    req.args = "";
+    req.domain = &info;
+    req.session = s;
+    req.max_steps = 100000;
+    Nd500Placed placed;
+    Nd500RunEnd end = ND500_RUN_PLACE_FAILED;
+    if (nd500_run_place(&req, &placed) == 0) {
+        end = nd500_run_execute(&req, res);
+        nd500_run_release(&req, &placed);
+    }
+    return end;
+}
+
 static Nd500RunEnd run_one(const char* descp, const char* name, Nd500RunResult* res) {
     char why[400];
     if (ndlib_load_old_domain(descp, name, why, sizeof why) != 0) {
@@ -187,6 +218,62 @@ int main(void) {
     snprintf(what, sizeof what, "the program after it runs to its own end (end %d, %llu instructions)",
              (int)end, (unsigned long long)res.steps);
     check(end == ND500_RUN_ENDED, what);
+
+    /* 4. MON 114B: the count goes to the program's session. Lane 2 counts ND-500 time for the process the
+     * program runs in (nd-lang nd500-registers-2026-12-23.md section 23). */
+    {
+        static MonSession own;
+        mon_session_init(&own);
+        MonSession* served = mon_session();
+        const uint64_t served_before = served->cpu_instructions[MON_CPU_ND500];
+        char swhy[400];
+        check(ndlib_load_old_domain(descp, "LEAVE", swhy, sizeof swhy) == 0, "LEAVE staged again");
+        end = run_staged("LEAVE", &own, &res);
+        ndlib_close_dom();
+        snprintf(what, sizeof what, "run in its own session, the program's instructions count there "
+                 "(end %d, own %llu, served %llu more)", (int)end,
+                 (unsigned long long)own.cpu_instructions[MON_CPU_ND500],
+                 (unsigned long long)(served->cpu_instructions[MON_CPU_ND500] - served_before));
+        check(end == ND500_RUN_ENDED && own.cpu_instructions[MON_CPU_ND500] > 0 &&
+                  served->cpu_instructions[MON_CPU_ND500] == served_before, what);
+        mon_session_remove(&own);
+    }
+
+    /* 5. A standard domain of one :PSEG and :DSEG pair. Lane 2 (nd-lang nd500-registers-2026-12-23.md
+     * sections 16, 19 and 23): ADA P 08003F69, THA 0804224E; the 12B showed PS 4C48000A, TEMM1 FFFFFA00,
+     * TEMM2 1F, OTE 0, every other register 0; the segment is P's bits 31-27 (1 for all measured). */
+    {
+        char pp[700], dp[700], swhy[400] = "";
+        snprintf(pp, sizeof pp, "%s/LEAVE.PSEG", dir);
+        snprintf(dp, sizeof dp, "%s/LEAVE.DSEG", dir);
+        Nd500StagedDom* d = ndlib_staged_default();
+        int prc = ndlib_staged_load_pair(d, "LEAVE", pp, dp, 0x08000000u, 0x08000004u, swhy, sizeof swhy);
+        snprintf(what, sizeof what, "a :PSEG and :DSEG pair is staged (%d, \"%s\")", prc, swhy);
+        check(prc == 0, what);
+        const nd500_header_t* hd = (prc == 0) ? ndlib_staged_header(d) : NULL;
+        const uint8_t* h = hd ? hd->raw : NULL;
+        check(h && be32(&h[0xD8]) == 0x08000000u && be32(&h[0xE0]) == 0x08000004u,
+              "P and THA are the record's");
+        check(h && be32(&h[0xEC]) == 0 && be32(&h[0xF0]) == 0 && be32(&h[0xFC]) == 0x1Fu &&
+                  be32(&h[0x100]) == 0xFFFFFA00u,
+              "OTE 0, TEMM2 1F and TEMM1 FFFFFA00, as lane 2 at Ada's 12B");
+        uint32_t psize = 0, pat = 1;
+        const uint8_t* pb = h ? ndlib_staged_segment_data(d, 1, &psize, &pat) : NULL;
+        check(pb != NULL && psize == 6u && pb[0] == 0xC3, "segment 1 holds the :PSEG file");
+        end = h ? run_staged("LEAVE", NULL, &res) : ND500_RUN_PLACE_FAILED;
+        snprintf(what, sizeof what, "the pair runs to its own end (end %d)", (int)end);
+        check(end == ND500_RUN_ENDED, what);
+        ndlib_close_dom();
+        prc = ndlib_staged_load_pair(d, "LEAVE", pp, dp, 0x08000000u, 0x10000000u, swhy, sizeof swhy);
+        snprintf(what, sizeof what, "a THA in another segment than P is refused by name (%d, \"%s\")", prc, swhy);
+        check(prc == -1 && strstr(swhy, "segment") != NULL, what);
+        snprintf(pp, sizeof pp, "%s/NONE.PSEG", dir);
+        prc = ndlib_staged_load_pair(d, "NONE", pp, dp, 0x08000000u, 0x08000004u, swhy, sizeof swhy);
+        snprintf(what, sizeof what, "a :PSEG that is not there is refused, by its file name only (%d, \"%s\")",
+                 prc, swhy);
+        check(prc == -1 && strstr(swhy, "NONE.PSEG") != NULL && strstr(swhy, root) == NULL, what);
+        ndlib_close_dom();
+    }
 
     MonDomainInfo info;
     make_linked_dom(dir, "LINKS.DOM", "NOT-THERE-B02:SEG");
