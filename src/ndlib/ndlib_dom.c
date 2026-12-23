@@ -727,10 +727,25 @@ static int olddom_strieq(const char* a, const char* b) {
     return *a == '\0' && *b == '\0';
 }
 
+/* Last directory separator in a path, or NULL. On Windows a host path can hold '\\' as well
+ * as '/': ndmonlib's mon_translate_path joins the root and the user folder with '\\' there
+ * (seen in sintranx's Windows CI, 2026-12-23: "...\\SYSTEM\\DESCRIPTION-FILE.DESC"). Elsewhere
+ * '\\' is an ordinary file-name character, so only '/' counts. */
+static const char* olddom_last_sep(const char* path) {
+    const char* last = NULL;
+    for (const char* p = path; *p; p++) {
+#ifdef _WIN32
+        if (*p == '/' || *p == '\\') last = p;
+#else
+        if (*p == '/') last = p;
+#endif
+    }
+    return last;
+}
+
 /* Directory part of a path (no trailing slash); "." when there is none. */
 static void olddom_dirname(const char* path, char* out, size_t n) {
-    const char* last = NULL;
-    for (const char* p = path; *p; p++) if (*p == '/') last = p;
+    const char* last = olddom_last_sep(path);
     if (!last) { snprintf(out, n, "."); return; }
     size_t len = (size_t)(last - path);
     if (len == 0) len = 1;              /* "/x" -> "/" */
@@ -1109,7 +1124,7 @@ int ndlib_staged_load_old(Nd500StagedDom* d, const char* desc_path, const char* 
         }
         char seg_dir[512];
         olddom_dirname(ppath[0] ? ppath : dpath, seg_dir, sizeof seg_dir);
-        const char* slash = strrchr(seg_dir, '/');
+        const char* slash = olddom_last_sep(seg_dir);
         const char* owner = slash ? slash + 1 : seg_dir;
         size_t bare_len = strlen(bare);
         size_t owner_len = strlen(owner);
