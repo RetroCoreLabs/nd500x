@@ -71,17 +71,35 @@ void nd500_run_domain_info(const char* owner, const char* name, int old_format, 
     nd500_run_domain_info_of(ndlib_staged_default(), owner, name, old_format, info);
 }
 
+/* The last folder separator of a host path, or NULL. On Windows '\' is a separator as well as
+ * '/': ndmonlib's path translation writes '\' between the parts there (ndmonlib mon_path.c
+ * PATH_SEP), so a domain path from sintranx reads like "D:/a/_temp/tmp/sx1\SYSTEM\ONE.DOM".
+ * Splitting that on '/' alone took "tmp" as the owner (sintranx CI run 51856848379, windows:
+ * "owner TMP old_format 0, want SYSTEM 0"). Elsewhere '\' is an ordinary file name character,
+ * the same rule as sintranx sx_path_base (sintranx BUGS S101). */
+static char* last_sep(char* path) {
+    char* last = NULL;
+    for (char* p = path; *p != '\0'; p++) {
+#ifdef _WIN32
+        if (*p == '/' || *p == '\\') last = p;
+#else
+        if (*p == '/') last = p;
+#endif
+    }
+    return last;
+}
+
 /* <root>/<USER>/<NAME>.DOM -> owner USER, name NAME */
 static void domain_info_from_path(Nd500StagedDom* staged, const char* path, MonDomainInfo* info) {
     char tmp[1024], owner[64], fname[128];
     snprintf(tmp, sizeof tmp, "%s", path);
-    char* slash = strrchr(tmp, '/');
+    char* slash = last_sep(tmp);
     if (!slash) { memset(info, 0, sizeof *info); return; }
     *slash = '\0';
     snprintf(fname, sizeof fname, "%s", slash + 1);
     char* dot = strrchr(fname, '.');
     if (dot) *dot = '\0';
-    char* up = strrchr(tmp, '/');
+    char* up = last_sep(tmp);
     const char* user = up ? up + 1 : tmp;
     /* A folder name that does not fit is not a SINTRAN user name: no owner, as for a
      * path with no folder at all, rather than a cut-off name. */
@@ -100,7 +118,7 @@ static void domain_info_from_path(Nd500StagedDom* staged, const char* path, MonD
 /* The file part of a host path: the texts a user sees name the file, never the host folder that
  * holds it (sintranx BUGS S76). */
 static const char* file_part(const char* path) {
-    const char* slash = strrchr(path, '/');
+    const char* slash = last_sep((char*)path);
     return slash ? slash + 1 : path;
 }
 
@@ -116,7 +134,7 @@ static int check_linked_segments(Nd500StagedDom* staged, const char* path, const
         }
         char dir[1024], user[64] = "", file[128];
         snprintf(dir, sizeof dir, "%s", path);
-        char* slash = strrchr(dir, '/');
+        char* slash = last_sep(dir);
         if (slash) *slash = '\0';
         else       snprintf(dir, sizeof dir, ".");
         const char* base = name;
