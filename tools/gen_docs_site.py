@@ -158,6 +158,7 @@ SECTIONS = [
     ]),
     ("Working notes", [
         "docs/CURRENT-PLAN.md",
+        "docs/BUGS.md",
         "docs/SYNC-BACKLOG.md",
         "docs/INVESTIGATION-TRAPS.md",
         "docs/PLAN-THREE-EMULATOR-ALIGNMENT.md",
