@@ -24,4 +24,5 @@ ND-500 lane, 2026-12-26, on lane 2 (nd100x with nd500x's CPU in the same program
 - Not known: what a real ND-500 writes in these words for a protect trap (the physical address, WR, ASTS, BADAP and
   words 31B-35B). It needs the ND-500 manual's trap-message description or the microcode that writes the message.
   Until then the values SINTRAN prints for these fields on lane 2 are not a measurement of the machine.
-- The records: WSL ~/mlow-keep/b273-transcript.txt, b249 and b210 debugger readings in ~/mlow-keep (b210-dbg.txt).
+- The records, in WSL ~/mlow-keep (MON lane low): the debugger readings as the debugger gave them in b210-dbg.txt,
+  b249-dbg.txt and b273-dbg.txt; the screens in b210-transcript.txt, b249-transcript.txt and b273-transcript.txt.
