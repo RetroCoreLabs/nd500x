@@ -2024,7 +2024,10 @@ static void test_mon_300B_301B_escape_handling(void) {
     }
 
     /* 405B USTBRK (the ND-500 form) and 301B DUSEL share one per-terminal state: 301B turns OFF what 405B
-     * turned on and keeps its address. This catches the two drifting onto separate storage. */
+     * turned on and keeps its address. This catches the two drifting onto separate storage. What 405B does
+     * rests on the manual, not on a measurement: SINTRAN III Monitor Calls ND-860228.2 page 501 (ND-500 only,
+     * ndmonlib metadata/calls/405B_*.yaml); no ND-500 405B has been measured on lane 2, so its normal return
+     * and the handler it sets are what ndmonlib builds from that page. */
     uint32_t p_flag = 0x3110, p_addr2 = 0x3114;
     uint32_t args405[2] = { p_flag, p_addr2 };
     test_write_word(&cpu, p_flag, 1);
