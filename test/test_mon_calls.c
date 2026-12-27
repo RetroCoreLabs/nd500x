@@ -2002,29 +2002,40 @@ static void test_mon_300B_301B_escape_handling(void) {
     uint32_t args[1] = { p_addr };
     MonContext ctx;
 
-    /* 300B EUSEL: one parameter, the handler address. 300B = 192 decimal. */
+    /* 300B EUSEL from an ND-500 program stops by name and sets nothing (ndmonlib 102c903, BUGS M84): no
+     * ND-500 300B was measured, and the manual's 300B page says ASSEMBLY-500 "Not available"; 405B is the
+     * ND-500 form. Until ndmonlib 102c903 it set the handler and gave the normal return, an answer nobody
+     * measured, and this test asserted that. 300B = 192 decimal. */
     test_write_word(&cpu, p_addr, 0x00045670);
     setup_mon_context(&ctx, 192, 1, args);
 
-    if (mon_dispatch(&ctx) == MON_SUCCESS) {
-        TEST_PASS("MON 300B EUSEL returns success");
+    if (mon_dispatch(&ctx) != MON_SUCCESS && ctx.halt_requested && ctx.halt_reason != NULL &&
+        strstr(ctx.halt_reason, "300B") != NULL) {
+        TEST_PASS("MON 300B EUSEL from the ND-500 stops by name");
     } else {
-        TEST_FAIL("MON 300B EUSEL returns success", "returned error");
+        TEST_FAIL("MON 300B EUSEL from the ND-500 stops by name",
+                  ctx.halt_reason != NULL ? ctx.halt_reason : "no stop");
     }
 
-    if (mon_get_user_escape_enabled(own_terminal)) {
-        TEST_PASS("EUSEL switches user escape handling ON");
+    if (!mon_get_user_escape_enabled(own_terminal) && mon_get_user_escape_address(own_terminal) == 0u) {
+        TEST_PASS("the stopped EUSEL sets no handler");
     } else {
-        TEST_FAIL("EUSEL switches user escape handling ON", "still off");
+        TEST_FAIL("the stopped EUSEL sets no handler", "handling on or an address kept");
     }
 
-    uint32_t recorded = mon_get_user_escape_address(own_terminal);
-    if (recorded == 0x00045670) {
-        TEST_PASS("EUSEL records the handler address");
+    /* 405B USTBRK (the ND-500 form) and 301B DUSEL share one per-terminal state: 301B turns OFF what 405B
+     * turned on and keeps its address. This catches the two drifting onto separate storage. */
+    uint32_t p_flag = 0x3110, p_addr2 = 0x3114;
+    uint32_t args405[2] = { p_flag, p_addr2 };
+    test_write_word(&cpu, p_flag, 1);
+    test_write_word(&cpu, p_addr2, 0x00098760);
+    setup_mon_context(&ctx, 261, 2, args405);
+    (void)mon_dispatch(&ctx);
+
+    if (mon_get_user_escape_enabled(own_terminal) && mon_get_user_escape_address(own_terminal) == 0x00098760) {
+        TEST_PASS("405B USTBRK switches user escape handling ON with its address");
     } else {
-        char msg[64];
-        snprintf(msg, sizeof(msg), "got 0x%08X", recorded);
-        TEST_FAIL("EUSEL records the handler address", msg);
+        TEST_FAIL("405B USTBRK switches user escape handling ON with its address", "not set");
     }
 
     /* 301B DUSEL: no parameters at all. 301B = 193 decimal. */
@@ -2036,34 +2047,6 @@ static void test_mon_300B_301B_escape_handling(void) {
         TEST_FAIL("MON 301B DUSEL returns success", "returned error");
     }
 
-    if (!mon_get_user_escape_enabled(own_terminal)) {
-        TEST_PASS("DUSEL switches user escape handling OFF");
-    } else {
-        TEST_FAIL("DUSEL switches user escape handling OFF", "still on");
-    }
-
-    recorded = mon_get_user_escape_address(own_terminal);
-    if (recorded == 0x00045670) {
-        TEST_PASS("DUSEL keeps the last handler address");
-    } else {
-        char msg[64];
-        snprintf(msg, sizeof(msg), "got 0x%08X", recorded);
-        TEST_FAIL("DUSEL keeps the last handler address", msg);
-    }
-
-    /* The ND-100 pair and the ND-500 call share one state: 405B USTBRK must see
-     * what 300B set, and 300B must see what 405B set. This is the assertion that
-     * catches the two ever drifting onto separate storage. */
-    uint32_t p_flag = 0x3110, p_addr2 = 0x3114;
-    uint32_t args405[2] = { p_flag, p_addr2 };
-    test_write_word(&cpu, p_flag, 1);
-    test_write_word(&cpu, p_addr2, 0x00098760);
-    setup_mon_context(&ctx, 261, 2, args405);
-    (void)mon_dispatch(&ctx);
-
-    setup_mon_context(&ctx, 193, 0, NULL);   /* 301B must turn OFF what 405B turned on */
-    (void)mon_dispatch(&ctx);
-
     if (!mon_get_user_escape_enabled(own_terminal) &&
         mon_get_user_escape_address(own_terminal) == 0x00098760) {
         TEST_PASS("300B/301B and 405B share one per-terminal state");
@@ -2073,16 +2056,6 @@ static void test_mon_300B_301B_escape_handling(void) {
                  mon_get_user_escape_enabled(own_terminal) ? 1 : 0,
                  mon_get_user_escape_address(own_terminal));
         TEST_FAIL("300B/301B and 405B share one per-terminal state", msg);
-    }
-
-    /* EUSEL with no argument at all still succeeds rather than faulting the
-     * caller; the address defaults to 0 and the stored one is kept. */
-    setup_mon_context(&ctx, 192, 0, NULL);
-
-    if (mon_dispatch(&ctx) == MON_SUCCESS) {
-        TEST_PASS("MON 300B EUSEL with no arguments returns success");
-    } else {
-        TEST_FAIL("MON 300B EUSEL with no arguments returns success", "returned error");
     }
 
     teardown();
