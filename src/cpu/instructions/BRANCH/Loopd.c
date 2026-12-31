@@ -61,7 +61,7 @@
  *
  * Comparison Logic:
  *   Uses signed comparison for all integer types (BY, H, W)
- *   Float/Double variants use floating-point comparison (not yet implemented)
+ *   Float/Double variants use the floating point numbers of the machine
  *
  * Displacement Encoding:
  *   - :B variant: Signed 8-bit displacement (-128 to +127 bytes)
@@ -181,70 +181,26 @@ void nd500_instr_Loopd(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
 
     bool should_loop = false;
-    uint64_t index_bits = 0;  // For flag updates
 
     // Handle float/double variants
     // Note: Decoder sets data_type=WORD for F variants, so check uses_float_registers instead
     if (fi->uses_float_registers) {
         bool is_double = (fi->data_type == ND500_DTYPE_DOUBLEWORD);
 
-        // Read index operand as IEEE-754 float
-        double fp_index = nd500_read_operand_as_ieee_float(cpu, &fi->operands[0], is_double);
-        /* A faulting operand read must abort the instruction: commit nothing,
-         * and raise no second trap on top of the fault the kernel is already
-         * about to service. See the ADD3 guard (commit a351296) for the panic
-         * this prevents. */
-        if (nd500_trap_occurred() || cpu->instr_aborted) {
-            return;
-        }
-
-        // Limit: if constant operand, convert integer to float
-        double fp_limit;
-        if (fi->operands[1].mode == ND500_ADDR_CONSTANT_SHORT ||
-            fi->operands[1].mode == ND500_ADDR_CONSTANT) {
-            // Integer constant - convert to float
-            int64_t limit_int = nd500_sign_extend_by_dtype(
-                nd500_read_operand_value(cpu, &fi->operands[1], ND500_DTYPE_WORD),
-                ND500_DTYPE_WORD);
-            /* A faulting operand read must abort the instruction: commit nothing,
-             * and raise no second trap on top of the fault the kernel is already
-             * about to service. See the ADD3 guard (commit a351296) for the panic
-             * this prevents. */
-            if (nd500_trap_occurred() || cpu->instr_aborted) {
-            return;
-            }
-            fp_limit = (double)limit_int;
-        } else {
-            fp_limit = nd500_read_operand_as_ieee_float(cpu, &fi->operands[1], is_double);
-            /* A faulting operand read must abort the instruction: commit nothing,
-             * and raise no second trap on top of the fault the kernel is already
-             * about to service. See the ADD3 guard (commit a351296) for the panic
-             * this prevents. */
-            if (nd500_trap_occurred() || cpu->instr_aborted) {
+        // The step is -1.0. Index and limit, the constants of Table 13 included, are
+        // read and calculated as the machine does it, with no host double in between.
+        switch (nd500_float_loop(cpu, fi, is_double, NULL,
+                                 is_double ? 0xC040000000000000ull : 0xC0400000u, &fi->operands[1])) {
+            case ND500_LOOP_JUMP:
+                should_loop = true;
+                break;
+            case ND500_LOOP_NEXT:
+                break;
+            case ND500_LOOP_STOPPED:
+            case ND500_LOOP_STEP_ZERO:   // the step is never zero here
+            default:
                 return;
-            }
         }
-
-        // Decrement by 1.0
-        fp_index -= 1.0;
-
-        // Write back updated index
-        nd500_write_operand_from_ieee_float(cpu, &fi->operands[0], fp_index, is_double);
-
-        // Set Z/S flags based on modified index
-        union { float f; uint32_t u; } conv_f;
-        union { double d; uint64_t u; } conv_d;
-        if (is_double) {
-            conv_d.d = fp_index;
-            nd500_set_flags_zs_float(cpu, conv_d.u, true);
-        } else {
-            conv_f.f = (float)fp_index;
-            nd500_set_flags_zs_float(cpu, conv_f.u, false);
-        }
-
-        // Compare: loop if index >= limit (countdown)
-        should_loop = (fp_index >= fp_limit);
-        (void)index_bits;  // Suppress unused variable warning
     } else {
         // Integer variants.
         //

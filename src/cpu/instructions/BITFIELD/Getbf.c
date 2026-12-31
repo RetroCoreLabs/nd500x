@@ -42,7 +42,7 @@
  *   making it ideal for extracting packed data fields, status flags, and
  *   multi-bit configuration values.
  *
- *   Both bit_number and field_size are interpreted as unsigned byte values
+ *   Both bit_number and field_size are signed byte values, a negative one is illegal
  *   (0-255), but must satisfy these constraints for the operand data type:
  *   - field_size must be > 0 (at least 1 bit)
  *   - bit_number must be < data_type_bits
@@ -80,7 +80,7 @@
  *   S = 0 if MSB of extracted field is 0
  *
  * Trap conditions:
- *   - IOV (Integer Overflow) if field parameters invalid:
+ *   - IOV (illegal operand value) if field parameters invalid:
  *     - field_size <= 0 (must extract at least 1 bit)
  *     - bit_number >= data_type_bits (start position out of range)
  *     - (bit_number + field_size) > data_type_bits (field extends beyond operand)
@@ -173,7 +173,7 @@ void nd500_instr_Getbf(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
-    uint8_t bit_number = (uint8_t)(bit_number_raw & 0xFF);
+    int bit_number = (int8_t)(bit_number_raw & 0xFF);
 
     // Read field size from third operand (always byte-sized)
     uint64_t field_size_raw = nd500_read_operand_value(cpu, &fi->operands[2], ND500_DTYPE_BYTE);
@@ -184,28 +184,22 @@ void nd500_instr_Getbf(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
-    uint8_t field_size = (uint8_t)(field_size_raw & 0xFF);
+    int field_size = (int8_t)(field_size_raw & 0xFF);
 
-    // For register operands, use full 32-bit register width regardless of data type
-    // Data type only affects result masking, not extraction range
-    bool is_register = (fi->operands[0].mode == ND500_ADDR_REGISTER);
-    uint32_t bits = is_register ? 32 : (fi->data_type == ND500_DTYPE_BYTE ? 8 :
-                                        fi->data_type == ND500_DTYPE_HALFWORD ? 16 : 32);
+    // The operand has the bits of its data type, in a register too: a byte has 8, a
+    // halfword 16 (ND-500 000217B to 000221B, ND-5000 003356B and 003362B).
+    int bits = (fi->data_type == ND500_DTYPE_BYTE) ? 8 :
+               (fi->data_type == ND500_DTYPE_HALFWORD) ? 16 : 32;
 
-    // GETBF index/field-out-of-range (IOV) - matched to the B30 microcode GETBF_IOV path
-    // (003353 ALU,FZRO ... ST,SAVA -> SET_IOV 003132/003133 ALU,OR A,BM20 B,SC5 D,MIC,STS): the
-    // microword FORCES the destination to 0, ST,SAVA's that zero (Z=1, S=0, C=0, O=0), sets the
-    // internal IOV trap-pending bit (MIC,STS bit 16 = BM20) and RETIRES - it does NOT hard-trap
-    // unless the IOV trap is enabled. field_size is a 5-BIT value (max 31), so field_size > 31 (a
-    // 32-bit "whole word" field) is itself an IOV. Verified by a microword single-step trace of
-    // W1 getbf i1,$0,$32 (value 0 -> dest 0, Z=1) vs $0,$8 (normal path). Guarding field_size > 31
-    // also makes the (1 << field_size) below always safe.
-    if (field_size == 0 || field_size > 31 || bit_number >= bits || (bit_number + field_size) > bits) {
+    // A field that is not inside the operand is an illegal operand value: the register
+    // becomes 0, Z is on, S, C and O are off, and IOV is set (ND-500 001516B with
+    // 005224B, ND-5000 003353B with 003132B). Bit number and size are signed bytes, so a
+    // negative one is outside (001537B to 001543B). A size of 32 is legal: chapter 7
+    // "1 to 32 bits", and the ND-5000 has words for it, 003433B and 003434B.
+    if (bit_number < 0 || field_size <= 0 || (bit_number + field_size) > bits) {
         nd500_write_integer_register(cpu, fi->target_register, 0);
-        nd500_set_flag(cpu, ND500_FLAG_Z);      // ST,SAVA of the forced-zero result
-        nd500_clear_flag(cpu, ND500_FLAG_S);
-        nd500_clear_flag(cpu, ND500_FLAG_C);
-        nd500_clear_flag(cpu, ND500_FLAG_O);
+        nd500_set_flags_zs(cpu, 0, ND500_DTYPE_WORD);
+        raise_trap(cpu, TRAP_IOV, fi->address, 0);
         return;
     }
 
@@ -216,19 +210,20 @@ void nd500_instr_Getbf(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     // Write bit field value to target register
     nd500_write_integer_register(cpu, fi->target_register, bit_field);
 
-    // Status flags matched to the REAL B30 microcode (microword-accurate CpuND5000), which is the
-    // authority over the manual here (this file previously flagged getbf S as UNRESOLVED). Raw
-    // decode of the getbf completion words settles it:
-    //   * BYTE/HALF getbf finish at GET_BIT_F -> 003444 ALU,A A,Q D,SC6 ST,SAVA with DataType=0
-    //     (32-bit) over the zero-filled right-aligned field, so Z = (field == 0) and S = bit 31 = 0
-    //     (getbf does NOT sign-extend, so S is always 0 unless field_size == 32); C and O cleared.
-    //     The manual's 'S = field leftmost bit' is NOT what B30 does.
-    //   * WORD getbf runs GETBFW 000506 -> the BFW rotate table -> BFW_END 003431 -> 003436
-    //     (ST,LOAD + G,OOPS). That path has NO ST,SAVA, so WORD getbf leaves Z/S/C/O UNCHANGED.
-    if (fi->data_type != ND500_DTYPE_WORD) {
-        if (bit_field == 0) nd500_set_flag(cpu, ND500_FLAG_Z); else nd500_clear_flag(cpu, ND500_FLAG_Z);
-        if (bit_field & 0x80000000u) nd500_set_flag(cpu, ND500_FLAG_S); else nd500_clear_flag(cpu, ND500_FLAG_S);
-        nd500_clear_flag(cpu, ND500_FLAG_C);
-        nd500_clear_flag(cpu, ND500_FLAG_O);
+    // Manual 10.31: Z when the field is 0, S is the leftmost bit of the field; every other
+    // data status bit is cleared. Both microprograms do it, for all three data types:
+    //   * ND-500: 001522B saves the status of the field, 001550B to 001552B put S from
+    //     the bit at <field size> - 1.
+    //   * ND-5000 BY and H: 003444B saves the status of the field, 003445B and 003446B
+    //     take the leftmost bit and add S (BM07, bit 7) with ST,LOAD.
+    //   * ND-5000 W: 003430B to 003436B build the status from the leftmost bit (BM07) and
+    //     the zero test (BM05) and write it with ST,LOAD.
+    // ST,LOAD writes Z, C, S and O. This function used to hold it for a word that does
+    // nothing to them, and so left the status alone for W and S off for BY and H.
+    nd500_set_flags_zs(cpu, bit_field, ND500_DTYPE_WORD);
+    if (((bit_field >> (field_size - 1)) & 1u) != 0) {
+        nd500_set_flag(cpu, ND500_FLAG_S);
+    } else {
+        nd500_clear_flag(cpu, ND500_FLAG_S);
     }
 }

@@ -1083,6 +1083,57 @@ bool nd500_string_examine_outside(Nd500Cpu* cpu, uint32_t pc, bool outside, bool
 uint32_t nd500_float_from_int32(int32_t value);
 /* 15.3 rounding to a whole number by the 7.2.7 rule (instruction_helpers.c). */
 int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool* too_big);
+
+/**
+ * The whole number in a float or double, for BYCONV, HCONV, WCONV (15.2) and
+ * BYCONR, HCONR, WCONR (15.3).
+ * @param bits      The float (low 32 bits) or double
+ * @param is_double The type of bits
+ * @param rounded   true: rounded by 7.2.7, false: the fraction is cut off
+ * @param width     Bits of the destination: 8, 16 or 32
+ * @param fits      Set to whether the number fits in a signed integer of that width
+ * @return The low 32 bits of the number, a negative one in two's complement
+ */
+uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded, unsigned width,
+                               bool* fits);
+
+/**
+ * The end of a conversion to BY, H or W: store the low part in operand 1, set Z and S
+ * from what is stored, and raise integer overflow when the number does not fit
+ * (15.2: "by truncation of the most significant bits and may cause integer overflow").
+ * @param cpu   CPU state
+ * @param fi    The instruction
+ * @param value The converted number, low 32 bits
+ * @param dtype Type of the destination
+ * @param fits  Whether the number fits in the destination
+ */
+void nd500_store_converted_integer(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi,
+                                   uint32_t value, Nd500DataType dtype, bool fits);
+
+/** What a loop instruction does after the index is changed. */
+typedef enum
+{
+    ND500_LOOP_JUMP,      /**< go on: P + displacement */
+    ND500_LOOP_NEXT,      /**< the loop is over: next instruction */
+    ND500_LOOP_STEP_ZERO, /**< LOOP with a step of zero: nothing changed yet, IOV */
+    ND500_LOOP_STOPPED    /**< a trap stopped the instruction */
+} Nd500LoopResult;
+
+/**
+ * F and D LOOP (13.6), LOOPI (13.4) and LOOPD (13.5): change the index, set Z and S
+ * from it and compare it with the limit, all in the numbers of the machine
+ * (float_exact.h). Constants are read by Table 13, as in every other F and D instruction.
+ * @param cpu           CPU state
+ * @param fi            The instruction, operand 0 is the index
+ * @param is_double     D instead of F
+ * @param step_operand  The step operand of LOOP, or NULL
+ * @param step          The step when step_operand is NULL: 1.0 or -1.0 in the type of the index
+ * @param limit_operand The limit
+ * @return What to do next
+ */
+Nd500LoopResult nd500_float_loop(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, bool is_double,
+                                 const Nd500OperandDecoded* step_operand, uint64_t step,
+                                 const Nd500OperandDecoded* limit_operand);
 int32_t nd500_float_to_int32(uint32_t nd500_bits);
 float nd500_float_to_ieee754(uint32_t nd500_bits);
 uint32_t nd500_float_from_ieee754(float ieee_value);

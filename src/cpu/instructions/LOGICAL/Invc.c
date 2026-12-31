@@ -60,8 +60,10 @@ void nd500_instr_Invc(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Read carry flag (like C# line 20) */
     uint32_t carry = nd500_test_flag(cpu, ND500_FLAG_C) ? 1 : 0;
 
-    /* One's complement + carry (like C# line 21) */
-    uint64_t result64 = ((uint64_t)~value) + carry;
+    /* One's complement + carry. The complement is of the 32 bits of the register: the
+     * carry out is bit 32 of the sum, and a 64-bit complement has that bit on always. */
+    uint32_t complement = ~value;
+    uint64_t result64 = (uint64_t)complement + carry;
 
     /* Get lower 32 bits (like C# line 22) */
     uint32_t result = (uint32_t)result64;
@@ -72,7 +74,10 @@ void nd500_instr_Invc(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Write back to register (like C# line 24) */
     nd500_write_integer_register(cpu, fi->target_register, result);
 
-    /* Update status flags: Z, S, C (like C# line 25) */
-    /* Note: C# always uses DataType.W for INVC */
-    nd500_set_flags_zsc(cpu, result, ND500_DTYPE_WORD, new_carry);
+    /* 10.14: Z, S, C and O. Only 7FFFFFFFH + 1 overflows, the complement of 80000000H. */
+    bool overflow = (complement == 0x7FFFFFFFu) && (carry != 0);
+    nd500_set_flags_zsco(cpu, result, ND500_DTYPE_WORD, new_carry, overflow);
+    if (overflow) {
+        trap_integer_overflow(cpu, fi->address);
+    }
 }

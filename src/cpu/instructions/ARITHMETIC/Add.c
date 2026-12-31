@@ -100,7 +100,8 @@ void nd500_instr_Add(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
 
     /* Read register and operand (like C# ReadIntegerRegister + ReadOperandValue) */
-    uint64_t reg_value = nd500_read_integer_register(cpu, fi->target_register);
+    uint64_t reg_value = nd500_mask_to_datatype(
+        nd500_read_integer_register(cpu, fi->target_register), fi->data_type); /* its own bits */
     uint64_t operand = nd500_read_operand_value(cpu, &fi->operands[0], fi->data_type);
     /* A faulting operand read must abort the instruction: commit nothing,
      * and raise no second trap on top of the fault the kernel is already

@@ -39,7 +39,7 @@ void nd500_instr_Wconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
 
     int32_t word_result = 0;
-    bool overflow = false;   /* D WCONV out of word range - see below */
+    bool overflow = false;   /* F and D WCONV out of word range - see below */
 
     /* Read source operand based on opcode */
     if (fi->opcode == 0xFD46) {
@@ -86,7 +86,9 @@ void nd500_instr_Wconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
-        word_result = nd500_float_to_int32(float_bits);
+        bool fits = true;
+        word_result = (int32_t)nd500_real_to_integer(float_bits, false, false, 32, &fits);
+        overflow = !fits;
     } else if (fi->opcode == 0xFD60) {
         /* D WCONV: Double to word (truncate toward zero) */
         uint64_t double_bits = nd500_read_operand_doubleword(cpu, &fi->operands[0]);
@@ -97,26 +99,17 @@ void nd500_instr_Wconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
-        int64_t int64_result = nd500_double_to_int64(double_bits);
-        /* Out of word range: clamp, set O, and raise integer overflow.
-         *
-         * This used to clamp silently - no trap, and not even the O flag that
-         * every sibling conversion sets. Manual 15.2: "Conversion of longer to
-         * shorter data types is by truncation of the most significant bits and
-         * may cause integer overflow." Corroborated by RetroCore's Wconv.cs,
-         * which already raises integer overflow here.
+        /* Out of word range: the low 32 bits are stored, O is set and integer overflow
+         * raised, as in every sibling conversion. Manual 15.2: "Conversion of longer to
+         * shorter data types is by truncation of the most significant bits and may
+         * cause integer overflow. Conversion from float to integer may also cause
+         * integer overflow." The value used to be held at the largest word.
          *
          * O is bit 9, which NDIX does NOT arm, so the guest ignores this - the
          * same reason BYCONV's trap was safe to restore. */
-        if (int64_result > INT32_MAX) {
-            word_result = INT32_MAX;
-            overflow = true;
-        } else if (int64_result < INT32_MIN) {
-            word_result = INT32_MIN;
-            overflow = true;
-        } else {
-            word_result = (int32_t)int64_result;
-        }
+        bool fits = true;
+        word_result = (int32_t)nd500_real_to_integer(double_bits, true, false, 32, &fits);
+        overflow = !fits;
     } else {
         printf("[ERROR] WCONV at PC=0x%08X: Unknown opcode 0x%04X\n",
                fi->address, fi->opcode);
@@ -124,31 +117,9 @@ void nd500_instr_Wconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    /* Write result to destination operand */
-    nd500_write_operand_value(cpu, &fi->operands[1], (uint32_t)word_result, ND500_DTYPE_WORD);
-
-    /* Set flags: Z (zero), S (sign) */
-    if (word_result == 0) {
-        nd500_set_flag(cpu, ND500_FLAG_Z);
-    } else {
-        nd500_clear_flag(cpu, ND500_FLAG_Z);
-    }
-
-    if (word_result < 0) {
-        nd500_set_flag(cpu, ND500_FLAG_S);
-    } else {
-        nd500_clear_flag(cpu, ND500_FLAG_S);
-    }
-
-    /* Integer overflow: the clamped result IS written (manual 15.2 - conversion
-     * is by truncation and may cause integer overflow), the O flag is set, and
-     * then the trap is raised. C is unaffected. */
-    if (overflow) {
-        nd500_set_flag(cpu, ND500_FLAG_O);
-        trap_integer_overflow(cpu, fi->address);
-        return;
-    }
-    nd500_clear_flag(cpu, ND500_FLAG_O);
-
-    /* C flag unaffected */
+    /* The low part is stored, Z and S are from what is stored, and a number that does
+     * not fit is an integer overflow: O, bit 9 (manual 15.2).
+     * ND-500 002736B.
+     * ND-5000 027614B to 027616B, 023636B to 023736B. */
+    nd500_store_converted_integer(cpu, fi, (uint32_t)word_result, ND500_DTYPE_WORD, !overflow);
 }

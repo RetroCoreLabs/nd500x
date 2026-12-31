@@ -43,7 +43,6 @@ void nd500_instr_Hconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* Determine source type from opcode */
     int64_t source_value = 0;
-    int16_t halfword_result = 0;
     bool overflow = false;
 
     /* Read source operand based on opcode */
@@ -90,17 +89,16 @@ void nd500_instr_Hconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         }
         int32_t signed_w = (int32_t)w_val;
         source_value = signed_w;
-        /* W HCONV TRUNCATES to the low 16 bits - it does NOT raise IOV on an
-         * out-of-range word. The cross-core oracle (functional CpuND500 AND the
-         * microword CpuND5000, which runs the actual microcode) both give
-         * i1=0x12345678 -> i2=0x5678 and i1=0xABCD -> i2=0xABCD with no trap and
-         * pc advancing normally. The earlier IOV check killed the destination
-         * write (i2 stayed 0) on any value >= 0x8000. Truncation is done by the
-         * (uint16_t) cast at the common write below. */
+        /* W HCONV stores the low 16 bits whatever the value is, and a value that does not
+         * fit is an integer overflow - O, bit 9, never IOV, bit 16 (manual 15.2). The
+         * ND-500 sets it at 002721B to 002723B, the ND-5000 at 003224B to 003226B, where
+         * ST,LOAD writes the status with bit 9 on. This used to say that no overflow is
+         * reported, after two emulators that did not carry ST,LOAD out agreed on it. */
+        overflow = (signed_w < -32768 || signed_w > 32767);
     } else if (fi->opcode == 0xFD5A) {
         /* F HCONV (0xFD5A per manual 15.2): FLOAT to halfword convert.
          * (Previously misread as word source.) Convert the 32-bit float operand to
-         * an integer, then truncate to halfword with IOV check. Not on the boot
+         * an integer, then truncate to halfword with overflow check. Not on the boot
          * path; see plan doc for the full CONV-family opcode-table correction. */
         uint64_t f_bits = nd500_read_operand_value(cpu, &fi->operands[0], ND500_DTYPE_FLOAT);
         /* A faulting operand read must abort the instruction: commit nothing,
@@ -110,11 +108,9 @@ void nd500_instr_Hconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
-        int64_t int_val = (int64_t)nd500_float_to_int32((uint32_t)f_bits);
-        source_value = int_val;
-        if (int_val < -32768 || int_val > 32767) {
-            overflow = true;
-        }
+        bool fits = true;
+        source_value = nd500_real_to_integer(f_bits, false, false, 16, &fits);
+        overflow = !fits;
     } else if (fi->opcode == 0xFD5F) {
         /* D HCONV: Double to halfword (truncate toward zero) */
         uint64_t double_bits = nd500_read_operand_doubleword(cpu, &fi->operands[0]);
@@ -125,11 +121,9 @@ void nd500_instr_Hconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
-        int64_t int_val = nd500_double_to_int64(double_bits);
-        source_value = int_val;
-        if (int_val < -32768 || int_val > 32767) {
-            overflow = true;
-        }
+        bool fits = true;
+        source_value = nd500_real_to_integer(double_bits, true, false, 16, &fits);
+        overflow = !fits;
     } else {
         printf("[ERROR] HCONV at PC=0x%08X: Unknown opcode 0x%04X\n",
                fi->address, fi->opcode);
@@ -137,38 +131,9 @@ void nd500_instr_Hconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    /* Check for overflow trap */
-    if (overflow) {
-        ND500X_TRAPLOG("[TRAP] HCONV at PC=0x%08X: Value %lld outside halfword range (-32768 to 32767)\n",
-               fi->address, (long long)source_value);
-        raise_trap(cpu, TRAP_O, fi->address, 0);
-        return;
-    }
-
-    /* Convert to halfword (truncate) */
-    halfword_result = (int16_t)source_value;
-
-    /* Write result to destination operand */
-    nd500_write_operand_value(cpu, &fi->operands[1], (uint64_t)(uint16_t)halfword_result, ND500_DTYPE_HALFWORD);
-
-    /* Set flags: Z (zero), S (sign) */
-    if (halfword_result == 0) {
-        nd500_set_flag(cpu, ND500_FLAG_Z);
-    } else {
-        nd500_clear_flag(cpu, ND500_FLAG_Z);
-    }
-
-    /* ND-05.009.4 15.2 (data type conversion), data status bits: "result.signbit -> S".
-     * The result of HCONV is a halfword, so S is bit 15 of it for every source type,
-     * W included. (This used to keep S clear for W HCONV, from an ND-5000 microcode
-     * trace; the ND-500 manual does not say that, and it is not used as a source here.) */
-    if (halfword_result < 0) {
-        nd500_set_flag(cpu, ND500_FLAG_S);
-    } else {
-        nd500_clear_flag(cpu, ND500_FLAG_S);
-    }
-
-    /* O and C flags cleared */
-    nd500_clear_flag(cpu, ND500_FLAG_O);
-    nd500_clear_flag(cpu, ND500_FLAG_C);
+    /* The low part is stored, Z and S are from what is stored, and a number that does
+     * not fit is an integer overflow: O, bit 9 (manual 15.2).
+     * ND-500 002720B to 002723B, 002732B to 002735B.
+     * ND-5000 003224B to 003226B, 027573B to 027575B. */
+    nd500_store_converted_integer(cpu, fi, (uint32_t)source_value, ND500_DTYPE_HALFWORD, !overflow);
 }

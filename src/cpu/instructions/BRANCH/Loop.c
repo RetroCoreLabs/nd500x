@@ -64,12 +64,12 @@
  *
  * Comparison Logic:
  *   Uses signed comparison for all integer types (BY, H, W)
- *   Float/Double variants use floating-point comparison (not yet implemented)
+ *   Float/Double variants use the floating point numbers of the machine
  *
  * Step Value:
  *   - Positive: Count up (like LOOPI with custom increment)
  *   - Negative: Count down (like LOOPD with custom decrement)
- *   - Zero: Infinite loop (not recommended)
+ *   - Zero: illegal operand value, no loop (manual 13.6)
  *   - Any magnitude: Strided loops (e.g., step=2 for even indices)
  *
  * Displacement Encoding:
@@ -77,9 +77,10 @@
  *   - :H variant: Signed 16-bit displacement (-32768 to +32767 bytes)
  *   - Typically negative to jump backwards to loop start
  *
- * Flags: None modified
- *   Unlike LOOPI and LOOPD, the general LOOP instruction does not modify
- *   any status flags. The index value is updated but flags remain unchanged.
+ * Flags: Z (zero), S (sign) - based on modified index value (manual 13.6)
+ *   The other data status bits are cleared. With a step of zero the two machines
+ *   differ: the ND-500 sets Z and S from the index that stays (002332B, 002340B),
+ *   the ND-5000 from the constant 1, so both are off (003703B). This is the latter.
  *
  * Trap conditions:
  *   - Addressing traps for operand access
@@ -96,7 +97,7 @@
  *   - Atomic add-compare-branch operation
  *   - Signed comparison (index <= limit continues loop)
  *   - Configurable step size (positive, negative, or any value)
- *   - No flags modified
+ *   - Z and S from the modified index
  *   - Four operands (most complex loop instruction)
  *   - Supports byte and halfword displacement
  *   - PC-relative branching (not absolute)
@@ -158,7 +159,7 @@
  * Comparison with Related Instructions:
  *   - LOOP vs LOOPI: Configurable step vs fixed +1
  *   - LOOP vs LOOPD: Configurable step vs fixed -1
- *   - LOOP vs both: Extra operand, no flag modification
+ *   - LOOP vs both: Extra operand
  *   - LOOP vs ADD+IF: Combines operations, more efficient
  *
  * Typical Pattern (Strided Loop):
@@ -179,11 +180,11 @@
  *   The loop terminates when (index + step) > limit
  *   - For count-up: step > 0, limit is max value
  *   - For countdown: step < 0, limit is min value
- *   - Be careful with step=0 (infinite loop)
+ *   - step=0 is an illegal operand value (IOV) and ends the loop
  *
- * Infinite Loop Warning:
- *   If step = 0, the index never changes and the loop runs forever
- *   (assuming index <= limit initially). Always ensure step != 0.
+ * Step of zero:
+ *   The index stays as it is, the illegal operand value trap condition (IOV)
+ *   occurs, and execution continues at the next instruction (manual 13.6).
  *
  * Signed vs Unsigned:
  *   LOOP uses signed comparison. For unsigned loops with large positive
@@ -191,7 +192,7 @@
  *
  * Float/Double Support:
  *   Float and Double variants exist for floating-point loop counters.
- *   They perform floating-point addition and comparison (not yet implemented).
+ *   They perform floating-point addition and comparison (nd500_float_loop).
  *
  * Comparison with C-style Loops:
  *   C:        for (i = 0; i < N; i += STEP)
@@ -258,93 +259,31 @@ void nd500_instr_Loop(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
 
     bool should_loop = false;
+    // step == 0 -> Illegal Operand Value (IOV) trap condition, then the next
+    // instruction: no index update, no loop-back. Manual 13.6; microcode 000637 and
+    // 002110 -> LOOP_IOV_B (ND-500 002330B, 002335B). Without this a zero step is an
+    // INFINITE LOOP.
+    bool step_zero = false;
 
     // Handle float/double variants
     if (is_float_type) {
         bool is_double = (data_type == ND500_DTYPE_DOUBLEWORD);
 
-        // For F/D LOOP, index is read as float from register/memory
-        // but step and limit may be integer constants that need conversion
-        double fp_index = nd500_read_operand_as_ieee_float(cpu, &fi->operands[0], is_double);
-        /* A faulting operand read must abort the instruction: commit nothing,
-         * and raise no second trap on top of the fault the kernel is already
-         * about to service. See the ADD3 guard (commit a351296) for the panic
-         * this prevents. */
-        if (nd500_trap_occurred() || cpu->instr_aborted) {
-            return;
-        }
-
-        // Step and limit: if constant operand, convert integer to float
-        double fp_step, fp_limit;
-        if (fi->operands[1].mode == ND500_ADDR_CONSTANT_SHORT ||
-            fi->operands[1].mode == ND500_ADDR_CONSTANT) {
-            // Integer constant - convert to float
-            int64_t step_int = nd500_sign_extend_by_dtype(
-                nd500_read_operand_value(cpu, &fi->operands[1], ND500_DTYPE_WORD),
-                ND500_DTYPE_WORD);
-            /* A faulting operand read must abort the instruction: commit nothing,
-             * and raise no second trap on top of the fault the kernel is already
-             * about to service. See the ADD3 guard (commit a351296) for the panic
-             * this prevents. */
-            if (nd500_trap_occurred() || cpu->instr_aborted) {
-            return;
-            }
-            fp_step = (double)step_int;
-        } else {
-            fp_step = nd500_read_operand_as_ieee_float(cpu, &fi->operands[1], is_double);
-            /* A faulting operand read must abort the instruction: commit nothing,
-             * and raise no second trap on top of the fault the kernel is already
-             * about to service. See the ADD3 guard (commit a351296) for the panic
-             * this prevents. */
-            if (nd500_trap_occurred() || cpu->instr_aborted) {
+        // Index, step and limit, the constants of Table 13 included, are read and
+        // calculated as the machine does it (13.6), with no host double in between.
+        switch (nd500_float_loop(cpu, fi, is_double, &fi->operands[1], 0, &fi->operands[2])) {
+            case ND500_LOOP_JUMP:
+                should_loop = true;
+                break;
+            case ND500_LOOP_STEP_ZERO:
+                step_zero = true;
+                break;
+            case ND500_LOOP_NEXT:
+                break;
+            case ND500_LOOP_STOPPED:
+            default:
                 return;
-            }
         }
-
-        if (fi->operands[2].mode == ND500_ADDR_CONSTANT_SHORT ||
-            fi->operands[2].mode == ND500_ADDR_CONSTANT) {
-            // Integer constant - convert to float
-            int64_t limit_int = nd500_sign_extend_by_dtype(
-                nd500_read_operand_value(cpu, &fi->operands[2], ND500_DTYPE_WORD),
-                ND500_DTYPE_WORD);
-            /* A faulting operand read must abort the instruction: commit nothing,
-             * and raise no second trap on top of the fault the kernel is already
-             * about to service. See the ADD3 guard (commit a351296) for the panic
-             * this prevents. */
-            if (nd500_trap_occurred() || cpu->instr_aborted) {
-            return;
-            }
-            fp_limit = (double)limit_int;
-        } else {
-            fp_limit = nd500_read_operand_as_ieee_float(cpu, &fi->operands[2], is_double);
-            /* A faulting operand read must abort the instruction: commit nothing,
-             * and raise no second trap on top of the fault the kernel is already
-             * about to service. See the ADD3 guard (commit a351296) for the panic
-             * this prevents. */
-            if (nd500_trap_occurred() || cpu->instr_aborted) {
-                return;
-            }
-        }
-
-        // Any of the three operand reads above can page-fault when the operand
-        // lives in memory. raise_trap dispatches the fault synchronously, so
-        // continuing would write a garbage index BACK TO MEMORY and then clobber
-        // the freshly installed trap-handler PC. See the same guard on the
-        // integer path below, and JUMPG (dc2640c) for the proven case.
-        if (nd500_trap_occurred() || cpu->instr_aborted) {
-            return;
-        }
-
-        // Add step to index
-        double fp_new_index = fp_index + fp_step;
-
-        // Write back updated index
-        nd500_write_operand_from_ieee_float(cpu, &fi->operands[0], fp_new_index, is_double);
-
-        // Per C# reference: exit if (step > 0 && newIndex > limit) || (step < 0 && newIndex < limit)
-        double diff = fp_new_index - fp_limit;
-        bool exit_loop = (fp_step > 0 && diff > 0) || (fp_step < 0 && diff < 0);
-        should_loop = !exit_loop;
     } else {
         // Integer variants.
         //
@@ -369,67 +308,59 @@ void nd500_instr_Loop(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
 
-        // step == 0 -> Illegal Operand Value (IOV) trap, then fall through to the
-        // next instruction (no index update, no loop-back). Manual 13.6; microcode
-        // 000637 -> LOOP_IOV_B. Without this a zero step is an INFINITE LOOP.
-        bool step_zero = false;
         switch (data_type) {
             case ND500_DTYPE_BYTE:     step_zero = ((int8_t)step == 0); break;
             case ND500_DTYPE_HALFWORD: step_zero = ((int16_t)step == 0); break;
             case ND500_DTYPE_WORD:     step_zero = ((int32_t)step == 0); break;
             default: break;
         }
-        if (step_zero) {
-            raise_trap(cpu, TRAP_IOV, fi->address, 0);  // Illegal Operand Value
-            // Fall through to the next sequential instruction (no loop-back).
-            uint32_t actual_len = 2;  // opcode
-            for (int i = 0; i < 3; i++) {
-                actual_len += 1 + fi->operands[i].data_len;
-            }
-            actual_len += is_halfword_disp ? 2 : 1;
-            cpu->PC = fi->address + actual_len;
-            return;
-        }
+        if (!step_zero) {
+            // Add step to index (full 32-bit operation)
+            uint64_t new_index = index + step;
 
-        // Add step to index (full 32-bit operation)
-        uint64_t new_index = index + step;
-
-        // Write updated index back at the instruction's data type
-        nd500_write_operand_value(cpu, &fi->operands[0], new_index, data_type);
-
-        // Per C# reference:
-        // exit if (step > 0 && newIndex > limit) || (step < 0 && newIndex < limit)
-        // Signed comparison based on data type
-        bool exit_loop = false;
-        switch (data_type) {
-            case ND500_DTYPE_BYTE: {
-                int8_t s_step = (int8_t)step;
-                int8_t s_new = (int8_t)new_index;
-                int8_t s_limit = (int8_t)limit;
-                exit_loop = (s_step > 0 && s_new > s_limit) || (s_step < 0 && s_new < s_limit);
-                break;
-            }
-            case ND500_DTYPE_HALFWORD: {
-                int16_t s_step = (int16_t)step;
-                int16_t s_new = (int16_t)new_index;
-                int16_t s_limit = (int16_t)limit;
-                exit_loop = (s_step > 0 && s_new > s_limit) || (s_step < 0 && s_new < s_limit);
-                break;
-            }
-            case ND500_DTYPE_WORD: {
-                int32_t s_step = (int32_t)step;
-                int32_t s_new = (int32_t)new_index;
-                int32_t s_limit = (int32_t)limit;
-                exit_loop = (s_step > 0 && s_new > s_limit) || (s_step < 0 && s_new < s_limit);
-                break;
-            }
-            default:
-                printf("[ERROR] LOOP at PC=0x%08X: Invalid data type %u\n",
-                       fi->address, data_type);
-                trap_invalid_operation(cpu, fi->address);
+            // Write updated index back at the instruction's data type
+            nd500_write_operand_value(cpu, &fi->operands[0], new_index, data_type);
+            if (nd500_trap_occurred() || cpu->instr_aborted) {
                 return;
+            }
+
+            // 13.6: "modified index = 0 -> Z", "modified index.signbit -> S"
+            nd500_set_flags_zs(cpu, new_index, data_type);
+
+            // Per C# reference:
+            // exit if (step > 0 && newIndex > limit) || (step < 0 && newIndex < limit)
+            // Signed comparison based on data type
+            bool exit_loop = false;
+            switch (data_type) {
+                case ND500_DTYPE_BYTE: {
+                    int8_t s_step = (int8_t)step;
+                    int8_t s_new = (int8_t)new_index;
+                    int8_t s_limit = (int8_t)limit;
+                    exit_loop = (s_step > 0 && s_new > s_limit) || (s_step < 0 && s_new < s_limit);
+                    break;
+                }
+                case ND500_DTYPE_HALFWORD: {
+                    int16_t s_step = (int16_t)step;
+                    int16_t s_new = (int16_t)new_index;
+                    int16_t s_limit = (int16_t)limit;
+                    exit_loop = (s_step > 0 && s_new > s_limit) || (s_step < 0 && s_new < s_limit);
+                    break;
+                }
+                case ND500_DTYPE_WORD: {
+                    int32_t s_step = (int32_t)step;
+                    int32_t s_new = (int32_t)new_index;
+                    int32_t s_limit = (int32_t)limit;
+                    exit_loop = (s_step > 0 && s_new > s_limit) || (s_step < 0 && s_new < s_limit);
+                    break;
+                }
+                default:
+                    printf("[ERROR] LOOP at PC=0x%08X: Invalid data type %u\n",
+                           fi->address, data_type);
+                    trap_invalid_operation(cpu, fi->address);
+                    return;
+            }
+            should_loop = !exit_loop;
         }
-        should_loop = !exit_loop;
     }
 
 
@@ -473,5 +404,7 @@ void nd500_instr_Loop(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         cpu->PC = fi->address + actual_len;
     }
 
-    // Note: LOOP does not modify any status flags
+    if (step_zero) {
+        raise_trap(cpu, TRAP_IOV, fi->address, 0);  // Illegal Operand Value
+    }
 }

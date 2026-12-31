@@ -43,7 +43,7 @@
  *   the field size, clears the target bit field in the operand, and then
  *   inserts the register bits at the specified position.
  *
- *   Both bit_number and field_size are interpreted as unsigned byte values
+ *   Both bit_number and field_size are signed byte values, a negative one is illegal
  *   (0-255), but must satisfy these constraints for the operand data type:
  *   - field_size must be > 0 (at least 1 bit)
  *   - bit_number must be < data_type_bits
@@ -83,7 +83,7 @@
  *   Note: Flags reflect the inserted value, not the entire operand result.
  *
  * Trap conditions:
- *   - IOV (Integer Overflow) if field parameters invalid:
+ *   - IOV (illegal operand value) if field parameters invalid:
  *     - field_size <= 0 (must insert at least 1 bit)
  *     - bit_number >= data_type_bits (start position out of range)
  *     - (bit_number + field_size) > data_type_bits (field extends beyond operand)
@@ -194,7 +194,7 @@ void nd500_instr_Putbf(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
-    uint8_t bit_number = (uint8_t)(bit_number_raw & 0xFF);
+    int bit_number = (int8_t)(bit_number_raw & 0xFF);
 
     // Read field size from third operand (always byte-sized)
     uint64_t field_size_raw = nd500_read_operand_value(cpu, &fi->operands[2], ND500_DTYPE_BYTE);
@@ -205,10 +205,10 @@ void nd500_instr_Putbf(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
-    uint8_t field_size = (uint8_t)(field_size_raw & 0xFF);
+    int field_size = (int8_t)(field_size_raw & 0xFF);
 
     // Calculate maximum valid bit count for this data type
-    uint32_t bits = 0;
+    int bits = 0;
     switch (fi->data_type) {
         case ND500_DTYPE_BYTE:
             bits = 8;
@@ -224,23 +224,14 @@ void nd500_instr_Putbf(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             break;
     }
 
-    // Validate field parameters
-    if (field_size == 0) {
-        printf("[ERROR] PUTBF at PC=0x%08X: Field size must be > 0\n", fi->address);
-        raise_trap(cpu, TRAP_IOV, fi->address, 0);
-        return;
-    }
-
-    if (bit_number >= bits) {
-        printf("[ERROR] PUTBF at PC=0x%08X: Bit number %u out of range for data type (max: %u)\n",
-               fi->address, bit_number, bits - 1);
-        raise_trap(cpu, TRAP_IOV, fi->address, 0);
-        return;
-    }
-
-    if ((bit_number + field_size) > bits) {
-        printf("[ERROR] PUTBF at PC=0x%08X: Field extends beyond operand (bit %u + size %u > %u bits)\n",
-               fi->address, bit_number, field_size, bits);
+    // A field that is not inside the operand is an illegal operand value. The operand
+    // stays, Z and S are from the register in the data type, C and O are off, and IOV is
+    // set after that (ND-500 001525B and 001526B with 005224B, ND-5000 003473B and
+    // 003474B with 003132B). Bit number and size are signed bytes, so a negative one is
+    // outside.
+    if (bit_number < 0 || field_size <= 0 || (bit_number + field_size) > bits) {
+        nd500_set_flags_zs(cpu, nd500_read_integer_register(cpu, fi->target_register),
+                           fi->data_type);
         raise_trap(cpu, TRAP_IOV, fi->address, 0);
         return;
     }
@@ -263,13 +254,21 @@ void nd500_instr_Putbf(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     // Write result back to first operand
     nd500_write_operand_value(cpu, &fi->operands[0], masked_result, fi->data_type);
 
-    // Z/S come from the inserted field placed AT its destination bit offset, evaluated as a full
-    // 32-bit word (bit 31) - NOT the un-shifted field, and NOT at the datatype width. This is what
-    // the real B30 microcode does: PUTBF_TAB @003503 \"ALU,AND A,Q B,SC3 ST,SAVA\" latches the flags
-    // from the field masked AND shifted into position, taking the 32-bit register sign. Traced both
-    // widths: W of 0xFF @bit24 -> 0xFF000000 -> S=1; BY of 0xA @bit4 -> 0x000000A0 -> S=0 (NOT byte
-    // bit7). The earlier \"inserted field value at datatype width\" was wrong. Adjudicated
-    // microword-right (matches RetroCore Putbf.cs SetStatusZS(positioned, W)). [PUTBF S 2026-07-27]
-    uint32_t positioned_field = (uint32_t)((reg_value & (uint32_t)mask) << bit_number);
-    nd500_set_flags_zs(cpu, positioned_field, ND500_DTYPE_WORD);
+    // The write can fault; the status must then stay for the second try.
+    if (nd500_trap_occurred() || cpu->instr_aborted) {
+        return;
+    }
+
+    // Manual 10.32: Z when the field is 0, S is the leftmost bit of the field. ND-500
+    // 001533B and 001550B to 001552B. The ND-5000 saves Z at 003503B and then replaces S
+    // with ST,LOAD at 003545B to 003547B. This function used to take bit 31 of the field
+    // at its place in the word, which no word of either microprogram does: it is only
+    // what 003503B leaves before S is replaced.
+    uint32_t field = (uint32_t)(reg_value & mask);
+    nd500_set_flags_zs(cpu, field, ND500_DTYPE_WORD);
+    if (((field >> (field_size - 1)) & 1u) != 0) {
+        nd500_set_flag(cpu, ND500_FLAG_S);
+    } else {
+        nd500_clear_flag(cpu, ND500_FLAG_S);
+    }
 }

@@ -42,9 +42,10 @@
  *   bounds, the K flag and IX (Illegal Index) status bit are set.
  *   This instruction is used for array bounds checking.
  *
- * Trap conditions: Addressing traps
+ * Trap conditions: Addressing traps, integer overflow (O), illegal index (IX)
  *
- * Data status bits: K (out of bounds), IX trap bit (out of bounds)
+ * Data status bits: Z, S and O of the calculated index, K (out of bounds),
+ *   IX trap bit (out of bounds)
  *
  * Reference: ND-500 Reference Manual, Chapter 15.9
  * Ported from (not authoritative): RetroCore/Emulated.HW/ND/CPU/ND500/Instructions/SYSTEM/Cind.cs
@@ -79,15 +80,44 @@ void nd500_instr_Cind(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * CIND golden's In and status stale (SYSTEM_cind sweep). Mirrors Cind.cs.
      * [CIND @027116-027121] */
     if (fi->target_register >= 1 && fi->target_register <= 4) {
-        uint64_t in_acc = nd500_read_integer_register(cpu, fi->target_register);
-        uint64_t range  = upper - lower + 1;
-        uint64_t result = in_acc * range + index;
+        /* Every step runs in the data type, and the overflow of each step is kept
+         * (manual 15.9 "overflow -> O"): ND-500 002200B to 002214B collect the status in
+         * AL#27, ND-5000 027116B to 027122B add to it with ST,ACCA and ST,ACCM. The four
+         * steps: upper - lower, + 1, * In, + index. */
+        int64_t in_acc = nd500_sign_extend_by_dtype(
+            nd500_read_integer_register(cpu, fi->target_register), fi->data_type);
+        int64_t exact[4];
+        int64_t kept[4];
+        bool overflow = false;
+        for (int step = 0; step < 4; step++) {
+            switch (step) {
+                case 0:
+                    exact[0] = nd500_sign_extend_by_dtype(upper, fi->data_type) -
+                               nd500_sign_extend_by_dtype(lower, fi->data_type);
+                    break;
+                case 1:
+                    exact[1] = kept[0] + 1;
+                    break;
+                case 2:
+                    exact[2] = in_acc * kept[1];
+                    break;
+                default:
+                    exact[3] = kept[2] + nd500_sign_extend_by_dtype(index, fi->data_type);
+                    break;
+            }
+            kept[step] = nd500_sign_extend_by_dtype((uint64_t)exact[step], fi->data_type);
+            overflow = overflow || (kept[step] != exact[step]);
+        }
         /* MASK the result to the datatype before writing In (verified vs microword:
          * BY CIND 0x55555555 -> In=0x00000055, H CIND -> 0x00005555). CIND masks its
          * typed D,ALU,REG37 write, unlike LIND which stores verbatim. [CIND @027116-027121] */
-        uint32_t masked = nd500_mask_to_datatype(result, fi->data_type);
+        uint32_t masked = nd500_mask_to_datatype((uint64_t)kept[3], fi->data_type);
         nd500_write_integer_register(cpu, fi->target_register, masked);
         nd500_set_flags_zs(cpu, masked, fi->data_type);
+        if (overflow) {
+            nd500_set_flag(cpu, ND500_FLAG_O);
+            trap_integer_overflow(cpu, fi->address);
+        }
     }
 
     /* For signed comparison, sign-extend based on data type */

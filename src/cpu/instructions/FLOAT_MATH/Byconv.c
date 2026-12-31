@@ -31,7 +31,7 @@
  *   0xFD5E (byconv) - D BYCONV (double to byte)
  *
  * Converts source operand to 8-bit signed byte (-128 to 127).
- * Traps IOV if value outside byte range.
+ * Integer overflow (O) if value outside byte range.
  */
 void nd500_instr_Byconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (fi->operand_count != 2) {
@@ -43,7 +43,6 @@ void nd500_instr_Byconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* Determine source type from opcode */
     int64_t source_value = 0;
-    int8_t byte_result = 0;
     bool overflow = false;
 
     /* Read source operand based on opcode */
@@ -99,11 +98,9 @@ void nd500_instr_Byconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
-        int32_t int_val = nd500_float_to_int32(float_bits);
-        source_value = int_val;
-        if (int_val < -128 || int_val > 127) {
-            overflow = true;
-        }
+        bool fits = true;
+        source_value = nd500_real_to_integer(float_bits, false, false, 8, &fits);
+        overflow = !fits;
     } else if (fi->opcode == 0xFD5E) {
         /* D BYCONV: Double to byte (truncate toward zero) */
         uint64_t double_bits = nd500_read_operand_doubleword(cpu, &fi->operands[0]);
@@ -114,11 +111,9 @@ void nd500_instr_Byconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
-        int64_t int_val = nd500_double_to_int64(double_bits);
-        source_value = int_val;
-        if (int_val < -128 || int_val > 127) {
-            overflow = true;
-        }
+        bool fits = true;
+        source_value = nd500_real_to_integer(double_bits, true, false, 8, &fits);
+        overflow = !fits;
     } else {
         printf("[ERROR] BYCONV at PC=0x%08X: Unknown opcode 0x%04X\n",
                fi->address, fi->opcode);
@@ -126,18 +121,10 @@ void nd500_instr_Byconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    /* Convert to byte (truncate) */
-    byte_result = (int8_t)source_value;
-
-    /* Integer overflow: the truncated result IS written (manual 15.2 -
-     * "conversion of longer to shorter data types is by truncation and may
-     * cause integer overflow"), then the IOV trap is raised. Flags are not
-     * updated on the trap path. */
     if (overflow) {
         if (nd500_settings()->byconvdbg)
             ND500X_TRAPLOG("[TRAP] BYCONV at PC=0x%08X: Value %lld outside byte range (-128 to 127)\n",
                    fi->address, (long long)source_value);
-        nd500_write_operand_value(cpu, &fi->operands[1], (uint64_t)(uint8_t)byte_result, ND500_DTYPE_BYTE);
         /* Conversion overflow is INTEGER OVERFLOW - O, bit 9. ND-05.009.4 15.2:
          * "Conversion of longer to shorter data types is by truncation of the
          * most significant bits and may cause integer overflow."
@@ -152,29 +139,11 @@ void nd500_instr_Byconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
          * With TRAP_O in place the honest thing is to raise it: NDIX ignores
          * it exactly as the comment described, and an ND-500 program under
          * SINTRAN that asked for SET-TRAP-CONDITION OVERFLOW now gets it. */
-        nd500_set_flag(cpu, ND500_FLAG_O);
-        trap_integer_overflow(cpu, fi->address);
-        return;
     }
 
-    /* Write result to destination operand */
-    nd500_write_operand_value(cpu, &fi->operands[1], (uint64_t)(uint8_t)byte_result, ND500_DTYPE_BYTE);
-
-    /* Set flags: Z (zero), S (sign), O (overflow) */
-    if (byte_result == 0) {
-        nd500_set_flag(cpu, ND500_FLAG_Z);
-    } else {
-        nd500_clear_flag(cpu, ND500_FLAG_Z);
-    }
-
-    if (byte_result < 0) {
-        nd500_set_flag(cpu, ND500_FLAG_S);
-    } else {
-        nd500_clear_flag(cpu, ND500_FLAG_S);
-    }
-
-    /* O flag is set on overflow (already trapped above) */
-    nd500_clear_flag(cpu, ND500_FLAG_O);
-
-    /* C flag unaffected */
+    /* The low part is stored, Z and S are from what is stored, and a number that does
+     * not fit is an integer overflow: O, bit 9 (manual 15.2).
+     * ND-500 002705B to 002710B, 002714B to 002717B, 002726B.
+     * ND-5000 003214B to 003223B, 027550B to 027552B. */
+    nd500_store_converted_integer(cpu, fi, (uint32_t)source_value, ND500_DTYPE_BYTE, !overflow);
 }

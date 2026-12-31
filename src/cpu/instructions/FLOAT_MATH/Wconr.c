@@ -27,7 +27,7 @@
  *   0xFE75 (wconr) - D WCONR (double to word with rounding)
  *
  * Converts float/double source to word with rounding (rounded, 15.3 and 7.2.7).
- * Traps IOV if value outside word range.
+ * Integer overflow (O) if value outside word range.
  */
 void nd500_instr_Wconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (fi->operand_count != 2) {
@@ -39,8 +39,7 @@ void nd500_instr_Wconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* Determine source type from opcode */
     bool is_double = (fi->opcode == 0xFE75);
-    int64_t source_value = 0;
-    int32_t word_result = 0;
+    uint32_t source_value = 0;
     bool overflow = false;
 
     /* Read and convert source operand */
@@ -55,12 +54,9 @@ void nd500_instr_Wconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
         /* 15.3 "The result is rounded": 7.2.7 at the integer position, a half to the even neighbour. */
-        bool too_big = false;
-        source_value = nd500_round_to_integer(double_bits, true, &too_big);
-        if (too_big) overflow = true;
-        if (source_value < INT32_MIN || source_value > INT32_MAX) {
-            overflow = true;
-        }
+        bool fits = true;
+        source_value = nd500_real_to_integer(double_bits, true, true, 32, &fits);
+        overflow = !fits;
     } else {
         /* F WCONR: Float to word (rounded, 15.3 and 7.2.7).
          * Read as FLOAT so a register operand comes from A1-A4, not I1-I4. */
@@ -72,39 +68,14 @@ void nd500_instr_Wconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
-        bool too_big = false;
-        source_value = nd500_round_to_integer(float_bits, false, &too_big);
-        if (too_big || source_value < INT32_MIN || source_value > INT32_MAX) overflow = true;
-            }
-
-    /* Check for overflow trap */
-    if (overflow) {
-        ND500X_TRAPLOG("[TRAP] WCONR at PC=0x%08X: Value %lld outside word range\n",
-               fi->address, (long long)source_value);
-        raise_trap(cpu, TRAP_O, fi->address, 0);
-        return;
+        bool fits = true;
+        source_value = nd500_real_to_integer(float_bits, false, true, 32, &fits);
+        overflow = !fits;
     }
 
-    /* Convert to word (truncate) */
-    word_result = (int32_t)source_value;
-
-    /* Write result to destination operand */
-    nd500_write_operand_value(cpu, &fi->operands[1], (uint64_t)(uint32_t)word_result, ND500_DTYPE_WORD);
-
-    /* Set flags: Z (zero), S (sign) */
-    if (word_result == 0) {
-        nd500_set_flag(cpu, ND500_FLAG_Z);
-    } else {
-        nd500_clear_flag(cpu, ND500_FLAG_Z);
-    }
-
-    if (word_result < 0) {
-        nd500_set_flag(cpu, ND500_FLAG_S);
-    } else {
-        nd500_clear_flag(cpu, ND500_FLAG_S);
-    }
-
-    /* O and C flags cleared */
-    nd500_clear_flag(cpu, ND500_FLAG_O);
-    nd500_clear_flag(cpu, ND500_FLAG_C);
+    /* The low part is stored, Z and S are from what is stored, and a number that does
+     * not fit is an integer overflow: O, bit 9 (manual 15.3).
+     * ND-500 002763B to 002765B, 002726B, 002732B, 002736B.
+     * ND-5000 027553B to 027626B. */
+    nd500_store_converted_integer(cpu, fi, (uint32_t)source_value, ND500_DTYPE_WORD, !overflow);
 }

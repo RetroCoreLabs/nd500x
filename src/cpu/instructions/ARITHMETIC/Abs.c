@@ -73,7 +73,10 @@ void nd500_instr_Abs(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             value = nd500_read_double_register(cpu, fi->target_register);
         }
     } else {
-        value = nd500_read_integer_register(cpu, fi->target_register);
+        /* Only the bits that the data type has; the upper part of the register is
+         * cleared by the result (manual 10.12 and 10.15). */
+        value = nd500_mask_to_datatype(nd500_read_integer_register(cpu, fi->target_register),
+                                       fi->data_type);
     }
 
     result = value;

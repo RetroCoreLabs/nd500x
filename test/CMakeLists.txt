@@ -297,6 +297,12 @@ add_executable(test_operand_values
 )
 target_link_libraries(test_operand_values PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
 
+# Results and data status bits at the ends of the range (loops, bit fields, conversions)
+add_executable(test_instruction_results
+    test_instruction_results.c
+)
+target_link_libraries(test_instruction_results PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
 # 12.3 POLY, 10.33 REM, 10.19 INCR, 10.37 ENTIER on the last D mantissa bits
 add_executable(test_exact_double_steps
     test_exact_double_steps.c
@@ -712,6 +718,7 @@ add_test(NAME string_outside COMMAND test_string_outside)
 add_test(NAME string_examine_outside COMMAND test_string_examine_outside)
 add_test(NAME hconv_sign COMMAND test_hconv_sign)
 add_test(NAME round_integer COMMAND test_round_integer)
+add_test(NAME instruction_results COMMAND test_instruction_results)
 add_test(NAME operand_values COMMAND test_operand_values)
 add_test(NAME exact_double_steps COMMAND test_exact_double_steps)
 add_test(NAME float_incr_status COMMAND test_float_incr_status)

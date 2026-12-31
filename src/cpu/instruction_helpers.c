@@ -867,6 +867,120 @@ int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool* too_big) {
     return ((r >> (mb + 9)) & 1) ? -(int64_t)mag : (int64_t)mag;
 }
 
+/* The whole number in a float or double, and its low 32 bits.
+ *
+ * Both microprograms store the low part of the whole number, a negative one in
+ * two's complement, and set O when the number does not fit: ND-500 EX,CTI and
+ * EX,CTIR with 002726B, 002732B, 002736B; ND-5000 FL_INT 023636B-023674B,
+ * DFL_INT 023675B-023736B, and CTBY, CTHW, CTW 027542B-027616B. */
+uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded, unsigned width,
+                               bool* fits)
+{
+    bool negative = false;
+    uint64_t significand = 0;
+    int scale = 0;
+    uint64_t magnitude = 0;
+    bool above_64_bits = false;
+
+    nd500_fx_decode(bits, is_double, &negative, &significand, &scale);
+    if (scale >= 0)
+    {
+        /* No fraction. The bits that leave the top are gone, as in the machine. */
+        above_64_bits = (scale >= 64) || (((significand << scale) >> scale) != significand);
+        magnitude = (scale >= 64) ? 0u : (significand << scale);
+    }
+    else if (rounded)
+    {
+        /* The significand has at most 55 bits, so this one always fits. */
+        bool too_big = false;
+        int64_t whole = nd500_round_to_integer(bits, is_double, &too_big);
+        magnitude = (whole < 0) ? (0u - (uint64_t)whole) : (uint64_t)whole;
+    }
+    else
+    {
+        magnitude = (scale <= -64) ? 0u : (significand >> -scale);
+    }
+
+    uint64_t limit = 1ull << (width - 1u);
+    *fits = !above_64_bits && (negative ? (magnitude <= limit) : (magnitude < limit));
+    return (uint32_t)(negative ? (0u - magnitude) : magnitude);
+}
+
+/* End of a conversion to BY, H or W, see instruction_helpers.h. */
+void nd500_store_converted_integer(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi,
+                                   uint32_t value, Nd500DataType dtype, bool fits)
+{
+    uint32_t stored = nd500_mask_to_datatype(value, dtype);
+
+    nd500_write_operand_value(cpu, &fi->operands[1], stored, dtype);
+    if (nd500_trap_occurred() || cpu->instr_aborted)
+    {
+        return;
+    }
+    nd500_set_flags_zs(cpu, stored, dtype);
+    if (!fits)
+    {
+        nd500_set_flag(cpu, ND500_FLAG_O);
+        trap_integer_overflow(cpu, fi->address);
+    }
+}
+
+/* F and D LOOP, LOOPI and LOOPD, see instruction_helpers.h. */
+Nd500LoopResult nd500_float_loop(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, bool is_double,
+                                 const Nd500OperandDecoded* step_operand, uint64_t step,
+                                 const Nd500OperandDecoded* limit_operand)
+{
+    Nd500DataType dtype = is_double ? ND500_DTYPE_DOUBLEWORD : ND500_DTYPE_FLOAT;
+    uint64_t sign_mask = is_double ? (1ull << 63) : (1ull << 31);
+    unsigned exc = 0;
+
+    /* Any of the reads can fault. Nothing is written then, and the instruction
+     * runs again after the handler. */
+    uint64_t index = nd500_read_operand_value(cpu, &fi->operands[0], dtype);
+    if (nd500_trap_occurred() || cpu->instr_aborted)
+    {
+        return ND500_LOOP_STOPPED;
+    }
+    if (step_operand != NULL)
+    {
+        step = nd500_read_operand_value(cpu, step_operand, dtype);
+        if (nd500_trap_occurred() || cpu->instr_aborted)
+        {
+            return ND500_LOOP_STOPPED;
+        }
+    }
+    uint64_t limit = nd500_read_operand_value(cpu, limit_operand, dtype);
+    if (nd500_trap_occurred() || cpu->instr_aborted)
+    {
+        return ND500_LOOP_STOPPED;
+    }
+
+    /* 7.2.5: a number with exponent zero is zero, whatever its other bits are. */
+    uint64_t exponent = is_double ? ((step >> 54) & 0x1FFu) : ((step >> 22) & 0x1FFu);
+    if (exponent == 0)
+    {
+        return ND500_LOOP_STEP_ZERO;
+    }
+
+    uint64_t next = nd500_fx_add(index, step, is_double, &exc);
+    nd500_write_operand_value(cpu, &fi->operands[0], next, dtype);
+    if (nd500_trap_occurred() || cpu->instr_aborted)
+    {
+        return ND500_LOOP_STOPPED;
+    }
+    nd500_set_flags_zs_float(cpu, next, is_double);
+
+    /* The test is on the difference itself: with a step above zero the loop goes on
+     * while it is zero or negative (ND-500 002243B, 002247B), with one below zero
+     * while it is not negative (002260B, 002264B). */
+    uint64_t difference = nd500_fx_sub(next, limit, is_double, &exc);
+    bool negative = (difference & sign_mask) != 0;
+    bool zero = (difference & ~sign_mask) == 0;
+    bool counts_down = (step & sign_mask) != 0;
+    bool goes_on = counts_down ? (zero || !negative) : (zero || negative);
+    return goes_on ? ND500_LOOP_JUMP : ND500_LOOP_NEXT;
+}
+
 void nd500_execute_integer_part(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi,
                                 bool is_double, bool round) {
     if (fi->operand_count != 1 || fi->target_register < 1 || fi->target_register > 4) {
@@ -1615,8 +1729,15 @@ uint64_t nd500_read_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, 
             case ND500_DTYPE_BIT:
                 /* BIT type from register: return LSB of integer register */
                 return nd500_read_integer_register(cpu, op->reg) & 1;
+            case ND500_DTYPE_BYTE:
+            case ND500_DTYPE_HALFWORD:
+                /* A byte or halfword operand is the low part of the register, as the
+                 * same operand in memory has no more bits either (manual 8.2, and
+                 * the microprogram reads the register with the data type). The rest
+                 * of the register must not reach carry, overflow or a bit field. */
+                return nd500_mask_to_datatype(nd500_read_integer_register(cpu, op->reg), dtype);
             default:
-                /* BYTE, HALFWORD, WORD -> integer registers */
+                /* WORD -> integer registers */
                 return nd500_read_integer_register(cpu, op->reg);
         }
     }

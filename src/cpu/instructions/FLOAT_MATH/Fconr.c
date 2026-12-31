@@ -69,7 +69,10 @@ void nd500_instr_Fconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
-        float_result = nd500_float_from_int32(word_val);
+        /* A word has up to 31 significant bits and always fits in a double; the double is
+         * then rounded once (15.3 "The result is rounded"), as the ND-5000 does it with
+         * CTF in double and the conversion to single after it (002744B, 027627B). */
+        float_result = nd500_fx_d_to_f(nd500_double_from_int64(word_val), &round_exc);
     }
 
     /* Write result to destination operand as FLOAT so a register
