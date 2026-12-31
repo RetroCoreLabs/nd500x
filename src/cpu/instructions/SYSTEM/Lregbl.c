@@ -147,6 +147,7 @@ void nd500_instr_Lregbl(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
          * false ISE - which is how vi died after a page fault on its own ENTS. */
         extern void nd500_trap_seq_pop_top(Nd500Cpu* cpu);
         nd500_trap_seq_pop_top(cpu);
+        cpu->trace_skip = 1;             /* as RETT: one instruction before the next trace trap */
     }
 
     /* PiA is a DOMAIN attribute (see nd500_apply_domain_pia / cpu.c), not a

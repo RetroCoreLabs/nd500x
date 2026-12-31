@@ -424,6 +424,9 @@ int main(void) {
         cpu.ST1 = 0;
         cpu.ST2 = 0;
         c->exec(&cpu, &fi);
+        /* The trap itself is taken when the instruction has ended. */
+        if (cpu.instr_aborted == 0)
+            check_pending_traps(&cpu, TEST_PC);
 
         want_visible = (c->trap_bit & NDIX_T_CMTE1) ? 1 : 0;
         got_visible  = nd500_trap_occurred() ? 1 : 0;

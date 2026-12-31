@@ -275,6 +275,7 @@ void nd500_instr_Callg(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Store call information in CPU-internal state */
     cpu->pending_call_arg_count = arg_count;
     cpu->pending_call_return_address = return_address;
+    nd500_call_started(cpu, fi->address, cpu->L);
 
     /* ========================================================================
      * STEP 7-8: SAVE RETURN ADDRESS AND JUMP TO SUBROUTINE
@@ -291,6 +292,8 @@ void nd500_instr_Callg(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     if (indirect_result == INDIRECT_ERROR || indirect_result == INDIRECT_BREAK) {
         /* Error, halt, or break requested - PC set to return address */
+        cpu->pending_call_return_address = 0;   /* no entry instruction follows */
+        cpu->pending_call_arg_count = 0;
         cpu->PC = resolved_addr;
         return;
     }

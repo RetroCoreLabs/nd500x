@@ -192,6 +192,10 @@ int nd500_check_indirect_call(
     }
 
     if (segment == SINTRAN_SEGMENT || target_segment == SINTRAN_SEGMENT) {
+        /* What the monitor reads and writes in the memory of the program is not an access of
+         * the program: it does not touch the address trap bits of its status. */
+        cpu->data_checks_on = 0;
+
         /* MON number is the offset directly (from assembly analysis) */
         uint32_t mon_number = offset;
 

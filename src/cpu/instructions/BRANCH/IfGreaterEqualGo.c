@@ -63,6 +63,7 @@ void nd500_instr_IfGreaterEqualGo(Nd500Cpu* cpu, const Nd500FetchedInstruction* 
         int64_t displacement = nd500_sign_extend_by_dtype(value, fi->data_type);
 
         /* Update PC (relative branch from instruction start) */
+        cpu->jumped = 1;
         cpu->PC = (uint32_t)(fi->address + displacement);
     }
 }

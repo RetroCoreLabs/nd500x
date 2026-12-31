@@ -308,6 +308,7 @@ void nd500_instr_Loopi(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             displacement = (int8_t)disp_op->data[0];
         }
 
+        cpu->jumped = 1;
         cpu->PC = (uint32_t)(fi->address + displacement);
         // BT flag (bit 18) - only set for F/D variants when branch is taken
         if (fi->uses_float_registers) {

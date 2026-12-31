@@ -82,6 +82,7 @@ static void reset_cpu(Nd500Cpu* cpu) {
     cpu->ST1 = 0;
     cpu->ST2 = 0;
     nd500_trap_clear();
+    cpu->instr_aborted = 0;     /* as nd500_cpu_step does before every instruction */
     cpu->TOS = HEAP_VARS;
     cpu->I[0] = cpu->I[1] = cpu->I[2] = cpu->I[3] = 0xEEEEEEEE;  /* poison */
 }

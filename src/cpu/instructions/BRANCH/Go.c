@@ -57,6 +57,7 @@ void nd500_instr_Go(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* Update PC: branch relative to START of this instruction
      * Formula from C#: regs.P = regs.P + displacement */
+    cpu->jumped = 1;
     cpu->PC = (uint32_t)(fi->address + displacement);
 
     /* Branch trap (BT) would be checked by trap system if enabled */

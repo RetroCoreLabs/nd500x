@@ -576,6 +576,13 @@ add_executable(test_trap_conformance
 )
 target_link_libraries(test_trap_conformance PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
 
+# Which two addresses does the handler get? Real programs with a real handler, one for
+# every trap that can reach one.
+add_executable(test_trap_addresses
+    test_trap_addresses.c
+)
+target_link_libraries(test_trap_addresses PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
 # DESC(<operand>)(Rn): element, count of the index register, K, bit 25 and its trap.
 add_executable(test_descriptor_operands
     test_descriptor_operands.c
@@ -769,6 +776,7 @@ add_test(NAME ndbus_station COMMAND test_ndbus_station)
 set_tests_properties(ndbus_station PROPERTIES FAIL_REGULAR_EXPRESSION "FAIL")
 add_test(NAME solo_traps COMMAND test_solo_traps)
 add_test(NAME trap_conformance COMMAND test_trap_conformance)
+add_test(NAME trap_addresses COMMAND test_trap_addresses)
 add_test(NAME descriptor_operands COMMAND test_descriptor_operands)
 
 if(TARGET dap_objects)

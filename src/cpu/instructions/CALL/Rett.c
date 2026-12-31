@@ -339,7 +339,12 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     cpu->E[3] = saved_E4;
 
     /* Status registers (with trap bit cleared) */
-    cpu->ST1 = saved_ST1;
+    if ((saved_ST1 & ND500_FLAG_PSD) != 0u && (cpu->ST1 & ND500_FLAG_PSD) == 0u) {
+        cpu->solo_start_icount = cpu->instruction_count;   /* the SOLO region is open again */
+    }
+    /* A programmed trap that was given to this process while it was in the handler stays on
+     * (ND-5000 014432B-014467B). */
+    cpu->ST1 = saved_ST1 | (cpu->ST1 & (uint32_t)TRAP_PRT);
     cpu->ST2 = saved_ST2;
 
     /* Process segment */
@@ -363,6 +368,12 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     cpu->MTE2 = saved_MTE2;
     cpu->TEMM1 = saved_TEMM1;
     cpu->TEMM2 = saved_TEMM2;
+
+    /* BPT, DR, STO and STU that are enabled do not trap again: the instruction that finds them
+     * sets them (ND-500 012001B-012024B, constant 3204000000B). The trace conditions do not come
+     * for this instruction either. */
+    cpu->ST1 &= ~((cpu->OTE1 | cpu->MTE1) & (uint32_t)TRAP_BEFORE_IGNORABLE);
+    cpu->trace_skip = 1;
 
     /* ========================================================================
      * Return to saved PC (retry the trapping instruction)

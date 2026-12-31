@@ -387,6 +387,7 @@ void nd500_instr_Loop(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             displacement = (int8_t)disp_op->data[0];
         }
 
+        cpu->jumped = 1;
         cpu->PC = (uint32_t)(fi->address + displacement);
     } else {
         // Loop exit - PC advances to next instruction

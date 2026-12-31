@@ -477,15 +477,19 @@ static void test_no_trap_after_aborted_instruction(Nd500Machine *m, Nd500Cpu *cp
     /* The handler vector: THA + 4 * trap number, trap 29 = Programmed Trap. */
     put_be32(m, (PFN_READONLY << PGSHIFT) + THA_OFFSET + (29u * 4u), handler);
 
-    /* Control, NO sink: unchanged - the fault stops nothing, the pending
-     * Programmed Trap is dispatched at the end of the step. */
+    /* NO sink: the same. The faulted instruction has no end, so the pending
+     * Programmed Trap waits for the next one (ND-05.009.4 6.5.2: a trap of
+     * this group is handled when an instruction is completed). It used to be
+     * dispatched here, with the restart P behind an instruction that had not
+     * been done. */
     (void)nd500_cpu_set_trap_sink(cpu, NULL, NULL);
     arm_pending_prt_case(m, cpu);
     bool stepped = nd500_cpu_step(cpu);
     printf("  no sink: stepped=%d P=0x%08X ST1=0x%08X reason=%d\n", (int)stepped,
            (unsigned)cpu->PC, (unsigned)cpu->ST1, (int)m->stop_reason);
-    CHECK(stepped && cpu->PC == handler,
-          "no sink: the pending trap is dispatched after the faulted instruction, as before");
+    CHECK(!stepped && cpu->PC != handler && (cpu->ST1 & (uint32_t)TRAP_PRT) != 0u
+          && m->stop_reason == STOP_TRAP_PAGE_FAULT && m->stop_addr == instr,
+          "no sink: the pending trap is not dispatched after the faulted instruction");
 
     /* Sink attached: the page fault is the outcome of the step. The reference
      * returns before CheckPendingTraps for an instruction that never completed
@@ -660,8 +664,8 @@ static void test_absent_trap_handler_page(Nd500Machine *m, Nd500Cpu *cpu)
     CHECK(cpu->PC == handler_in && cpu->trap_dispatch_pending == 1u && cpu->OTE1 == 0u
           && m->stop_reason == STOP_NONE,
           "handler in memory: it is entered, OTE cleared, no stop");
-    CHECK(cpu->trap_saved_psn == 14u && cpu->trap_saved_info == STALE_INFO,
-          "handler in memory: no fault record is written");
+    CHECK(cpu->trap_saved_info == 0u && cpu->trap_saved_fault_addr == 0u,
+          "handler in memory: the record of an earlier fault does not go with this trap");
     nd500_set_in_trap_handler(cpu, false);
     cpu->trap_dispatch_pending = 0u;
     cpu->ST1 = 0u;

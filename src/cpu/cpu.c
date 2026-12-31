@@ -389,6 +389,9 @@ static void nd500_stop_on_pending_trap(Nd500Cpu* cpu)
     nd500_trap_clear();
 }
 
+static void take_pending_before_trap(Nd500Cpu* cpu);
+static void end_of_instruction(Nd500Cpu* cpu, uint32_t trapping_p, uint32_t instruction_p, bool entered);
+
 bool nd500_cpu_step(Nd500Cpu* cpu) {
     if (!cpu || !cpu->machine) return false;
     trap_check_bound(cpu);
@@ -515,6 +518,19 @@ bool nd500_cpu_step(Nd500Cpu* cpu) {
         return false;
     }
 
+    /* A trap of the group that is handled before the instruction, already on in the status:
+     * taken here, so that both addresses name an instruction that has not run. */
+    if ((cpu->ST1 & (uint32_t)(TRAP_DE | TRAP_BEFORE_IGNORABLE)) != 0u) {
+        uint32_t p = cpu->PC;
+        take_pending_before_trap(cpu);
+        if (nd500_trap_occurred()) {
+            nd500_stop_on_pending_trap(cpu);
+            return false;
+        }
+        if (cpu->machine->run_flag == 0) return false;
+        if (cpu->PC != p) return true;       /* the handler starts with the next step */
+    }
+
     /* Trap on invalid instruction 0x00 (uninitialized memory) */
     if (nd500_dbg_get_trap_invalid()) {
         /* Use MMU-aware read for instruction fetch */
@@ -605,9 +621,11 @@ bool nd500_cpu_step(Nd500Cpu* cpu) {
              * A pending trap state after it means "stop and report"; none
              * means a local handler was entered and the next step fetches it.
              *
-             * A free-running nd500x (cpu->trap_sink == NULL) keeps the
-             * STOP_INVALID_INSTRUCTION_00 stop below unchanged. */
-            if (cpu->trap_sink != NULL) {
+             * A free-running nd500x (cpu->trap_sink == NULL) does the same when the
+             * program has enabled the trap and has a handler table. Otherwise it keeps
+             * the STOP_INVALID_INSTRUCTION_00 stop below. */
+            if (cpu->trap_sink != NULL ||
+                (cpu->THA != 0u && nd500_trap_is_enabled(cpu, TRAP_IIC))) {
                 cpu->PC = fetch_pc + 1u;
                 trap_illegal_instruction(cpu, fetch_pc, 0u);
                 if (nd500_trap_occurred()) {
@@ -679,7 +697,19 @@ invalid00_done: ;
     /* Decode, execute, then advance PC by decoded length */
     Nd500FetchedInstruction fi;
     uint32_t old_pc = cpu->PC;
+
+    /* A CALL and its entry instruction are one instruction for the traps. */
+    const bool waits_for_entry = cpu->pending_call_return_address != 0u;
+    const uint32_t trapping_p = nd500_inside_call(cpu) ? cpu->call_pc : old_pc;
+    if (!waits_for_entry) {
+        cpu->jumped = 0;
+        cpu->fetched_in_area = 0;
+        cpu->data_requested = 0;
+    }
+    cpu->data_checks_on = 1;
+
     if (nd500_decode_at(cpu->machine, old_pc, &fi) != 0) {
+        cpu->data_checks_on = 0;
         /* Instruction decode failed. This was previously a SILENT run-ending
          * path (return false with no message) - the reason `run` appeared to
          * "just stop" with no [STOP] line. Report it loudly, and on ND500X_STOPDBG
@@ -717,6 +747,11 @@ invalid00_done: ;
         printf("[STOP] decode failed at PC=0x%08X (bad opcode or unmapped instruction fetch)\n", old_pc);
         nd500_dump_stop_ring("decode-failed");
         return false;
+    }
+    if (cpu->LL != cpu->HL) {
+        for (uint32_t i = 0; i < fi.total_len; i++) {
+            if (nd500_in_guarded_area(cpu, old_pc + i)) cpu->fetched_in_area = 1;
+        }
     }
     if (nd500_settings()->d1dbg && cpu->CED == 1 && old_pc <= 0x40) {
         static uint64_t d1n = 0;
@@ -1028,6 +1063,7 @@ invalid00_done: ;
     cpu->in_execute = 1;
     nd500_execute_decoded(cpu, &fi);
     cpu->in_execute = 0;
+    cpu->data_checks_on = 0;
 
     /* -------------------------------------------------------------------
      * CAD-change trace (opt-in via ND500X_CADDBG). Prints every time the
@@ -1098,9 +1134,9 @@ invalid00_done: ;
     /* Increment instruction counter (used by MON 11B TIME) */
     cpu->instruction_count++;
 
-    /* AN INSTRUCTION ABORTED BY A PAGE FAULT OR A PROTECT VIOLATION HAS NO END,
-     * so the two end-of-instruction checks below do not run for it (trap sink
-     * attached only). The reference unwinds such an instruction straight out of
+    /* AN INSTRUCTION THAT A TRAP HAS STOPPED HAS NO END, so the end-of-instruction
+     * routine below does not run for it: its trap is already on the way to a handler,
+     * to the ND-100 or to a stop. The reference unwinds such an instruction straight out of
      * the step: "CheckPendingTraps must NOT run - delivering an
      * end-of-instruction ignorable trap for an instruction that never completed
      * would report a fault the hardware never raises"
@@ -1112,24 +1148,9 @@ invalid00_done: ;
      * status. The restarted instruction faulted again; check_pending_traps then
      * found the Programmed Trap pending and enabled, entered the program's own
      * handler, and the page fault was never reported back to SINTRAN. */
-    bool aborted_by_memory_fault = false;
-    if (cpu->trap_sink != NULL && cpu->instr_aborted && nd500_trap_occurred()) {
-        const Nd500TrapState* pending_trap = nd500_trap_get_state();
-        aborted_by_memory_fault =
-            (pending_trap != NULL) &&
-            ((pending_trap->trap_condition & (TRAP_PGF | TRAP_PV)) != 0u);
-    }
-
-    if (!aborted_by_memory_fault) {
-        /* DT: has this SOLO region outstayed its welcome? Checked before the
-         * ignorable traps because a timeout is non-ignorable and outranks them. */
-        check_solo_timeout(cpu, old_pc);
-
-        /* Check for pending ignorable traps at end of instruction.
-         * Pass old_pc (the faulting/just-executed instruction's address, before
-         * PC was advanced) so RETT retries the correct instruction - not the
-         * already-advanced cpu->PC. */
-        check_pending_traps(cpu, old_pc);
+    if (cpu->instr_aborted == 0u) {
+        end_of_instruction(cpu, trapping_p, old_pc,
+                           waits_for_entry && cpu->pending_call_return_address == 0u);
     }
 
     /* Check if a non-ignorable trap occurred during execution */
@@ -1791,6 +1812,201 @@ void nd500_trap_trace_return(Nd500Cpu* cpu, uint32_t rettP, uint32_t toP) {
     fflush(f);
 }
 
+void nd500_call_started(Nd500Cpu* cpu, uint32_t call_pc, uint32_t old_L) {
+    cpu->call_pc = call_pc;
+    cpu->call_return = cpu->pending_call_return_address;
+    cpu->call_ced = cpu->CED;
+    cpu->call_old_L = old_L;
+}
+
+bool nd500_inside_call(const Nd500Cpu* cpu) {
+    return cpu->pending_call_return_address != 0u
+        && cpu->pending_call_return_address == cpu->call_return
+        && cpu->CED == cpu->call_ced;
+}
+
+/* The enable register the machine works with, bits 0-31: own OR mother. In a machine with a
+ * domain information table the mother's enables are in the table of the current domain. */
+static uint32_t enabled_traps_1(Nd500Cpu* cpu) {
+    uint32_t te = cpu->OTE1 | cpu->MTE1;
+    if (cpu->DITBASE) te |= ndix_dit_r32(cpu, cpu->CED, DIT_OFF_MTE1);
+    return te;
+}
+
+/* The same for bits 16-23 only, one byte of the table: this is asked after every instruction,
+ * and all four trace conditions are in it. */
+static uint32_t enabled_traps_16_to_23(Nd500Cpu* cpu) {
+    uint32_t te = (cpu->OTE1 | cpu->MTE1) & 0x00FF0000u;
+    if (cpu->DITBASE) te |= (uint32_t)ndix_dit_r8(cpu, cpu->CED, DIT_OFF_MTE1 + 1u) << 16;
+    return te;
+}
+
+void nd500_look_at_data_address(Nd500Cpu* cpu, uint32_t address, bool is_write) {
+    /* "Set/reset for each instruction with memory access" (6.5.3.1): the first access takes
+     * away what an earlier instruction left. An instruction without one leaves it. */
+    if (cpu->data_requested == 0u) {
+        cpu->data_requested = 1;
+        cpu->data_at_zero = 0;
+        cpu->ST1 &= ~(uint32_t)(TRAP_ATR | TRAP_ATW);
+        if (cpu->program_at_zero == 0u) cpu->ST1 &= ~(uint32_t)TRAP_AZ;
+    }
+    if (address == 0u) {
+        cpu->data_at_zero = 1;
+        cpu->ST1 |= (uint32_t)TRAP_AZ;
+    }
+    /* "if both ATF and ATR/ATW traps are enabled ATF will be trapped, and ATR/ATW trap
+     * conditions are ignored" - the bits are not even set while ATF is enabled. */
+    if (nd500_in_guarded_area(cpu, address) &&
+        (enabled_traps_16_to_23(cpu) & (uint32_t)TRAP_ATF) == 0u) {
+        cpu->ST1 |= (uint32_t)(is_write ? TRAP_ATW : TRAP_ATR);
+    }
+}
+
+/* The instruction is stopped and has done nothing: it has replaced no status bit and counted
+ * no index register, and a CALL that waited for its entry instruction is to be done again. */
+static void abandon_instruction(Nd500Cpu* cpu) {
+    cpu->instr_aborted = 1;
+    cpu->ST1 |= cpu->replaced_status;
+    cpu->replaced_status = 0;
+    nd500_take_back_descriptor_counts(cpu);
+    if (nd500_inside_call(cpu)) {
+        cpu->L = cpu->call_old_L;
+        cpu->pending_call_return_address = 0;
+        cpu->pending_call_arg_count = 0;
+    }
+}
+
+/* Which other status bits the entry to the handler clears in the status it saves.
+ *  - Trap handled before the instruction: every other pending bit that is enabled.
+ *  - After it: only the enabled BPT, DR, STO and STU; the others trap at the return.
+ * MICRO-5800-B30 constant 34573775000B; ND-500 011350B-011362B, which besides leaves DE on
+ * in the first case and clears PRT in the second. */
+static void choose_cleared_status(Nd500Cpu* cpu, uint64_t trapBit) {
+    uint32_t enabled = enabled_traps_1(cpu) | (uint32_t)(TRAP_DT | TRAP_DE);
+    uint32_t traps = (uint32_t)(TRAP_IGNORABLE_MASK | TRAP_DT | TRAP_DE);
+    if (trapBit & (TRAP_AFTER_MASK | TRAP_PRT)) traps = (uint32_t)TRAP_BEFORE_IGNORABLE;
+    cpu->trap_cleared_ST1 = enabled & traps;
+}
+
+/* Undo the change to the domain that was to handle the trap. */
+static void leave_handling_domain(Nd500Cpu* cpu) {
+    if (cpu->trap_cross_domain == 0) return;
+    cpu->CED = cpu->trap_saved_CED;
+    cpu->CAD = cpu->trap_saved_CAD;
+    nd500_apply_domain_pia(cpu, cpu->CED);
+    cpu->trap_cross_domain = 0;
+}
+
+/* TRAP HANDLER MISSING, number 37 (ND-05.009.4 6.5.3.2; ND-500 011162B-011167B, ND-5000
+ * 013421B). The trap is enabled, but its place in the handler table is zero or does not point
+ * to an ENTT. Always reported, never handled by the program, with the P of the first trap; the
+ * program does not go on. */
+static void report_missing_handler(Nd500Cpu* cpu, uint32_t trappingP) {
+    leave_handling_domain(cpu);
+    cpu->ST2 |= (uint32_t)(TRAP_THM >> 32);
+    if (nd500_offer_trap_to_sink(cpu, TRAP_THM, trappingP, 0u)) return;
+    nd500_stop_on_trap(cpu, TRAP_THM, trappingP, 0u);
+}
+
+/* Give an ignorable trap that is on and enabled to its handler. */
+static void deliver_ignorable_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataAddr) {
+    /* NO HANDLER TABLE AT ALL -> there is no local handler to find, so offer
+     * the trap outward instead of reading a vector out of address 0.
+     *
+     * The non-ignorable path of raise_trap guards its dispatch with `cpu->THA != 0`;
+     * this path did not, and the asymmetry was the defect. MEASURED
+     * 04-OCT-2026 on the live octobus lane: the SINTRAN swapper has stack
+     * overflow ENABLED in its OTE but runs with THA=0, so a stack overflow at
+     * 0x08008E09 set the global trap state, called invoke_trap_handler, which
+     * read THA[27] from address 0x6C, logged "No trap handler at THA[27]
+     * (THA=0x00000000)", cleared the status bit and RETURNED - leaving the
+     * trap state set. The next step's top-of-step check then stopped the CPU
+     * at 0x08008E0F with P1 still naming 0x08008E09, and because the stop was
+     * not a page fault the bridge reported nothing and SINTRAN polled until it
+     * timed out. On real hardware that trap is a TRAP_GENx stop reported to
+     * the ND-100, which is what the sink performs.
+     *
+     * The same for a trap inside a trap handler, in a machine without a domain table: there
+     * is one frame, so the domain cannot take a second trap (ND-500 011606B: the in-handler
+     * flag sends it to the ND-100). */
+    bool no_table = (cpu->THA == 0u && cpu->trap_sink != NULL);
+    bool second_level = (cpu->DITBASE == 0u && cpu->in_trap_handler);
+    if (no_table || second_level) {
+        cpu->ST1 &= ~(uint32_t)trapBit;
+        if (nd500_offer_trap_to_sink(cpu, trapBit, trapPC, dataAddr)) return;
+        /* An ENABLED trap with no handler table anywhere is not a status bit:
+         * the program asked to be told and there is nothing to tell it with.
+         * Stop, exactly as the non-ignorable path does for a missing handler,
+         * so the embedding sees the stop rather than a CPU that silently ran
+         * on past a fault it had enabled. */
+        nd500_stop_on_trap(cpu, trapBit, trapPC, dataAddr);
+        return;
+    }
+    choose_cleared_status(cpu, trapBit);
+    /* An MTE-delegated trap is handled by the MOTHER domain, so switch there
+     * before invoke_trap_handler reads the vector: THA points into the kernel
+     * u-area (segment 29), which a user domain has no capability for. */
+    nd500_trap_maybe_cross_domain(cpu, trapBit);
+    if (invoke_trap_handler(cpu, trapBit, trapPC) == 0) {
+        report_missing_handler(cpu, trapPC);
+    }
+}
+
+/* DE and the ignorable traps handled before an instruction, found on in the status when an
+ * instruction is about to start: the status was loaded with them, or SOLO held them back. */
+static void take_pending_before_trap(Nd500Cpu* cpu) {
+    if (cpu->trap_dispatch_pending != 0u || cpu->pending_call_return_address != 0u) return;
+    if (cpu->ST1 & (uint32_t)TRAP_DE) {
+        raise_trap(cpu, TRAP_DE, cpu->PC, 0u);
+        return;
+    }
+    if (cpu->ST1 & ND500_FLAG_PSD) return;
+    uint32_t pending = cpu->ST1 & (uint32_t)TRAP_BEFORE_IGNORABLE & enabled_traps_1(cpu);
+    if (pending == 0u) return;
+    cpu->trap_saved_fault_addr = 0;
+    cpu->trap_saved_info = 0;
+    deliver_ignorable_trap(cpu, 1ULL << (31 - __builtin_clz(pending)), cpu->PC, 0u);
+}
+
+/* What is looked at when an instruction has ended (6.5.3.1; drawing 5109, sheet 4).
+ * trapping_p: the instruction, or the CALL when this was the entry instruction of one. */
+static void end_of_instruction(Nd500Cpu* cpu, uint32_t trapping_p, uint32_t instruction_p, bool entered) {
+    /* AZ of the program: "A jump to address zero will also cause an AZ trap condition". */
+    if (instruction_p == 0u) {
+        cpu->program_at_zero = 1;
+        cpu->ST1 |= (uint32_t)TRAP_AZ;
+    } else if (cpu->program_at_zero != 0u) {
+        cpu->program_at_zero = 0;
+        if (cpu->data_at_zero == 0u) cpu->ST1 &= ~(uint32_t)TRAP_AZ;
+    }
+
+    /* From a CALL to the end of its entry instruction is one instruction. */
+    if (cpu->pending_call_return_address != 0u) return;
+
+    /* The trace conditions are made new at every end, and come on only when enabled. The
+     * instruction that returns from a trap handler has none, so that a program that is
+     * stepped gets one instruction further each time (ND-500 012024B). */
+    uint32_t trace = enabled_traps_16_to_23(cpu) & TRAP_TRACE_MASK;
+    if (trace != 0u || (cpu->ST1 & TRAP_TRACE_MASK) != 0u) {
+        uint32_t on = (uint32_t)TRAP_SIT;
+        if (cpu->jumped)          on |= (uint32_t)TRAP_BT;
+        if (entered)              on |= (uint32_t)TRAP_CT;
+        if (cpu->fetched_in_area) on |= (uint32_t)TRAP_ATF;
+        cpu->ST1 &= ~TRAP_TRACE_MASK;
+        if (cpu->trace_skip == 0u) cpu->ST1 |= on & trace;
+    }
+    cpu->trace_skip = 0;
+
+    /* DT: has this SOLO region outstayed its welcome? Checked before the
+     * ignorable traps because a timeout is non-ignorable and outranks them. */
+    check_solo_timeout(cpu, trapping_p);
+    if (cpu->instr_aborted || cpu->trap_dispatch_pending || nd500_trap_occurred()) return;
+
+    /* The address passed is that of the instruction that has ended, not the
+     * already-advanced cpu->PC. */
+    check_pending_traps(cpu, trapping_p);
+}
+
 void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataAddr) {
     if (!cpu) return;
     trap_check_bound(cpu);
@@ -1825,30 +2041,24 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
      * SINTRAN swapper was reported at 0x0800913B while the instruction
      * responsible was at 0x08009137 - four bytes earlier - which sent the
      * investigation to the wrong instruction entirely. */
-    if ((trapBit & (TRAP_PGF | TRAP_PV)) && cpu->cur_instr_pc != 0) {
-        /* cur_instr_pc is now set BEFORE decode, so it always names the
-         * instruction that faulted - including the first fetch after a
-         * domain return, and a fetch that straddles a page boundary (where
-         * dataAddr is the NEXT page, not the instruction start). Use the
-         * fault address only when it IS the instruction start. */
-        if ((trapBit & TRAP_PGF) && (cpu->mmu_pgf_where & 0x40u /*MMINST*/)
-            && !cpu->in_execute && dataAddr == cpu->cur_instr_pc) {
-            /* INSTRUCTION-FETCH fault: the faulting fetch address IS the
-             * restart point. cur_instr_pc still names the PREVIOUS
-             * instruction - across a domain boundary (RET domain-return
-             * to a user entry whose text page is not yet in) that is the
-             * OLD domain's RET, and restoring it as the restart P resumed
-             * init at the kernel RET address inside domain 1 (PV).
-             * in_execute excludes program-space reads made WHILE an
-             * instruction executes (CALL/CALLG entry-point check): those
-             * must restart the instruction, not jump to its target. */
-            trapPC = dataAddr;
-        } else {
+    /* And for EVERY trap that stops its instruction: the caller's address is only used when
+     * nothing is being executed. cur_instr_pc is set before the first fetch of a step, so it
+     * always names the instruction that faulted - also for a fault on its own first byte after
+     * a domain return, and for a fetch that straddles a page boundary (where dataAddr is the
+     * NEXT page, not the instruction start).
+     *
+     * INSIDE A CALL the trap names the CALL, not the entry instruction, and the CALL is done
+     * again: ND-500 011075B, 011076B, 012425B; ND-5000 012643B-012651B. A call into another
+     * domain has already changed the domain here, and keeps the entry instruction. */
+    if (trapBit & (TRAP_INTERRUPT_MASK | TRAP_BEFORE_IGNORABLE)) {
+        if (nd500_inside_call(cpu)) {
+            trapPC = cpu->call_pc;
+        } else if (cpu->cur_instr_pc != 0) {
             trapPC = cpu->cur_instr_pc;
         }
     }
 
-    /* After the PGF/PV correction above, so the line names the instruction
+    /* After the correction above, so the line names the instruction
      * that made the access. */
     trap_trace_raise(cpu, trapBit, trapPC, dataAddr);
 
@@ -2033,10 +2243,11 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
 
     /* Check if this is a non-ignorable/fatal trap (bits 30-31, 32+) */
     if (trapBit & TRAP_NONIGNORABLE_MASK) {
-        cpu->instr_aborted = 1;   /* dispatch or halt - the instruction aborts */
-        cpu->ST1 |= cpu->replaced_status;   /* and has replaced no status bit */
-        cpu->replaced_status = 0;
-        nd500_take_back_descriptor_counts(cpu);   /* nor counted an index register */
+        /* Dispatch or halt - the instruction aborts. Not for DT, which is found at the end of
+         * an instruction that is done, nor for DE, found before one has started. */
+        if (trapBit & TRAP_INTERRUPT_MASK) abandon_instruction(cpu);
+        int enabled_here = nd500_trap_is_enabled(cpu, trapBit);
+        choose_cleared_status(cpu, trapBit);
         /* ---- Mother-domain trap dispatch (manual 4.2.5.3 + ch.6 Fig.18) ----
          * When a trap in the current (child) domain is NOT own-handled there but a
          * mother domain has a handler, switch to the handling mother domain so its
@@ -2140,11 +2351,21 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
                                tn, trapPC, dataAddr, cpu->CED, cpu->CAD, cpu->THA, hp, haddr, cpu->trap_cross_domain); }
             if (haddr != 0) {
                 nd500_trap_set_state(trapBit, trapPC, dataAddr, NULL);
-                invoke_trap_handler(cpu, trapBit, trapPC);
+                if (invoke_trap_handler(cpu, trapBit, trapPC) == 0) {
+                    nd500_trap_clear();
+                    report_missing_handler(cpu, trapPC);
+                }
                 return;
             }
-            /* no handler installed for this trap -> fall through to halt (Trap Handler Missing) */
+            /* A place in the table that is zero, for a trap the program has enabled. When the
+             * trap is not enabled, or the page of the table is not in memory, it is reported
+             * with its own number below. */
+            if (hp != 0xFFFFFFFFu && enabled_here) {
+                report_missing_handler(cpu, trapPC);
+                return;
+            }
         }
+        leave_handling_domain(cpu);
         /* NO LOCAL HANDLER TOOK IT. Offer it outward before halting - see the
          * trap_sink contract on Nd500Cpu. This is exactly where RetroCore's
          * ITrapSink sits: "BETWEEN 'local handler found' (the existing THA/PCB
@@ -2162,73 +2383,19 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
         return;
     }
 
-    /* Ignorable trap (bits 11-29): enabled by EITHER the own-domain mask (OTE)
-     * or the mother-domain mask (MTE) - see the same combination and its
-     * rationale in check_pending_traps(). */
-    if (nd500_ignorable_trap_enabled(cpu, trapBit)) {
-        /* Trap is enabled - set trap state and invoke handler. Do NOT set
-         * instr_aborted here: ignorable (arithmetic-class) traps on the
-         * ND-500 are post-completion - the instruction finishes its stores
-         * and THEN the handler runs (setting the flag suppressed those
-         * stores via the guarded mmu_write helpers and shifted NC's
-         * instruction count). Only the non-ignorable/MMU class aborts. */
-        /* NO HANDLER TABLE AT ALL -> there is no local handler to find, so offer
-         * the trap outward instead of reading a vector out of address 0.
-         *
-         * The non-ignorable path above guards its dispatch with `cpu->THA != 0`;
-         * this path did not, and the asymmetry was the defect. MEASURED
-         * 04-OCT-2026 on the live octobus lane: the SINTRAN swapper has stack
-         * overflow ENABLED in its OTE but runs with THA=0, so a stack overflow at
-         * 0x08008E09 set the global trap state, called invoke_trap_handler, which
-         * read THA[27] from address 0x6C, logged "No trap handler at THA[27]
-         * (THA=0x00000000)", cleared the status bit and RETURNED - leaving the
-         * trap state set. The next step's top-of-step check then stopped the CPU
-         * at 0x08008E0F with P1 still naming 0x08008E09, and because the stop was
-         * not a page fault the bridge reported nothing and SINTRAN polled until it
-         * timed out. On real hardware that trap is a TRAP_GENx stop reported to
-         * the ND-100, which is what the sink performs. */
-        if (cpu->THA == 0u && cpu->trap_sink != NULL) {
-            if (nd500_offer_trap_to_sink(cpu, trapBit, trapPC, dataAddr)) {
-                return;
-            }
-            /* An ENABLED trap with no handler table anywhere is not a status bit:
-             * the program asked to be told and there is nothing to tell it with.
-             * Stop, exactly as the non-ignorable path does for a missing handler,
-             * so the embedding sees the stop rather than a CPU that silently ran
-             * on past a fault it had enabled. */
-            nd500_trap_set_state(trapBit, trapPC, dataAddr, NULL);
-            if (cpu->machine) {
-                cpu->machine->run_flag = 0;
-                if (cpu->machine->stop_reason == STOP_NONE) {
-                    cpu->machine->stop_reason = trap_to_stop_reason(trapBit);
-                    cpu->machine->stop_addr = trapPC;
-                    cpu->machine->stop_data = dataAddr;
-                }
-            }
-            return;
-        }
-        nd500_trap_set_state(trapBit, trapPC, dataAddr, NULL);
-        /* An MTE-delegated trap is handled by the MOTHER domain, so switch there
-         * before invoke_trap_handler reads the vector: THA points into the kernel
-         * u-area (segment 29), which a user domain has no capability for. */
-        nd500_trap_maybe_cross_domain(cpu, trapBit);
-        /* Pass trapPC (the trapping instruction's address) so RETT can retry it */
-        invoke_trap_handler(cpu, trapBit, trapPC);
-        /* If invoke_trap_handler succeeded, execution continues in handler.
-         * If it found no vector it cleared the status bit and returned, and the
-         * trap state set above must not outlive this instruction - see the
-         * measurement in the THA==0 branch for what a stale one does. */
-        /* ONLY WHEN THERE IS A SINK. A free-running nd500x - NDIX with ndmonlib
-         * answering the monitor calls, a DOM run straight from the shell - has no
-         * ND-100 to report to and must keep its existing behaviour exactly, so
-         * nothing here may change for it. Ronny's instruction, 04-OCT-2026. */
-        if (cpu->trap_sink != NULL && nd500_trap_occurred() && !cpu->in_trap_handler) {
-            if (!nd500_offer_trap_to_sink(cpu, trapBit, trapPC, dataAddr)) {
-                nd500_trap_clear();
-            }
-        }
+    /* Ignorable trap, handled after the instruction: the bit is on, the instruction finishes its
+     * stores, and check_pending_traps takes the trap when it has ended. It used to be given to
+     * the handler from here, in the middle of the instruction.
+     *
+     * BPT, DR, STO and STU stop the instruction before it has written anything, when they are
+     * enabled by EITHER the own-domain mask (OTE) or the mother-domain mask (MTE) - see
+     * nd500_ignorable_trap_enabled(), which the instructions ask as well. */
+    if ((trapBit & TRAP_BEFORE_IGNORABLE) && nd500_ignorable_trap_enabled(cpu, trapBit)) {
+        abandon_instruction(cpu);
+        deliver_ignorable_trap(cpu, trapBit, trapPC, dataAddr);
+        return;
     }
-    /* If trap is not enabled in OTE, just continue (status bit is set, no stop) */
+    /* If the trap is not enabled, just continue (status bit is set, no stop) */
 }
 
 /**
@@ -2286,11 +2453,10 @@ void check_solo_timeout(Nd500Cpu* cpu, uint32_t trappingPC) {
                     SOLO_MAX_CYCLES, trappingPC);
     }
 
-    /* Clear PSD before raising. The region is over as far as the machine is
-     * concerned, and leaving the bit set would make the handler's own first
-     * instruction time out again immediately. */
-    cpu->ST1 &= ~ND500_FLAG_PSD;
-    cpu->solo_start_icount = 0;
+    /* PSD stays on: the entry to the trap handler clears it (ND-500 011736B, ND-5000 014134B),
+     * and the saved status has it, so the region is open again after RETT. The count starts
+     * again, as it does in the machine when the bit has been off. */
+    cpu->solo_start_icount = cpu->instruction_count;
 
     raise_trap(cpu, TRAP_DT, trappingPC, 0);
 }
@@ -2374,27 +2540,18 @@ void check_pending_traps(Nd500Cpu* cpu, uint32_t trappingPC) {
     /* Find pending ignorable traps that are enabled */
     uint64_t pending = st_ign & (ote | mte);
 
+    /* The group handled after the instruction goes first, and in it the highest number
+     * (ND-500 011246B-011266B, ND-5000 013152B-013236B). The others - BPT, DR, STO, STU - are
+     * taken before the next instruction starts, see take_pending_before_trap.
+     *
+     * Down to 9, not 11: OVERFLOW is bit 9 and is an ignorable trap
+     * condition (see TRAP_IGNORABLE_MASK in cpu_protos.h for the manual
+     * references). Bit 10 is undefined and is absent from the mask. */
+    pending &= ~TRAP_BEFORE_IGNORABLE;
     if (pending != 0) {
-        /* Find highest priority trap (highest bit number).
-         *
-         * Down to 9, not 11: OVERFLOW is bit 9 and is an ignorable trap
-         * condition (see TRAP_IGNORABLE_MASK in cpu_protos.h for the manual
-         * references). Stopping at 11 meant an enabled overflow trap was
-         * masked in, matched as pending, and then never dispatched. Bit 10 is
-         * undefined and is absent from the mask, so it can never be pending. */
-        for (int bit = 29; bit >= 9; bit--) {
-            uint64_t trapBit = 1ULL << bit;
-            if (pending & trapBit) {
-                /* MTE-delegated traps are handled by the MOTHER domain, so switch
-                 * there BEFORE the handler vector is read - THA points into the
-                 * kernel u-area (segment 29), unreadable from a user domain.
-                 * This path reaches invoke_trap_handler directly, so it needs the
-                 * same switch raise_trap's non-ignorable path performs. */
-                nd500_trap_maybe_cross_domain(cpu, trapBit);
-                invoke_trap_handler(cpu, trapBit, trappingPC);
-                break;  /* Only handle one trap at a time */
-            }
-        }
+        cpu->trap_saved_fault_addr = 0;     /* no address and no fault information belong to it */
+        cpu->trap_saved_info = 0;
+        deliver_ignorable_trap(cpu, 1ULL << (63 - __builtin_clzll(pending)), trappingPC, 0u);
     }
 }
 
@@ -2412,8 +2569,8 @@ void check_pending_traps(Nd500Cpu* cpu, uint32_t trappingPC) {
  * The trap handler must start with ENTT and end with RETT.
  * RETT will return to the trapping instruction (trappingP) to retry it.
  */
-void invoke_trap_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP) {
-    if (!cpu) return;
+int invoke_trap_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP) {
+    if (!cpu) return 0;
 
     /* Calculate trap number (bit position) */
     int trapNumber = 0;
@@ -2454,12 +2611,7 @@ void invoke_trap_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP) {
         if (nd500_settings()->stodbg)
             fprintf(stderr, "[STODBG] trap %d trapPC=0x%08X B=0x%08X TOS=0x%08X LL=0x%08X HL=0x%08X ST1=0x%08X OTE1=0x%08X CED=%u inH=%d\n",
                     trapNumber, trappingP, cpu->B, cpu->TOS, cpu->LL, cpu->HL, cpu->ST1, cpu->OTE1, cpu->CED, cpu->in_trap_handler);
-        /* Clear trap bit since we can't handle it */
-        if (trapBit & 0xFFFFFFFF)
-            cpu->ST1 &= ~(uint32_t)(trapBit & 0xFFFFFFFF);
-        if (trapBit >> 32)
-            cpu->ST2 &= ~(uint32_t)(trapBit >> 32);
-        return;
+        return 0;     /* trap handler missing: the caller reports it */
     }
 
     /* Fetch the handler's first instruction (PROG space) through the normal
@@ -2538,19 +2690,14 @@ void invoke_trap_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP) {
                 fprintf(stderr, "[TRAP] handler 0x%08X for trap %d: its fetch faulted - "
                                 "reported as a page fault, restart P 0x%08X\n",
                         handlerAddr, trapNumber, restartP);
-            return;
+            return -1;
         }
     }
     uint8_t byte0 = nd500_bus_read8(cpu->machine, paddr_handler);
     if (byte0 != 0xBC) {
         fprintf(stderr, "[TRAP] No ENTT instruction at trap handler 0x%08X (found 0x%02X, expected 0xBC)\n",
                handlerAddr, byte0);
-        /* Clear trap bit since handler is invalid */
-        if (trapBit & 0xFFFFFFFF)
-            cpu->ST1 &= ~(uint32_t)(trapBit & 0xFFFFFFFF);
-        if (trapBit >> 32)
-            cpu->ST2 &= ~(uint32_t)(trapBit >> 32);
-        return;
+        return 0;
     }
 
     /* Save state for RETT to restore. Trapping P (frame arg1) is always the
@@ -2596,6 +2743,7 @@ void invoke_trap_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP) {
 
     /* Clear global trap state since we're handling it */
     nd500_trap_clear();
+    return 1;
 }
 
 /* ======================================================= */
@@ -2711,6 +2859,12 @@ void trap_stack_underflow(Nd500Cpu* cpu, uint32_t pc) {
 
 void trap_breakpoint(Nd500Cpu* cpu, uint32_t pc) {
     raise_trap(cpu, TRAP_BPT, pc, 0);
+}
+
+/* Index scaling error, bit 32: the index exceeds 32 bits when multiplied by the size of the
+ * element (6.5.3.2). */
+void trap_index_scaling(Nd500Cpu* cpu, uint32_t pc) {
+    raise_trap(cpu, TRAP_XSE, pc, 0);
 }
 
 void trap_single_instruction(Nd500Cpu* cpu, uint32_t pc) {

@@ -51,6 +51,7 @@
  */
 static inline uint8_t mmu_read8(Nd500Cpu* cpu, uint32_t vaddr, int is_write, int is_instruction) {
     if (!cpu || !cpu->machine) return 0;
+    if (!is_instruction) nd500_data_address(cpu, vaddr, false);
 
     /* Translate virtual -> physical if MMU enabled */
     uint32_t paddr = vaddr;
@@ -92,6 +93,7 @@ static inline void nc_wwatch(Nd500Cpu* cpu, uint32_t vaddr, int width, uint32_t 
 
 static inline void mmu_write8(Nd500Cpu* cpu, uint32_t vaddr, uint8_t val) {
     if (!cpu || !cpu->machine) return;
+    nd500_data_address(cpu, vaddr, true);
     nc_wwatch(cpu, vaddr, 8, val);
 
     uint32_t paddr = vaddr;
@@ -133,6 +135,7 @@ static inline int mmu_span_crosses(const Nd500Cpu* cpu, uint32_t vaddr, uint32_t
  */
 static inline uint16_t mmu_read16(Nd500Cpu* cpu, uint32_t vaddr, int is_write, int is_instruction) {
     if (!cpu || !cpu->machine) return 0;
+    if (!is_instruction) nd500_data_address(cpu, vaddr, false);
     if (!is_instruction && mmu_span_crosses(cpu, vaddr, 2)) return nd500_read_memory_16(cpu, vaddr);
 
     uint32_t paddr = vaddr;
@@ -163,6 +166,7 @@ static inline uint16_t mmu_read16(Nd500Cpu* cpu, uint32_t vaddr, int is_write, i
  */
 static inline void mmu_write16(Nd500Cpu* cpu, uint32_t vaddr, uint16_t val) {
     if (!cpu || !cpu->machine) return;
+    nd500_data_address(cpu, vaddr, true);
     nc_wwatch(cpu, vaddr, 16, val);
     if (mmu_span_crosses(cpu, vaddr, 2)) { nd500_write_memory_16(cpu, vaddr, val); return; }
 
@@ -181,6 +185,7 @@ static inline void mmu_write16(Nd500Cpu* cpu, uint32_t vaddr, uint16_t val) {
  */
 static inline uint32_t mmu_read32(Nd500Cpu* cpu, uint32_t vaddr, int is_write, int is_instruction) {
     if (!cpu || !cpu->machine) return 0;
+    if (!is_instruction) nd500_data_address(cpu, vaddr, false);
     if (!is_instruction && mmu_span_crosses(cpu, vaddr, 4)) return nd500_read_memory_32(cpu, vaddr);
 
     uint32_t paddr = vaddr;
@@ -208,6 +213,7 @@ static inline uint32_t mmu_read32(Nd500Cpu* cpu, uint32_t vaddr, int is_write, i
  */
 static inline void mmu_write32(Nd500Cpu* cpu, uint32_t vaddr, uint32_t val) {
     if (!cpu || !cpu->machine) return;
+    nd500_data_address(cpu, vaddr, true);
     nc_wwatch(cpu, vaddr, 32, val);
     if (mmu_span_crosses(cpu, vaddr, 4)) { nd500_write_memory_32(cpu, vaddr, val); return; }
 
@@ -1031,8 +1037,10 @@ static uint32_t read_data_word(Nd500Cpu* cpu, uint32_t address, int peek) {
  * Adds an index register to an address, in elements of the data type (8.2.2). For a bit it also
  * gives the bit number in the byte.
  */
+/* *too_large is set when the index times the element size does not fit in a signed 32-bit
+ * number; the address is then of no use. A bit or byte index is not scaled up. */
 static uint32_t add_post_index(uint32_t address, int32_t index_value, Nd500DataType dtype,
-                               uint8_t* bit_position) {
+                               uint8_t* bit_position, bool* too_large) {
     /* Determine scale factor based on data type */
     int scale;
     switch (dtype) {
@@ -1059,7 +1067,9 @@ static uint32_t add_post_index(uint32_t address, int32_t index_value, Nd500DataT
         default:                     scale = 1; break;
     }
 
-    return (uint32_t)((int32_t)address + scale * index_value);
+    int64_t scaled = (int64_t)scale * (int64_t)index_value;
+    if (scaled < INT32_MIN || scaled > INT32_MAX) *too_large = true;
+    return address + (uint32_t)scaled;
 }
 
 /**
@@ -1186,7 +1196,12 @@ static uint32_t compute_effective_address(Nd500Cpu* cpu, Nd500OperandDecoded* op
             uint8_t pi_reg = op->address_code & 0x03;
             int32_t index_value = (int32_t)cpu->I[pi_reg];
 
-            address = add_post_index(address, index_value, dtype, &op->bit_position);
+            bool too_large = false;
+            address = add_post_index(address, index_value, dtype, &op->bit_position, &too_large);
+            if (too_large && !peek) {
+                trap_index_scaling(cpu, cpu->cur_instr_pc);
+                return 0;
+            }
             break;
         }
         default:
@@ -1218,7 +1233,9 @@ static uint32_t descriptor_element(Nd500Cpu* cpu, const Nd500FetchedInstruction*
     if (!peek && cpu->instr_aborted) return 0;
 
     uint32_t index = cpu->I[op->reg];
-    uint32_t address = add_post_index(start, (int32_t)index, dtype, &op->bit_position);
+    /* An index that is too large to scale is outside the array: DR, not the scaling error. */
+    bool too_large = false;
+    uint32_t address = add_post_index(start, (int32_t)index, dtype, &op->bit_position, &too_large);
     if (peek) return address;
 
     uint8_t outside = (index >= length) ? 1u : 0u;

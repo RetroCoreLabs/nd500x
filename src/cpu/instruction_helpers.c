@@ -149,7 +149,7 @@ static int nd_write_pages_present_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t 
  * ============================================================================
  */
 
-uint8_t nd500_read_memory_8(Nd500Cpu* cpu, uint32_t vaddr) {
+static uint8_t access_read_8(Nd500Cpu* cpu, uint32_t vaddr) {
     if (!cpu || !cpu->machine) return 0;
 
     // Translate virtual to physical address if MMU is enabled
@@ -198,7 +198,7 @@ uint8_t nd500_fetch_memory_8(Nd500Cpu* cpu, uint32_t vaddr) {
     return value;
 }
 
-void nd500_write_memory_8(Nd500Cpu* cpu, uint32_t vaddr, uint8_t value) {
+static void access_write_8(Nd500Cpu* cpu, uint32_t vaddr, uint8_t value) {
     if (!cpu || !cpu->machine) return;
 
     // Translate virtual to physical address if MMU is enabled
@@ -228,13 +228,13 @@ void nd500_write_memory_8(Nd500Cpu* cpu, uint32_t vaddr, uint8_t value) {
     nd500_bus_write8(cpu->machine, paddr, value);
 }
 
-uint16_t nd500_read_memory_16(Nd500Cpu* cpu, uint32_t vaddr) {
+static uint16_t access_read_16(Nd500Cpu* cpu, uint32_t vaddr) {
     if (!cpu || !cpu->machine) return 0;
 
     if (nd_crosses_page(cpu, vaddr, 2)) {   /* see nd_crosses_page */
-        uint8_t b0 = nd500_read_memory_8(cpu, vaddr);
+        uint8_t b0 = access_read_8(cpu, vaddr);
         if (nd_split_faulted(cpu)) return 0;   /* see nd_split_faulted */
-        uint8_t b1 = nd500_read_memory_8(cpu, vaddr + 1);
+        uint8_t b1 = access_read_8(cpu, vaddr + 1);
         return (uint16_t)(((uint16_t)b0 << 8) | (uint16_t)b1);
     }
 
@@ -253,14 +253,14 @@ uint16_t nd500_read_memory_16(Nd500Cpu* cpu, uint32_t vaddr) {
     return value;
 }
 
-void nd500_write_memory_16(Nd500Cpu* cpu, uint32_t vaddr, uint16_t value) {
+static void access_write_16(Nd500Cpu* cpu, uint32_t vaddr, uint16_t value) {
     if (!cpu || !cpu->machine) return;
 
     if (nd_crosses_page(cpu, vaddr, 2)) {   /* see nd_crosses_page */
         if (!nd_write_pages_present(cpu, vaddr)) return;
-        nd500_write_memory_8(cpu, vaddr,     (uint8_t)((value >> 8) & 0xFF));
+        access_write_8(cpu, vaddr,     (uint8_t)((value >> 8) & 0xFF));
         if (nd_split_faulted(cpu)) return;   /* see nd_split_faulted */
-        nd500_write_memory_8(cpu, vaddr + 1, (uint8_t)(value & 0xFF));
+        access_write_8(cpu, vaddr + 1, (uint8_t)(value & 0xFF));
         return;
     }
 
@@ -291,13 +291,13 @@ void nd500_write_memory_16(Nd500Cpu* cpu, uint32_t vaddr, uint16_t value) {
     nd500_bus_write8(cpu->machine, paddr + 1, (uint8_t)(value & 0xFF));
 }
 
-uint32_t nd500_read_memory_32(Nd500Cpu* cpu, uint32_t vaddr) {
+static uint32_t access_read_32(Nd500Cpu* cpu, uint32_t vaddr) {
     if (!cpu || !cpu->machine) return 0;
 
     if (nd_crosses_page(cpu, vaddr, 4)) {   /* see nd_crosses_page */
         uint32_t v = 0;
         for (int i = 0; i < 4; i++) {
-            v = (v << 8) | (uint32_t)nd500_read_memory_8(cpu, vaddr + i);
+            v = (v << 8) | (uint32_t)access_read_8(cpu, vaddr + i);
             if (nd_split_faulted(cpu)) return 0;   /* see nd_split_faulted */
         }
         return v;
@@ -339,13 +339,13 @@ uint32_t nd500_read_memory_32(Nd500Cpu* cpu, uint32_t vaddr) {
     return value;
 }
 
-void nd500_write_memory_32(Nd500Cpu* cpu, uint32_t vaddr, uint32_t value) {
+static void access_write_32(Nd500Cpu* cpu, uint32_t vaddr, uint32_t value) {
     if (!cpu || !cpu->machine) return;
 
     if (nd_crosses_page(cpu, vaddr, 4)) {   /* see nd_crosses_page */
         if (!nd_write_pages_present(cpu, vaddr)) return;
         for (int i = 0; i < 4; i++) {
-            nd500_write_memory_8(cpu, vaddr + i, (uint8_t)((value >> (24 - 8 * i)) & 0xFF));
+            access_write_8(cpu, vaddr + i, (uint8_t)((value >> (24 - 8 * i)) & 0xFF));
             if (nd_split_faulted(cpu)) return;   /* see nd_split_faulted */
         }
         return;
@@ -523,7 +523,7 @@ void nd500_write_memory_64(Nd500Cpu* cpu, uint32_t vaddr, uint64_t value) {
  * Reference: ND-500 Reference Manual, Chapter 6 (Domain System)
  */
 
-uint8_t nd500_read_memory_8_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t domain) {
+static uint8_t access_read_8_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t domain) {
     if (!cpu || !cpu->machine) return 0;
 
     uint32_t paddr = vaddr;
@@ -541,7 +541,7 @@ uint8_t nd500_read_memory_8_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t domain
     return value;
 }
 
-void nd500_write_memory_8_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t value, uint8_t domain) {
+static void access_write_8_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t value, uint8_t domain) {
     if (!cpu || !cpu->machine) return;
 
     uint32_t paddr = vaddr;
@@ -579,13 +579,13 @@ void nd500_write_memory_8_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t value, u
     nd500_bus_write8(cpu->machine, paddr, value);
 }
 
-uint16_t nd500_read_memory_16_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t domain) {
+static uint16_t access_read_16_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t domain) {
     if (!cpu || !cpu->machine) return 0;
 
     if (nd_crosses_page(cpu, vaddr, 2)) {   /* see nd_crosses_page */
-        uint8_t b0 = nd500_read_memory_8_domain(cpu, vaddr, domain);
+        uint8_t b0 = access_read_8_domain(cpu, vaddr, domain);
         if (nd_split_faulted(cpu)) return 0;   /* see nd_split_faulted */
-        uint8_t b1 = nd500_read_memory_8_domain(cpu, vaddr + 1, domain);
+        uint8_t b1 = access_read_8_domain(cpu, vaddr + 1, domain);
         return (uint16_t)(((uint16_t)b0 << 8) | (uint16_t)b1);
     }
 
@@ -603,14 +603,14 @@ uint16_t nd500_read_memory_16_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t doma
     return value;
 }
 
-void nd500_write_memory_16_domain(Nd500Cpu* cpu, uint32_t vaddr, uint16_t value, uint8_t domain) {
+static void access_write_16_domain(Nd500Cpu* cpu, uint32_t vaddr, uint16_t value, uint8_t domain) {
     if (!cpu || !cpu->machine) return;
 
     if (nd_crosses_page(cpu, vaddr, 2)) {   /* see nd_crosses_page */
         if (!nd_write_pages_present_domain(cpu, vaddr, domain)) return;
-        nd500_write_memory_8_domain(cpu, vaddr,     (uint8_t)((value >> 8) & 0xFF), domain);
+        access_write_8_domain(cpu, vaddr,     (uint8_t)((value >> 8) & 0xFF), domain);
         if (nd_split_faulted(cpu)) return;   /* see nd_split_faulted */
-        nd500_write_memory_8_domain(cpu, vaddr + 1, (uint8_t)(value & 0xFF), domain);
+        access_write_8_domain(cpu, vaddr + 1, (uint8_t)(value & 0xFF), domain);
         return;
     }
 
@@ -632,13 +632,13 @@ void nd500_write_memory_16_domain(Nd500Cpu* cpu, uint32_t vaddr, uint16_t value,
     nd500_bus_write8(cpu->machine, paddr + 1, (uint8_t)(value & 0xFF));
 }
 
-uint32_t nd500_read_memory_32_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t domain) {
+static uint32_t access_read_32_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t domain) {
     if (!cpu || !cpu->machine) return 0;
 
     if (nd_crosses_page(cpu, vaddr, 4)) {   /* see nd_crosses_page */
         uint32_t v = 0;
         for (int i = 0; i < 4; i++) {
-            v = (v << 8) | (uint32_t)nd500_read_memory_8_domain(cpu, vaddr + i, domain);
+            v = (v << 8) | (uint32_t)access_read_8_domain(cpu, vaddr + i, domain);
             if (nd_split_faulted(cpu)) return 0;   /* see nd_split_faulted */
         }
         return v;
@@ -674,13 +674,13 @@ uint32_t nd500_read_memory_32_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t doma
     return value;
 }
 
-void nd500_write_memory_32_domain(Nd500Cpu* cpu, uint32_t vaddr, uint32_t value, uint8_t domain) {
+static void access_write_32_domain(Nd500Cpu* cpu, uint32_t vaddr, uint32_t value, uint8_t domain) {
     if (!cpu || !cpu->machine) return;
 
     if (nd_crosses_page(cpu, vaddr, 4)) {   /* see nd_crosses_page */
         if (!nd_write_pages_present_domain(cpu, vaddr, domain)) return;
         for (int i = 0; i < 4; i++) {
-            nd500_write_memory_8_domain(cpu, vaddr + i,
+            access_write_8_domain(cpu, vaddr + i,
                                         (uint8_t)((value >> (24 - 8 * i)) & 0xFF), domain);
             if (nd_split_faulted(cpu)) return;   /* see nd_split_faulted */
         }
@@ -726,6 +726,70 @@ void nd500_write_memory_64_domain(Nd500Cpu* cpu, uint32_t vaddr, uint64_t value,
     nd500_write_memory_32_domain(cpu, vaddr,     (uint32_t)((value >> 32) & 0xFFFFFFFF), domain);
     if (nd_split_faulted(cpu)) return;   /* see nd500_read_memory_64 */
     nd500_write_memory_32_domain(cpu, vaddr + 4, (uint32_t)(value & 0xFFFFFFFF), domain);
+}
+
+/* THE ACCESSES OF A PROGRAM. Each looks at its start address first: that address, not the
+ * last byte, is what the address trap compares (ND-05.009.4 6.5.3.1), and one access is at
+ * most four bytes, so a double is two of them. An access that crosses a page is still one:
+ * its parts are made with the access_ functions, which do not look. */
+uint8_t nd500_read_memory_8(Nd500Cpu* cpu, uint32_t vaddr) {
+    if (cpu) nd500_data_address(cpu, vaddr, false);
+    return access_read_8(cpu, vaddr);
+}
+
+uint8_t nd500_read_memory_8_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t domain) {
+    if (cpu) nd500_data_address(cpu, vaddr, false);
+    return access_read_8_domain(cpu, vaddr, domain);
+}
+
+uint16_t nd500_read_memory_16(Nd500Cpu* cpu, uint32_t vaddr) {
+    if (cpu) nd500_data_address(cpu, vaddr, false);
+    return access_read_16(cpu, vaddr);
+}
+
+uint16_t nd500_read_memory_16_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t domain) {
+    if (cpu) nd500_data_address(cpu, vaddr, false);
+    return access_read_16_domain(cpu, vaddr, domain);
+}
+
+uint32_t nd500_read_memory_32(Nd500Cpu* cpu, uint32_t vaddr) {
+    if (cpu) nd500_data_address(cpu, vaddr, false);
+    return access_read_32(cpu, vaddr);
+}
+
+uint32_t nd500_read_memory_32_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t domain) {
+    if (cpu) nd500_data_address(cpu, vaddr, false);
+    return access_read_32_domain(cpu, vaddr, domain);
+}
+
+void nd500_write_memory_8(Nd500Cpu* cpu, uint32_t vaddr, uint8_t value) {
+    if (cpu) nd500_data_address(cpu, vaddr, true);
+    access_write_8(cpu, vaddr, value);
+}
+
+void nd500_write_memory_8_domain(Nd500Cpu* cpu, uint32_t vaddr, uint8_t value, uint8_t domain) {
+    if (cpu) nd500_data_address(cpu, vaddr, true);
+    access_write_8_domain(cpu, vaddr, value, domain);
+}
+
+void nd500_write_memory_16(Nd500Cpu* cpu, uint32_t vaddr, uint16_t value) {
+    if (cpu) nd500_data_address(cpu, vaddr, true);
+    access_write_16(cpu, vaddr, value);
+}
+
+void nd500_write_memory_16_domain(Nd500Cpu* cpu, uint32_t vaddr, uint16_t value, uint8_t domain) {
+    if (cpu) nd500_data_address(cpu, vaddr, true);
+    access_write_16_domain(cpu, vaddr, value, domain);
+}
+
+void nd500_write_memory_32(Nd500Cpu* cpu, uint32_t vaddr, uint32_t value) {
+    if (cpu) nd500_data_address(cpu, vaddr, true);
+    access_write_32(cpu, vaddr, value);
+}
+
+void nd500_write_memory_32_domain(Nd500Cpu* cpu, uint32_t vaddr, uint32_t value, uint8_t domain) {
+    if (cpu) nd500_data_address(cpu, vaddr, true);
+    access_write_32_domain(cpu, vaddr, value, domain);
 }
 
 
@@ -1780,8 +1844,9 @@ uint64_t nd500_read_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, 
 }
 
 void nd500_write_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, uint64_t value, Nd500DataType dtype) {
-    /* Constants are not writable */
+    /* A constant cannot be written: "illegal operand specifier" (ND-05.009.4 6.5.3.2) */
     if (op->mode == ND500_ADDR_CONSTANT || op->mode == ND500_ADDR_CONSTANT_SHORT) {
+        trap_illegal_operand(cpu, cpu->cur_instr_pc);
         return;
     }
 
@@ -2528,6 +2593,7 @@ void nd500_subroutine_return(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, c
         cpu->CED = new_ced;
         cpu->CAD = new_cad;
         cpu->PC  = new_p;
+        cpu->jumped = 1;
         cpu->L   = new_p;
         cpu->B   = new_b;
 
@@ -2594,6 +2660,7 @@ void nd500_subroutine_return(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, c
      * the same domain. Restore the previous stack frame and jump
      * to the return address.
      */
+    cpu->jumped = 1;         /* every return is a branch for the branch trap */
     cpu->PC = ret_addr;      /* Jump to return address (B.RETA -> P) */
     cpu->L = ret_addr;       /* Update link register (B.RETA -> L) */
     cpu->B = prev_b;         /* Restore previous stack frame (B.PREVB -> B) */

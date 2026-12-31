@@ -113,8 +113,16 @@ int main(void) {
     check_solo_timeout(&cpu, 0x2000u);
     CHECK((cpu.ST1 & (uint32_t)TRAP_DT) != 0,
           "past 256 cycles an unprivileged SOLO raises DT");
-    CHECK((cpu.ST1 & ND500_FLAG_PSD) == 0,
-          "DT ends the SOLO region, so the handler does not re-time-out");
+    /* The bit goes off in the entry to the trap handler, not here: the status in the frame has
+     * it, and RETT opens the region again (ND-500 011736B, ND-5000 014134B). The count starts
+     * again, so the same region is not reported at every instruction. */
+    CHECK((cpu.ST1 & ND500_FLAG_PSD) != 0,
+          "DT leaves the SOLO bit for the status that ENTT saves");
+    cpu.ST1 &= ~(uint32_t)TRAP_DT;
+    cpu.instruction_count += 1;
+    check_solo_timeout(&cpu, 0x2000u);
+    CHECK((cpu.ST1 & (uint32_t)TRAP_DT) == 0,
+          "and the time-out does not come again at the next instruction");
 
     /* ---- DE: a non-ignorable trap taken inside a SOLO region -------------
      * PGF stands in for "non-ignorable"; the manual names page fault as the

@@ -205,6 +205,7 @@ void nd500_instr_Jumpg(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
 
     // Set PC to absolute address (unconditional jump)
+    cpu->jumped = 1;
     cpu->PC = target_address;
 
     // Note: Status flags are not modified by JUMPG

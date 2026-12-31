@@ -189,6 +189,7 @@ void nd500_instr_Jumps(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     uint32_t target_address = (uint32_t)(address_raw & 0xFFFFFFFF);
 
     // Set PC to absolute address (unconditional jump)
+    cpu->jumped = 1;
     cpu->PC = target_address;
 
     // Note: Status flags are not modified by JUMPS

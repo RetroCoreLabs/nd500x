@@ -163,6 +163,7 @@ void nd500_instr_Ifkgo(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         // K=1: Take the branch
         // Displacement is relative to the FIRST byte of this instruction
         // (manual 8.16.1), same as all other GO/IF..GO/LOOP instructions.
+        cpu->jumped = 1;
         cpu->PC = (uint32_t)(fi->address + displacement);
 
         // Note: No flags are modified by IFKGO

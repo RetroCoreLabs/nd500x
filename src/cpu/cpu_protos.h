@@ -545,6 +545,30 @@ typedef struct Nd500Cpu {
      * trap the counts are taken back (nd500_take_back_descriptor_counts). */
     uint8_t descriptor_counts[4];
 
+    /* THE CALL THAT WAITS FOR ITS ENTRY INSTRUCTION. A CALL and its ENTx are one
+     * instruction for the trap system: a trap that stops the entry instruction names
+     * the CALL, and the CALL is done again (CONT-STORE-10611 011075B, 011076B, 012425B;
+     * MICRO-5800-B30 012643B-012651B). call_return is the return address this CALL gave;
+     * the record is valid while pending_call_return_address holds the same address and
+     * the call has not gone to another domain (see nd500_inside_call). */
+    uint32_t call_pc;
+    uint32_t call_return;
+    uint32_t call_ced;
+    uint32_t call_old_L;     /* L before the CALL, put back when the CALL is to be done again */
+
+    /* WHAT THE INSTRUCTION DID, for the traps that are looked at when it ends. */
+    uint8_t jumped;            /* it was a branch or a return that was taken: BT */
+    uint8_t fetched_in_area;   /* a byte of it lies in the area of LL and HL: ATF */
+    uint8_t trace_skip;        /* a trap handler has just returned: no trace trap for this end */
+    uint8_t data_checks_on;    /* the addresses of its data accesses are looked at (AZ, ATR, ATW) */
+    uint8_t data_requested;    /* it has made its first data access */
+    uint8_t data_at_zero;      /* AZ comes from a data access */
+    uint8_t program_at_zero;   /* AZ comes from an instruction at address zero */
+
+    /* Status bits that the entry to the trap handler clears besides the one of the trap,
+     * in the status that is saved. Made when the trap is given to the handler. */
+    uint32_t trap_cleared_ST1;
+
     /* 1 when the last operand with a DESC prefix was outside its array. JUMPG asks: it goes to
      * the next instruction then (ND-05.009.4, JUMPG; ND-5000 003103B, 003110B). */
     uint8_t descriptor_outside;
@@ -680,13 +704,24 @@ typedef struct Nd500Cpu {
  * the ignorable range, so these have to take the same path as a page fault. */
 #define TRAP_NONIGNORABLE_MASK (TRAP_INTERRUPT_MASK | TRAP_DT | TRAP_DE)
 
-/* Traps handled AFTER the instruction completes (manual ND-05.009.4 Table 10,
- * "Status bits survey", column B/D/A): O(9), IVO..CT(11-19), ATF..AZ(21-24),
- * DT(30), DE(31), PWF(39). For these the saved P register (trap frame arg2,
- * what RETT returns to) points to the NEXT instruction; Trapping P (arg1)
- * still names the trapping instruction. All other traps are Before/During
- * class: arg2 == arg1 and RETT retries the trapping instruction. */
-#define TRAP_AFTER_MASK 0x80C1EFFA00ULL
+/* Traps handled AFTER the instruction completes. For these the saved P register (trap
+ * frame arg2, what RETT returns to) points to the NEXT instruction; Trapping P (arg1)
+ * still names the trapping instruction. For all others arg2 == arg1 and RETT runs the
+ * trapping instruction again.
+ *
+ * O(9), IVO..CT(11-19), ATF..AZ(21-24), IX(26), PRT(29), DT(30), and PWF(39) of the
+ * ND-5000. Both microprograms hold 9-30 as one constant: ND-500 011050B and ND-5000
+ * 012620B, 14573775000B. Table 10 of the manual (ND-05.009.4) has IX as "during", PRT as
+ * "before" and DE(31) as "after"; the microprograms differ from it in these three, and
+ * they are what runs. */
+#define TRAP_AFTER_MASK 0x8065EFFA00ULL
+
+/* The ignorable traps that stop the instruction before it has written anything: BPT, DR,
+ * STO, STU (ND-500 011062B). The instruction tests the enable itself. */
+#define TRAP_BEFORE_IGNORABLE (TRAP_BPT | TRAP_DR | TRAP_STO | TRAP_STU)
+
+/* The trace conditions. Made new at the end of every instruction, and only when enabled. */
+#define TRAP_TRACE_MASK ((uint32_t)(TRAP_SIT | TRAP_BT | TRAP_CT | TRAP_ATF))
 
 extern Nd500TrapState g_trap_state;
 
@@ -803,7 +838,10 @@ void check_pending_traps(Nd500Cpu* cpu, uint32_t trappingPC);
  * macroinstruction cycles. Called once per instruction; a no-op unless PSD is
  * set. See the implementation in cpu.c for the manual references. */
 void check_solo_timeout(Nd500Cpu* cpu, uint32_t trappingPC);
-void invoke_trap_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP);
+/* Gives the trap to the handler of the current domain. Returns 1 when the handler is entered,
+ * 0 when there is none (no address in the table, or no ENTT there; nothing is changed then),
+ * -1 when the page of the handler is not in memory and the page fault has been raised. */
+int invoke_trap_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP);
 
 /* Trap state management */
 void nd500_trap_clear(void);
@@ -901,8 +939,38 @@ int nd500_ignorable_trap_enabled(Nd500Cpu* cpu, uint64_t trapBit);
 
 /* Takes back what descriptor addressing has added to the index registers in this instruction. */
 void nd500_take_back_descriptor_counts(Nd500Cpu* cpu);
+
+/* A CALL or CALLG has given pending_call_return_address and now waits for its entry
+ * instruction. Remembers the CALL, for a trap that comes before the entry is done. */
+void nd500_call_started(Nd500Cpu* cpu, uint32_t call_pc, uint32_t old_L);
+
+/* True from a CALL until its entry instruction is done, in the domain of the CALL. */
+bool nd500_inside_call(const Nd500Cpu* cpu);
+
+/* Looks at the start address of one data access of a program: address zero (AZ) and the area
+ * of the address trap (ATR, ATW). ND-05.009.4 6.5.3.1. Call it for every access an instruction
+ * makes, with the logical address, before the translation. Use nd500_data_address, which
+ * leaves at once when there is nothing to look at. */
+void nd500_look_at_data_address(Nd500Cpu* cpu, uint32_t address, bool is_write);
+
+static inline void nd500_data_address(Nd500Cpu* cpu, uint32_t address, bool is_write) {
+    if (cpu->data_checks_on == 0u) return;
+    if (address != 0u && cpu->LL == cpu->HL &&
+        (cpu->ST1 & (uint32_t)(TRAP_ATR | TRAP_ATW | TRAP_AZ)) == 0u) return;
+    nd500_look_at_data_address(cpu, address, is_write);
+}
+
+/* The logical address lies in the area that LL and HL guard: LL <= address < HL, unsigned.
+ * HL below LL guards everything outside HL to LL; equal registers guard nothing. The manual
+ * writes LL < address <= HL; the comparators of the board (drawing 5108, sheet 4) decide. */
+static inline bool nd500_in_guarded_area(const Nd500Cpu* cpu, uint32_t address) {
+    if (cpu->LL == cpu->HL) return false;
+    if (cpu->LL < cpu->HL) return address >= cpu->LL && address < cpu->HL;
+    return address >= cpu->LL || address < cpu->HL;
+}
 void trap_stack_underflow(Nd500Cpu* cpu, uint32_t pc);
 void trap_breakpoint(Nd500Cpu* cpu, uint32_t pc);
+void trap_index_scaling(Nd500Cpu* cpu, uint32_t pc);
 void trap_single_instruction(Nd500Cpu* cpu, uint32_t pc);
 void trap_branch(Nd500Cpu* cpu, uint32_t pc);
 void trap_call(Nd500Cpu* cpu, uint32_t pc);
