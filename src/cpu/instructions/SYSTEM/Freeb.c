@@ -105,38 +105,22 @@ void nd500_instr_Freeb(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    /* Read heap variables from TOS register */
-    uint32_t heap_vars_addr = cpu->TOS;
-
-    if (heap_vars_addr == 0) {
-        /* TOS not initialized - silently do nothing (matches RETB behavior) */
-        return;
-    }
-
-    if (element == 0) {
-        /* Null pointer - nothing to free */
-        return;
-    }
-
-    /* Read MAXL to validate log_size */
-    uint32_t max_log = nd500_read_memory_32(cpu, heap_vars_addr + 0);
-
-    /* Not in the manual: FREEB lists no check against MAXL (its only trap
-     * conditions are addressing traps). This refusal is nd500x's own choice. */
-    if (log_size > max_log) {
-        printf("[ERROR] FREEB at PC=0x%08X: log_size=%u exceeds MAXL=%u\n",
-               fi->address, log_size, max_log);
-        return;
-    }
-
-    /* Calculate freelist head address: FLOG starts at offset +12 */
-    uint32_t freelist_addr = heap_vars_addr + 12 + (log_size * 4);
+    /* Neither TOS, the element address nor the log size is tested, and MAXL is not read (manual
+     * 15.14: addressing traps only; ND-500 000457B, 002566B-002570B, 002643B-002650B; ND-5000
+     * 001000B, 004403B-004405B). FLOG starts at offset +12. */
+    uint32_t freelist_addr = cpu->TOS + 12 + (log_size * 4);
 
     /* Read current freelist head */
     uint32_t current_head = nd500_read_memory_32(cpu, freelist_addr);
+    if (nd500_trap_occurred() || cpu->instr_aborted) {
+        return;
+    }
 
     /* Link element to old head: element.next = current_head */
     nd500_write_memory_32(cpu, element, current_head);
+    if (nd500_trap_occurred() || cpu->instr_aborted) {
+        return;
+    }
 
     /* Update freelist head: FLOG[log_size] = element */
     nd500_write_memory_32(cpu, freelist_addr, element);

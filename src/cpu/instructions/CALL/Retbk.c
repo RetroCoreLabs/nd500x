@@ -51,9 +51,7 @@
  * 4. Read PREVB (offset 0) and RETA (offset 4) from stack frame
  * 5. Validate PREVB/RETA for stack underflow
  * 6. Free block back to heap:
- *    a. Read MAXL from heap variables (TOS + 0)
- *    b. Validate log size <= MAXL
- *    c. Link block to FLOG[log_size] free list
+ *    Link block to FLOG[log_size] free list
  * 7. Restore CPU registers (B, PC, L)
  * 8. Set K flag (RETBK sets, RETB clears)
  *
@@ -135,14 +133,9 @@ void nd500_instr_Retbk(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * trap handler sees it too. */
     nd500_set_flag(cpu, ND500_FLAG_K);
 
-    /* STEP 1: Get current block address from B register */
+    /* STEP 1: Get current block address from B register. B = 0 is not tested: the frame is then
+     * read from address 0 (ND-500 002560B-002562B, ND-5000 004363B-004366B). */
     uint32_t block_addr = cpu->B;
-
-    if (block_addr == 0) {
-        ND500X_TRAPLOG("[TRAP] RETBK at PC=0x%08X: Stack underflow (B=0)\n", fi->address);
-        trap_stack_underflow(cpu, fi->address);
-        return;
-    }
 
     /* STEP 2: Read log size from B.LOG (offset 12) */
     /* CRITICAL: This is the log size (e.g., 6), NOT the block size (e.g., 64) */
@@ -164,38 +157,29 @@ void nd500_instr_Retbk(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* STEP 4: PREVB and RETA are tested at the end, after the block is released (ND-500
      * 002561B before 002543B, ND-5000 004365B before 004410B). */
 
-    /* STEP 5: Free block back to heap using buddy system (if heap is initialized) */
-    uint32_t heap_vars_addr = cpu->TOS;
-    if (heap_vars_addr != 0) {
-        /* Read MAXL (maximum logarithmic size) from heap variables (word at offset +0) */
-        uint32_t max_log = nd500_read_memory_32(cpu, heap_vars_addr + 0);
+    /* STEP 5: Free block back to heap using buddy system. Neither TOS nor the log size is
+     * tested: MAXL is not read (ND-500 002642B-002650B, ND-5000 004367B-004375B).
+     * FLOG starts at offset +12. */
+    uint32_t freelist_addr = cpu->TOS + 12 + (log_size * 4);
 
-        /* Validate log size against maximum */
-        if (log_size <= max_log) {
-            /* Calculate freelist head address for size class log_size (FLOG starts at offset +12) */
-            uint32_t freelist_addr = heap_vars_addr + 12 + (log_size * 4);
+    /* Read current head of free list */
+    uint32_t current_head = nd500_read_memory_32(cpu, freelist_addr);
 
-            /* Read current head of free list */
-            uint32_t current_head = nd500_read_memory_32(cpu, freelist_addr);
-
-            /* A page fault on the heap variables or on the block: nothing is released, and
-             * the restart releases it. */
-            if (nd500_trap_occurred() || cpu->instr_aborted) {
-                return;
-            }
-
-            /* Link block to head of free list */
-            /* block.NEXT = old head */
-            nd500_write_memory_32(cpu, block_addr, current_head);
-            if (nd500_trap_occurred() || cpu->instr_aborted) {
-                return;
-            }
-
-            /* FLOG[log_size] = block */
-            nd500_write_memory_32(cpu, freelist_addr, block_addr);
-        }
+    /* A page fault on the heap variables or on the block: nothing is released, and
+     * the restart releases it. */
+    if (nd500_trap_occurred() || cpu->instr_aborted) {
+        return;
     }
-    /* Note: If TOS=0 (heap not initialized), we still perform the return but skip heap operations */
+
+    /* Link block to head of free list */
+    /* block.NEXT = old head */
+    nd500_write_memory_32(cpu, block_addr, current_head);
+    if (nd500_trap_occurred() || cpu->instr_aborted) {
+        return;
+    }
+
+    /* FLOG[log_size] = block */
+    nd500_write_memory_32(cpu, freelist_addr, block_addr);
 
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;

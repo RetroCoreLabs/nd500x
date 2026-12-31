@@ -147,13 +147,15 @@ void nd500_instr_Smovn(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      *                  @007427/@007431 (SOUR_RANGE/DEST_RANGE).
      * An earlier version left Z=0 on every completed move, reading only the
      * A,BM00 words; the microword engine run on the corpus gives Z=1 for m
-     * moved. Which ending wins when m runs out exactly at the end of a string
-     * is not verified; this takes the manual's order, m moved first. */
+     * moved. When several come true at the same element the first in the list
+     * counts (manual 14: "the instruction terminates with the first one
+     * mentioned"): m moved, then source empty, then dest full. The
+     * microprograms test in that order too (ND-500 003703B-003706B). */
     nd500_string_clear_unused_flags(cpu);  /* S, C, O */
     if (n == count) {
         nd500_clear_flag(cpu, ND500_FLAG_K);
         nd500_set_flag(cpu, ND500_FLAG_Z);
-    } else if (dest_index >= dest_desc.element_count) {
+    } else if (src_index < source_desc.element_count && dest_index >= dest_desc.element_count) {
         nd500_set_flag(cpu, ND500_FLAG_K);
         nd500_clear_flag(cpu, ND500_FLAG_Z);
     } else {

@@ -36,7 +36,7 @@
  *   [2] count  - number of elements (read, always Word)
  *
  * Trap conditions: Addressing traps
- * Data status bits: All cleared (Z, S, C, V -> 0)
+ * Data status bits: All cleared (Z, S, C, O and K -> 0)
  *
  * Reference: ND-500 Reference Manual Section 15.1
  *            ~/repos/nd500x/docs/instructions/asm/bmove.md
@@ -193,7 +193,10 @@ void nd500_instr_Bmove(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         }
     }
 
-    /* All flags cleared per ND-500 documentation */
+    /* All flags cleared per ND-500 documentation. K too: manual 6.5.1 resets every
+     * data status bit an instruction does not mention, and both microprograms
+     * turn it off (ND-500 003016B, ND-5000 001206B). */
+    nd500_clear_flag(cpu, ND500_FLAG_K);
     nd500_clear_flag(cpu, ND500_FLAG_Z);
     nd500_clear_flag(cpu, ND500_FLAG_S);
     nd500_clear_flag(cpu, ND500_FLAG_C);

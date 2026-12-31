@@ -51,20 +51,20 @@
 #include "nd500_instructions.h"
 
 // clang-format off
-/* Baselines, measured on the 76,120-vector corpus of 18-SEP-2026 (flag-preset
- * twins included). See the file header for when and how to change them. */
+/* Baselines, measured on the 117,578-case corpus of 31-DEC-2026 (flag-preset
+ * twins and the cases by class of input included). See the file header for when and how to change them. */
 enum
 {
     BASE_INSTRUCTIONS = 247,
-    BASE_OPCODES      = 509,
-    BASE_SEED_Z       = 106,
-    BASE_SEED_C       = 108,
-    BASE_SEED_S       = 103,
-    BASE_SEED_O       = 100,
-    BASE_SEED_K       = 97,
-    BASE_TRAP_ENABLE  = 10, /* sete, clte added: their cases now seed temm1/ote1 */
-    BASE_FLOAT_HIGH   = 19,
-    BASE_FLOAT_LOW    = 19
+    BASE_OPCODES      = 1054,
+    BASE_SEED_Z       = 186,
+    BASE_SEED_C       = 189,
+    BASE_SEED_S       = 183,
+    BASE_SEED_O       = 182,
+    BASE_SEED_K       = 176,
+    BASE_TRAP_ENABLE  = 12, /* sete, clte added: their cases now seed temm1/ote1 */
+    BASE_FLOAT_HIGH   = 22,
+    BASE_FLOAT_LOW    = 22
 };
 // clang-format on
 
