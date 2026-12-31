@@ -87,15 +87,17 @@ void nd500_instr_Shl(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     int32_t abs_shift = (raw_shift >= 0) ? raw_shift : -raw_shift;
 
     /* Validate shift count - IOV is an IGNORABLE trap per ND-500 Reference Manual 6.5.3.1
-     * "If the IOV trap condition is ignored the instruction will be terminated (act as a NOOP)"
-     * "On the IOV trap condition the destination field is not changed" */
-    if (abs_shift >= (int32_t)bits) {
-        /* Raise IOV (Illegal Operand Value) trap - handler will execute if trap is enabled.
-         * NOTE: this must be TRAP_IOV, not trap_invalid_operation()'s TRAP_IVO -
-         * matches C# CpuND500.TrapCondition.IOV in Shl.cs. */
-        raise_trap(cpu, TRAP_IOV, fi->address, 0);
-        /* Don't modify destination, return (act as NOOP if trap is ignored) */
-        return;
+     * "On the IOV trap condition the destination field is not changed".
+     * The microprogram decides what is left behind: the count becomes 0 and the
+     * instruction runs to its end, so the operand is written back as it was and
+     * Z and S are set from it (ND-500 001455B, 001456B and 001452B; the ND-5000
+     * 003265B). IOV is raised after that. */
+    bool outside = abs_shift >= (int32_t)bits;
+    if (outside) {
+        /* TRAP_IOV, not trap_invalid_operation()'s TRAP_IVO: the value is outside
+         * its range, the operation itself is legal. */
+        raw_shift = 0;
+        abs_shift = 0;
     }
 
     /* Perform shift (like C# line 30) */
@@ -114,4 +116,9 @@ void nd500_instr_Shl(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* Update status flags: Z and S (like C# line 33) */
     nd500_set_flags_zs(cpu, masked_result, fi->data_type);
+
+    /* IOV is an After trap: the handler runs when the instruction is finished. */
+    if (outside && !nd500_trap_occurred() && !cpu->instr_aborted) {
+        raise_trap(cpu, TRAP_IOV, fi->address, 0);
+    }
 }

@@ -98,11 +98,15 @@ void nd500_instr_Shr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Get absolute shift (like C# line 36) */
     int32_t shift = (shift_count >= 0) ? shift_count : -shift_count;
 
-    /* Validate shift count - IOV (Illegal Operand Value) trap if the count
-     * is out of range, matching C# Shr.cs. */
-    if (shift >= (int32_t)bits) {
-        raise_trap(cpu, TRAP_IOV, fi->address, 0);
-        return;
+    /* Validate shift count: outside the width of the operand is IOV.
+     * The microprogram decides what is left behind: the count becomes 0 and the
+     * instruction runs to its end, so the operand is written back as it was and
+     * Z and S are set from it (ND-500 001455B, 001456B and 001452B; the ND-5000
+     * 003316B to 003323B). IOV is raised after that. */
+    bool outside = shift >= (int32_t)bits;
+    if (outside) {
+        shift_count = 0;
+        shift = 0;
     }
 
     /* Perform circular rotate.
@@ -132,4 +136,9 @@ void nd500_instr_Shr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * status bit (Table 7), and the SHR microcode cell has ST,SAVA but no K
      * field. */
     nd500_set_flags_zs(cpu, masked_result, fi->data_type);
+
+    /* IOV is an After trap: the handler runs when the instruction is finished. */
+    if (outside && !nd500_trap_occurred() && !cpu->instr_aborted) {
+        raise_trap(cpu, TRAP_IOV, fi->address, 0);
+    }
 }

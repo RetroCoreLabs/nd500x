@@ -1,10 +1,11 @@
 /*
- * D POLY (ND-05.009.4 12.3), D REM (10.33), D INCR (10.19) and D ENTIER
- * (10.37) on operands whose lowest mantissa bits decide the result. A D value
+ * D POLY (ND-05.009.4 12.3), D REM (10.33), D INCR (10.19), D and F DECR
+ * (10.20), D PSUM (11.20) and D ENTIER (10.37) on operands whose lowest mantissa bits decide the result. A D value
  * has 55 significant bits (7.2.6: sign, 9-bit exponent field, 54 stored
  * mantissa bits after the leading 1); a host double has 53. Until 2026-11-24
  * all four went through a host double, so each case below came out wrong.
- * RetroCore has the same cases in TestND500_ExactDoubleSteps.
+ * RetroCore has the same cases in TestND500_ExactDoubleSteps. DECR and PSUM
+ * still went that way until 2026-12-31 (TestND500_ExactPsumAndDecr).
  *
  * D format, worked by hand from 7.2.6: value = 2**(e - 256) * 0.1mmm..., e the
  * exponent field. 1.0 = 4040000000000000H (e = 257), its last mantissa bit is
@@ -124,6 +125,38 @@ int main(void)
         Result r = run(code, sizeof code, in);
         check64("D INCR -(0.5+2**-55) = 0.5-2**-55", r.d[0], 0x3FFFFFFFFFFFFFFEull);
         check("D INCR data status clear", r.st1 & ST_DATA, 0u);
+    }
+    /* D DECR 0FC8FH and F DECR 0FC8EH: operand - 1.0, one add rounded by 7.2.7. */
+    {
+        static const uint8_t d_code[] = {0xFC, 0x8F, 0xD0};
+        static const uint8_t f_code[] = {0xFC, 0x8E, 0xD0};
+        static const struct {
+            const char *name;
+            bool is_double;
+            uint64_t before, after;
+            uint32_t status;
+        } rows[] = {
+            {"D DECR 1+2**-54 = 2**-54", true, 0x4040000000000001ull, 0x32C0000000000000ull, 0},
+            {"D DECR 4+3*2**-52", true, 0x41C0000000000003ull, 0x41BE000000000006ull, 0},
+            {"D DECR to a negative number", true, 0x3FF0000089ABCDEFull, 0xC007FFFFBB2A1908ull, ST_S},
+            {"F DECR 4+2**-20", false, 0x41C0000100000000ull, 0x41BE000200000000ull, 0},
+            {"F DECR to a negative number", false, 0x3FF89ABD00000000ull, 0xC003B2A200000000ull, ST_S},
+            {"F DECR, a tie", false, 0x3F91234500000000ull, 0xC02BB72F00000000ull, ST_S},
+        };
+        for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+            const uint64_t in[4] = {rows[i].before, 0, 0, 0};
+            Result r = run(rows[i].is_double ? d_code : f_code, 3, in);
+            check64(rows[i].name, r.d[0], rows[i].after);
+            check("  status", r.st1 & ST_DATA, rows[i].status);
+        }
+    }
+    /* D1 PSUM 0FD08H: D1 * D2 + D1 -> D1, the product rounded and then the sum. */
+    {
+        static const uint8_t code[] = {0xFD, 0x08, 0xD0, 0xD1};
+        const uint64_t in[4] = {0x3FF0000089ABCDEFull, 0x40D2234589ACCDEFull, 0, 0};
+        Result r = run(code, sizeof code, in);
+        check64("D PSUM keeps the last bit", r.d[0], 0x4095DEDD4204ADA1ull);
+        check("D PSUM data status clear", r.st1 & ST_DATA, 0u);
     }
     /* D ENTIER 0FDC8H: source D1, destination W2. */
     {

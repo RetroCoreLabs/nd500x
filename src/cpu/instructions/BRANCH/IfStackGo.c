@@ -155,16 +155,17 @@ void nd500_instr_IfStackGo(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
     uint32_t bit_number = (uint32_t)(bit_number_raw & 0xFF);
 
-    // Validate bit number range (0-29 inclusive)
-    if (bit_number > 29) {
+    // Validate bit number range (0-29 inclusive). A number outside counts as a bit that is
+    // off, so the jump is made, and IOV is set (ND-500 002232B and 002240B: ALU,FZRO with
+    // COND,MZRO; the ND-5000 003645B and 003665B).
+    bool outside = bit_number > 29;
+    if (outside) {
         printf("[ERROR] IF ST GO at PC=0x%08X: Bit number %u out of range (must be 0-29)\n",
                fi->address, bit_number);
-        raise_trap(cpu, TRAP_IOV, fi->address, 0);
-        return;
     }
 
     // Test if specified bit in status register (ST1) is NOT set
-    bool bit_is_set = (cpu->ST1 & (1U << bit_number)) != 0;
+    bool bit_is_set = !outside && (cpu->ST1 & (1U << bit_number)) != 0;
 
     if (!bit_is_set) {
         // Read displacement value and sign-extend based on data type
@@ -186,5 +187,10 @@ void nd500_instr_IfStackGo(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
     // else: bit is set, branch not taken, PC already points to next instruction
 
-    // No status flags are modified by this instruction
+    // After the jump, so that a handler goes back to the instruction jumped to
+    if (outside) {
+        raise_trap(cpu, TRAP_IOV, fi->address, 0);
+    }
+
+    // No data status bit is modified by this instruction
 }

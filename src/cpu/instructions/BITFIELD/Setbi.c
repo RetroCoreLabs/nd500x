@@ -163,6 +163,10 @@ void nd500_instr_Setbi(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (bit_number >= max_bit) {
         printf("[ERROR] SETBI at PC=0x%08X: Bit number %u out of range for data type (max: %u)\n",
                fi->address, bit_number, max_bit - 1);
+        /* The operand is left alone, the status is that of the bit that was to be written:
+         * a 1, so Z, C, S and O are off (ND-500 001477B and 001501B with 005224B; the
+         * ND-5000 003344B). */
+        cpu->ST1 &= ~(ND500_FLAG_Z | ND500_FLAG_C | ND500_FLAG_S | ND500_FLAG_O);
         raise_trap(cpu, TRAP_IOV, fi->address, 0);
         return;
     }

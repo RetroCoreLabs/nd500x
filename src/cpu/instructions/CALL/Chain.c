@@ -59,7 +59,7 @@
  *   1. Load starting address (usually current B register)
  *   2. For each level (1..levels):
  *      a. Read static link at (currentAddr + offset)
- *      b. If link is zero: trap IOV, set K flag
+ *      b. If link is zero: set K flag and stop (no IOV, see STEP 5 in the code)
  *      c. Follow link: currentAddr = staticLink
  *   3. Store final address in target register
  *
@@ -91,21 +91,22 @@
  * 6. Special case: levels == 0 -> load address (LADDR equivalent)
  * 7. For i = 0 to levels-1:
  *    a. Read next link: memory[currentAddr + offset]
- *    b. If link == 0: set K flag, store current addr, trap IOV
+ *    b. If link == 0: set K flag, store current addr, stop
  *    c. currentAddr = nextLink
  * 8. Store final address in target register
- * 9. Update S flag based on address sign bit
+ * 9. Update Z and S from the address, reset C and O
  * 10. Clear K flag (successful traversal)
+ * 11. Negative level count: IOV, after the address itself is loaded
  *
  * Flag Behavior:
  * - S (Sign): Set if final address has sign bit set (bit 31), cleared otherwise
  * - K (Error): Set if zero link encountered during traversal
- * - Z, C, O: Unaffected
+ * - Z: set if the address in the register is zero
+ * - C, O: reset (manual 6.5.1)
  *
  * Trap Conditions:
  * - Addressing traps: Invalid address, page fault, protection violation
  * - Illegal Operand Value (IOV): Negative level count
- * - Illegal Operand Value (IOV): Zero link encountered before reaching target level
  *
  * Performance:
  * - Execution: ~10 + (5 x levels) cycles
@@ -116,7 +117,7 @@
  * - Essential for block-structured language implementation
  * - Traverses static link chain for lexical scope access
  * - 3 operands: start address, link offset, level count
- * - IOV trap on negative levels or zero links
+ * - IOV trap on negative levels, not on zero links
  * - K flag indicates premature chain termination
  * - S flag reflects final address sign
  * - Levels == 0 is equivalent to LADDR
@@ -166,6 +167,9 @@
  * prints used to be unconditional, but a zero link is a NORMAL runtime event
  * (end-of-list walk with a large level count, e.g. LED) - unconditional
  * prints flooded program output. */
+/* The address without its segment number: 005335B LARG=00777777777 */
+#define CHAIN_ADDRESS_IN_SEGMENT 0x07FFFFFFu
+
 static int chain_dbg(void) {
     static _Atomic int latch = -1;
     if (latch < 0) latch = nd500_settings()->chaindbg;
@@ -228,43 +232,26 @@ void nd500_instr_Chain(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
            start_address, static_link_offset, levels, fi->target_register, fi->address);
 
     /* ========================================================================
-     * STEP 5: VALIDATE LEVELS (must be >= 0)
-     * ======================================================================== */
-    if (levels < 0) {
-        if (chain_dbg()) printf("[CHAIN] illegal operand value - negative levels %d at PC=0x%08X\n",
-               levels, fi->address);
-        /* Illegal operand VALUE (IOV, bit 16) - an ignorable After-class trap,
-         * not IOS: the operand specifier is fine, its VALUE is out of range
-         * (manual ND-05.009.4 section 15.7 + Table 10). */
-        raise_trap(cpu, TRAP_IOV, fi->address, 0);
-        return;
-    }
-
-    /* ========================================================================
-     * STEP 6: SPECIAL CASE - LEVELS == 0 (equivalent to LADDR)
-     * ======================================================================== */
-    if (levels == 0) {
-        /* Just load the starting address into target register */
-        nd500_write_integer_register(cpu, fi->target_register, start_address);
-
-        /* Set S flag based on sign bit of address */
-        if (start_address & 0x80000000) {
-            nd500_set_flag(cpu, ND500_FLAG_S);
-        } else {
-            nd500_clear_flag(cpu, ND500_FLAG_S);
-        }
-
-        if (chain_dbg()) printf("[CHAIN] levels=0 (LADDR equivalent): loaded 0x%08X to W%u at PC=0x%08X\n",
-               start_address, fi->target_register, fi->address);
-        return;
-    }
-
-    /* ========================================================================
-     * STEP 7: TRAVERSE STATIC LINK CHAIN
+     * STEP 5: FOLLOW THE LINKS
+     *
+     * Both microprograms do the same (ND-500 005335B to 005356B, ND-5000 010412B
+     * to 010441B): the address and every link are tested BEFORE they go to the
+     * register. When the address within the segment (the lower 27 bits) is zero,
+     * the walk ends with K set, and the register gets the last element before it.
+     *
+     * The manual, 15.7, says of the zero link "This will also cause an illegal
+     * operand value trap condition". The machines do not: K is set at 005343B
+     * (ND-5000 010435B) and IOV stays off. Only a negative number of levels sets
+     * IOV (005355B and 005356B; ND-5000 010424B). LED walks a possibly empty list
+     * with levels=0x7FFFFFFF and finds the end by K.
+     *
+     * No levels, or a negative number, loads the address itself, and K is set when
+     * that is a zero (005341B, 005354B to 005356B; ND-5000 010425B to 010427B).
      * ======================================================================== */
     uint32_t current_addr = start_address;
+    bool zero_link = (start_address & CHAIN_ADDRESS_IN_SEGMENT) == 0;
 
-    for (int32_t i = 0; i < levels; i++) {
+    for (int32_t i = 0; i < levels && !zero_link; i++) {
         /* Read the static link: memory[currentAddr + offset] */
         uint32_t next_link = nd500_read_memory_32(cpu, current_addr + static_link_offset);
 
@@ -280,49 +267,35 @@ void nd500_instr_Chain(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (chain_dbg()) printf("  CHAIN level %d/%d: addr=0x%08X, link@0x%08X = 0x%08X\n",
                i + 1, levels, current_addr, current_addr + static_link_offset, next_link);
 
-        /* Check for zero link (premature chain termination). Manual 15.7:
-         * "If the next link in the chain is zero, the operation is terminated,
-         * Wn will contain the last element in the link (pointing to a zero
-         * location) and the K flag is set. This will also cause an illegal
-         * operand value trap condition." IOV is an ignorable After-class trap:
-         * the instruction COMPLETES (register written, K set) and execution
-         * resumes at the next instruction - LED walks a possibly-empty list
-         * with levels=0x7FFFFFFF and relies on exactly this to detect the end. */
-        if (next_link == 0) {
-            if (chain_dbg()) printf("[CHAIN] zero link at level %d/%d at PC=0x%08X\n",
-                   i + 1, levels, fi->address);
-
-            /* Set K flag to indicate zero link encountered */
-            nd500_set_flag(cpu, ND500_FLAG_K);
-
-            /* Store current address (pointing to zero link location) in target register */
-            nd500_write_integer_register(cpu, fi->target_register, current_addr);
-
-            raise_trap(cpu, TRAP_IOV, fi->address, 0);
-            return;
+        zero_link = (next_link & CHAIN_ADDRESS_IN_SEGMENT) == 0;
+        if (!zero_link) {
+            /* Follow the static link to next scope */
+            current_addr = next_link;
         }
-
-        /* Follow the static link to next scope */
-        current_addr = next_link;
     }
 
     /* ========================================================================
-     * STEP 8-10: STORE RESULT AND UPDATE FLAGS
+     * STEP 6: STORE RESULT AND UPDATE FLAGS
      * ======================================================================== */
-    /* Store final address in target register */
     nd500_write_integer_register(cpu, fi->target_register, current_addr);
 
-    /* Set S flag based on sign bit of final address */
-    if (current_addr & 0x80000000) {
-        nd500_set_flag(cpu, ND500_FLAG_S);
+    /* S is the sign of the address in the register, Z shows a zero in it, C and O
+     * are reset (005350B ORD ST,SAVA; ND-5000 010441B). The manual names only S. */
+    nd500_set_flags_zs(cpu, current_addr, ND500_DTYPE_WORD);
+    if (zero_link) {
+        nd500_set_flag(cpu, ND500_FLAG_K);
     } else {
-        nd500_clear_flag(cpu, ND500_FLAG_S);
+        nd500_clear_flag(cpu, ND500_FLAG_K);
     }
-
-    /* Clear K flag (successful traversal, no zero links) */
-    nd500_clear_flag(cpu, ND500_FLAG_K);
 
     if (chain_dbg()) printf("[CHAIN] Completed: traversed %d levels, final addr=0x%08X in W%u, S=%d at PC=0x%08X\n",
            levels, current_addr, fi->target_register,
            (current_addr & 0x80000000) ? 1 : 0, fi->address);
+
+    /* Illegal operand VALUE (IOV, bit 16), not IOS: the operand specifier is fine,
+     * its value is out of range (manual 15.7 and Table 10). An After trap: the
+     * register and the status are written first. */
+    if (levels < 0) {
+        raise_trap(cpu, TRAP_IOV, fi->address, 0);
+    }
 }

@@ -179,6 +179,11 @@ void nd500_instr_Getbi(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (bit_number >= max_bit) {
         printf("[ERROR] GETBI at PC=0x%08X: Bit number %u out of range for data type (max: %u)\n",
                fi->address, bit_number, max_bit - 1);
+        /* The register gets 0 and Z is set, C, S and O are reset, before IOV (ND-500 001463B
+         * ALU,FZRO ORD ST,SAVA with 005224B; the ND-5000 003337B does the same). */
+        nd500_write_integer_register(cpu, fi->target_register, 0);
+        cpu->ST1 &= ~(ND500_FLAG_S | ND500_FLAG_C | ND500_FLAG_O);
+        cpu->ST1 |= ND500_FLAG_Z;
         raise_trap(cpu, TRAP_IOV, fi->address, 0);
         return;
     }

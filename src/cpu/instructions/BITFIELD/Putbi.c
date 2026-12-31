@@ -186,6 +186,10 @@ void nd500_instr_Putbi(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (bit_number >= max_bit) {
         printf("[ERROR] PUTBI at PC=0x%08X: Bit number %u out of range for data type (max: %u)\n",
                fi->address, bit_number, max_bit - 1);
+        /* The operand is left alone. Z follows bit 0 of the register, C, S and O are reset
+         * (ND-500 001470B ALU,AND B,BM#0 ST,SAVA with 005224B; the ND-5000 003341B). */
+        nd500_set_flags_zs(cpu, nd500_read_integer_register(cpu, fi->target_register) & 1u,
+                           ND500_DTYPE_WORD);
         raise_trap(cpu, TRAP_IOV, fi->address, 0);
         return;
     }

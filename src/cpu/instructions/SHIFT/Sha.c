@@ -88,14 +88,17 @@ void nd500_instr_Sha(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Get absolute shift (like C# line 35) */
     int32_t abs_shift = (shift_count >= 0) ? shift_count : -shift_count;
 
-    /* Validate shift count (like C# lines 37-41) */
-    if (abs_shift >= (int32_t)bits) {
+    /* Validate shift count: outside the width of the operand is IOV, not IVO.
+     * The microprogram decides what is left behind: the count becomes 0 and the
+     * instruction runs to its end, so the operand is written back as it was and
+     * Z and S are set from it (ND-500 001455B, 001456B and 001452B; the ND-5000
+     * 003277B to 003304B). IOV is raised after that. */
+    bool outside = abs_shift >= (int32_t)bits;
+    if (outside) {
         ND500X_TRAPLOG("[TRAP] SHA at PC=0x%08X: Illegal shift count %d (>= %u bits)\n",
                fi->address, abs_shift, bits);
-        /* Raise IOV (Illegal Operand Value) trap - must be TRAP_IOV, not
-         * trap_invalid_operation()'s TRAP_IVO - matches C# Sha.cs. */
-        raise_trap(cpu, TRAP_IOV, fi->address, 0);
-        return;
+        shift_count = 0;
+        abs_shift = 0;
     }
 
     /* Perform arithmetic shift (matching C# implementation):
@@ -136,4 +139,9 @@ void nd500_instr_Sha(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* Update status flags: Z and S (like C# line 79) */
     nd500_set_flags_zs(cpu, result, fi->data_type);
+
+    /* IOV is an After trap: the handler runs when the instruction is finished. */
+    if (outside && !nd500_trap_occurred() && !cpu->instr_aborted) {
+        raise_trap(cpu, TRAP_IOV, fi->address, 0);
+    }
 }

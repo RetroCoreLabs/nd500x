@@ -275,6 +275,12 @@ add_executable(test_round_integer
 )
 target_link_libraries(test_round_integer PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
 
+# Operand values an instruction can not use, and results that do not fit
+add_executable(test_operand_values
+    test_operand_values.c
+)
+target_link_libraries(test_operand_values PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
 # 12.3 POLY, 10.33 REM, 10.19 INCR, 10.37 ENTIER on the last D mantissa bits
 add_executable(test_exact_double_steps
     test_exact_double_steps.c
@@ -690,6 +696,7 @@ add_test(NAME string_outside COMMAND test_string_outside)
 add_test(NAME string_examine_outside COMMAND test_string_examine_outside)
 add_test(NAME hconv_sign COMMAND test_hconv_sign)
 add_test(NAME round_integer COMMAND test_round_integer)
+add_test(NAME operand_values COMMAND test_operand_values)
 add_test(NAME exact_double_steps COMMAND test_exact_double_steps)
 add_test(NAME float_incr_status COMMAND test_float_incr_status)
 add_test(NAME poly_degree_constant COMMAND test_poly_degree_constant)

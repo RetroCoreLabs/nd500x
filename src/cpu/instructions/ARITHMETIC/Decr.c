@@ -11,8 +11,8 @@
 #include "instructions_protos.h"
 #include "machine_protos.h"
 #include "instruction_helpers.h"
+#include "float_exact.h"
 #include <stdio.h>
-#include <math.h>
 
 /**
  * Decr instruction - ARITHMETIC class
@@ -23,12 +23,12 @@
  * Mnemonics: BY DECR, H DECR, W DECR, F DECR, D DECR
  * Operands: 1 (value to decrement, must be read-write)
  *
- * Opcodes:
- *   0xFC86 (BY DECR) - Byte decrement
- *   0xFC87 (H DECR) - Halfword decrement
+ * Opcodes (10.20, octal column 176214B to 176217B; its hex column is wrong):
+ *   0xFC8C (BY DECR) - Byte decrement
+ *   0xFC8D (H DECR) - Halfword decrement
  *   0x0051 (W DECR) - Word decrement
- *   0xFC88 (F DECR) - Float decrement
- *   0xFC89 (D DECR) - Double decrement
+ *   0xFC8E (F DECR) - Float decrement
+ *   0xFC8F (D DECR) - Double decrement
  *
  * Operation: operand <- operand - 1
  *
@@ -60,73 +60,34 @@ void nd500_instr_Decr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (fi->uses_float_registers) {
         bool is_double = (fi->data_type == ND500_DTYPE_DOUBLEWORD);
 
-        /* Read operand value */
-        double value = 0.0;
+        uint64_t value = is_double ? nd500_read_operand_doubleword(cpu, &fi->operands[0])
+                                   : nd500_read_operand_value(cpu, &fi->operands[0], fi->data_type);
+        /* A faulting operand read must abort the instruction: commit nothing,
+         * and raise no second trap on top of the fault the kernel is already
+         * about to service. See the ADD3 guard (commit a351296) for the panic
+         * this prevents. */
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
+
+        /* <operand> - 1 (10.20): one floating add of -1, rounded by 7.2.7 in the
+         * ND-500 format itself (000161B and 000163B EX,SUM), as in Incr.c. A host
+         * double has 53 bits against the 55 of D, a host float rounds otherwise.
+         * The exception word is not used: the largest value less 1 rounds back to
+         * itself, and no operand less 1 underflows. */
+        unsigned exc = 0;
+        uint64_t result = nd500_fx_add(value, is_double ? 0xC040000000000000ull : 0xC0400000ull,
+                                       is_double, &exc);
+        (void)exc;
         if (is_double) {
-            uint64_t op_bits = nd500_read_operand_doubleword(cpu, &fi->operands[0]);
-            /* A faulting operand read must abort the instruction: commit nothing,
-             * and raise no second trap on top of the fault the kernel is already
-             * about to service. See the ADD3 guard (commit a351296) for the panic
-             * this prevents. */
-            if (nd500_trap_occurred() || cpu->instr_aborted) {
-                return;
-            }
-            value = nd500_double_to_ieee754(op_bits);
+            nd500_write_operand_value(cpu, &fi->operands[0], result, ND500_DTYPE_DOUBLEWORD);
         } else {
-            uint32_t op_bits = nd500_read_operand_value(cpu, &fi->operands[0], fi->data_type);
-            /* A faulting operand read must abort the instruction: commit nothing,
-             * and raise no second trap on top of the fault the kernel is already
-             * about to service. See the ADD3 guard (commit a351296) for the panic
-             * this prevents. */
-            if (nd500_trap_occurred() || cpu->instr_aborted) {
-                return;
-            }
-            value = (double)nd500_float_to_ieee754(op_bits);
+            nd500_write_operand_value(cpu, &fi->operands[0], (uint32_t)result, fi->data_type);
         }
 
-        /* Perform decrement by 1.0 */
-        double result = value - 1.0;
-
-        /* Check for overflow/underflow */
-        if (isinf(result) || isnan(result)) {
-            trap_floating_overflow(cpu, fi->address);
-        }
-
-        /* Convert result back to ND-500 format and write back */
-        uint64_t result_bits = 0;
-        if (is_double) {
-            result_bits = nd500_double_from_ieee754(result);
-            nd500_write_operand_value(cpu, &fi->operands[0], result_bits, ND500_DTYPE_DOUBLEWORD);
-        } else {
-            result_bits = nd500_float_from_ieee754((float)result);
-            nd500_write_operand_value(cpu, &fi->operands[0], (uint32_t)result_bits, fi->data_type);
-        }
-
-        /* Update flags: Z (zero), S (sign) */
-        if (is_double) {
-            if (nd500_double_is_zero(result_bits)) {
-                nd500_set_flag(cpu, ND500_FLAG_Z);
-            } else {
-                nd500_clear_flag(cpu, ND500_FLAG_Z);
-            }
-            if (nd500_double_is_negative(result_bits)) {
-                nd500_set_flag(cpu, ND500_FLAG_S);
-            } else {
-                nd500_clear_flag(cpu, ND500_FLAG_S);
-            }
-        } else {
-            uint32_t float_bits = (uint32_t)result_bits;
-            if (nd500_float_is_zero(float_bits)) {
-                nd500_set_flag(cpu, ND500_FLAG_Z);
-            } else {
-                nd500_clear_flag(cpu, ND500_FLAG_Z);
-            }
-            if (nd500_float_is_negative(float_bits)) {
-                nd500_set_flag(cpu, ND500_FLAG_S);
-            } else {
-                nd500_clear_flag(cpu, ND500_FLAG_S);
-            }
-        }
+        /* Z and S from the result, C and O off: 10.20 "C (integer)", and 6.5.1 "Integer
+         * Overflow may be set only when performing integer arithmetic". */
+        nd500_set_flags_zs_float(cpu, result, is_double);
         return;
     }
 

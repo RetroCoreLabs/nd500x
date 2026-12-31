@@ -11,8 +11,8 @@
 #include "instructions_protos.h"
 #include "machine_protos.h"
 #include "instruction_helpers.h"
+#include "float_exact.h"
 #include <stdio.h>
-#include <math.h>
 
 /**
  * PSUM instruction - ARITHMETIC class
@@ -92,58 +92,15 @@ void nd500_instr_Psum(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             reg_bits = nd500_read_float_register(cpu, reg_num);
         }
 
-        /* Convert to IEEE 754 for calculation */
-        double fp_x, fp_y, fp_reg;
-        if (is_double) {
-            fp_x = nd500_double_to_ieee754(x_bits);
-            fp_y = nd500_double_to_ieee754(y_bits);
-            fp_reg = nd500_double_to_ieee754(reg_bits);
-        } else {
-            fp_x = (double)nd500_float_to_ieee754((uint32_t)x_bits);
-            fp_y = (double)nd500_float_to_ieee754((uint32_t)y_bits);
-            fp_reg = (double)nd500_float_to_ieee754((uint32_t)reg_bits);
-        }
-
-        /* Calculate: x * y + reg */
-        double product = fp_x * fp_y;
-        double fp_result = product + fp_reg;
-
-        /* Check for floating-point exceptions */
-        bool fp_overflow = false;
-        bool fp_underflow = false;
-
-        if (isinf(fp_result)) {
-            fp_overflow = true;
-        } else if (fp_result != 0.0 && fabs(fp_result) < 2.2250738585072014e-308) {
-            fp_underflow = true;
-        }
-
-        /* Convert result back to ND500 format and write to register */
-        if (is_double) {
-            uint64_t result_bits = nd500_double_from_ieee754(fp_result);
-            nd500_write_double_register(cpu, reg_num, result_bits);
-        } else {
-            uint32_t result_bits = nd500_float_from_ieee754((float)fp_result);
-            nd500_write_float_register(cpu, reg_num, result_bits);
-        }
-
-        /* Update status flags */
-        nd500_clear_flag(cpu, ND500_FLAG_Z | ND500_FLAG_S | ND500_FLAG_C | ND500_FLAG_O |
-                              ND500_FLAG_FO | ND500_FLAG_FU);
-
-        if (fp_result == 0.0) {
-            nd500_set_flag(cpu, ND500_FLAG_Z);
-        }
-        if (fp_result < 0.0) {
-            nd500_set_flag(cpu, ND500_FLAG_S);
-        }
-        if (fp_overflow) {
-            nd500_set_flag(cpu, ND500_FLAG_FO);
-        }
-        if (fp_underflow) {
-            nd500_set_flag(cpu, ND500_FLAG_FU);
-        }
-
+        /* Two operations, each rounded by 7.2.7 in the format itself, as in Mulad.c:
+         * PSUMF and PSUMD start AAP2,MUL and then AAP2,ADD (ND-5000 002656B, 002660B;
+         * the ND-500 002147B to 002164B EX,MUL and EX,SUM). A host double has 53 bits
+         * against the 55 of D, and one rounding is not two. */
+        unsigned exc = 0;
+        uint64_t product = nd500_fx_mul(x_bits, y_bits, is_double, &exc);
+        uint64_t result_bits = nd500_fx_add(product, reg_bits, is_double, &exc);
+        nd500_write_float_reg(cpu, reg_num, result_bits, is_double);
+        nd500_float_status(cpu, fi->address, result_bits, exc, is_double);
         return;
     }
 

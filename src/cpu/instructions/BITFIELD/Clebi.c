@@ -168,6 +168,11 @@ void nd500_instr_Clebi(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (bit_number >= max_bit) {
         printf("[ERROR] CLEBI at PC=0x%08X: Bit number %u out of range for data type (max: %u)\n",
                fi->address, bit_number, max_bit - 1);
+        /* The operand is left alone, the status is that of the bit that was to be written:
+         * a 0, so Z is on and C, S and O are off (ND-500 001505B and 001507B with 005224B;
+         * the ND-5000 003346B). */
+        cpu->ST1 &= ~(ND500_FLAG_C | ND500_FLAG_S | ND500_FLAG_O);
+        cpu->ST1 |= ND500_FLAG_Z;
         raise_trap(cpu, TRAP_IOV, fi->address, 0);
         return;
     }
