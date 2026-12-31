@@ -37,9 +37,11 @@
  * Ported from (not authoritative): RetroCore/Emulated.HW/ND/CPU/ND500/Instructions/CALL/Retd.cs
  */
 void nd500_instr_Retd(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
-    (void)fi;  /* the dispatch signature passes it; RETD has no operands */
     /* Simply restore PC from L register */
-    cpu->PC = cpu->L;
+    /* L zero: there is no way back, the same as RET with a zero RETA - the calling domain
+     * or stack underflow (ND-500 000336B, 002551B, 002552B; ND-5000 004415B to 004417B). The
+     * manual names it for RET, RETK and IF K RET only; the microprogram decides. */
+    nd500_subroutine_return(cpu, fi, "RETD", cpu->B, cpu->L, cpu->L == 0);
 
     /* No stack frame to unwind */
     /* B register unchanged */

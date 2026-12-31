@@ -118,45 +118,17 @@ void nd500_instr_Retk(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * so a syscall that set K returns to the user via RETK. The caller's CED/CAD/P/B
      * are loaded from the OLD (=CED) domain's DIT call area, which the kernel's
      * _domain_call restored to the (execve-modified) user P/B. */
-    if ((prev_b == 0 || ret_addr == 0) && (cpu->CAD != cpu->CED) && (cpu->CAD != 0)) {
-        uint32_t old_base = cpu->DITBASE + (uint32_t)cpu->CED * 256u;
-        uint8_t  new_ced = nd500_bus_read8(cpu->machine, old_base + 128);   /* call_ce */
-        uint8_t  new_cad = nd500_bus_read8(cpu->machine, old_base + 129);   /* call_ca */
-        uint32_t new_p   = nd500_bus_read32(cpu->machine, old_base + 131);  /* call_p  */
-        uint32_t new_b   = nd500_bus_read32(cpu->machine, old_base + 135);  /* call_b  */
+    /* The return itself, to the caller or the calling domain, and the stack underflow are
+     * in nd500_subroutine_return: the same words serve RET and RETK. */
+    uint32_t from = cpu->CED;
+    nd500_subroutine_return(cpu, fi, "RETK", prev_b, ret_addr, prev_b == 0 || ret_addr == 0);
 
-        cpu->CED = new_ced;
-        cpu->CAD = new_cad;
-        cpu->PC  = new_p;
-        cpu->L   = new_p;
-        cpu->B   = new_b;
-        nd500_apply_domain_pia(cpu, new_ced);
-
-        /* Zeroize call_p/call_b in the old DIT so the domain may be called again. */
-        nd500_bus_write32(cpu->machine, old_base + 131, 0);
-        nd500_bus_write32(cpu->machine, old_base + 135, 0);
-
-        if (nd500_settings()->domdbg)
-            /* I1 carries the syscall error code on a K-set return (libc
-             * _syscall: "if k go cerror"; cerror stores W1 into _errno). */
-            printf("[DOMRETK] RETK@0x%08X: domain %u -> %u  P=0x%08X B=0x%08X CAD=%u (K set) errno(I1)=%u\n",
-                   fi->address, (unsigned)new_cad, new_ced, new_p, new_b, new_cad,
-                   cpu->I[0]);
-        return;
+    if (cpu->CED != from && nd500_settings()->domdbg) {
+        /* I1 carries the syscall error code on a K-set return (libc
+         * _syscall: "if k go cerror"; cerror stores W1 into _errno). */
+        printf("[DOMRETK] RETK@0x%08X: domain %u -> %u  P=0x%08X B=0x%08X CAD=%u (K set) errno(I1)=%u\n",
+               fi->address, (unsigned)from, cpu->CED, cpu->PC, cpu->B, cpu->CAD, cpu->I[0]);
     }
-
-    /* STEP 5: Check for STACK UNDERFLOW (after ruling out domain boundary) */
-    if (prev_b == 0) {
-        ND500X_TRAPLOG("[TRAP] RETK at PC=0x%08X: Stack underflow (PREVB=0, no domain to return to)\n",
-               fi->address);
-        trap_stack_underflow(cpu, fi->address);
-        return;
-    }
-
-    /* STEP 6: Normal return - restore stack frame */
-    cpu->PC = ret_addr;      /* Jump to return address (B.RETA -> P) */
-    cpu->L = ret_addr;       /* Update link register (B.RETA -> L) */
-    cpu->B = prev_b;         /* Restore previous stack frame (B.PREVB -> B) */
 
     /* K flag already set, all other flags unaffected */
 }

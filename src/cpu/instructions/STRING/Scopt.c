@@ -81,6 +81,15 @@ void nd500_instr_Scopt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     uint32_t index1 = cpu->I[0];  /* I1 */
     uint32_t index2 = cpu->I[1];  /* I2 */
 
+    /* A string whose pointer is outside counts as pad bytes, and DR is set; both outside
+     * is an exact match (14.13). */
+    bool outside1 = index1 >= desc1.element_count;
+    bool outside2 = index2 >= desc2.element_count;
+    if (!nd500_string_outside_goes_on(cpu, fi->address, outside1 || outside2,
+                                      outside1 && outside2, false)) {
+        return;
+    }
+
     bool strings_equal = true;
     bool string1_less = false;
 

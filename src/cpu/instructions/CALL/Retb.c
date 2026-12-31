@@ -116,6 +116,10 @@ void nd500_instr_Retb(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
+    /* RETB clears K first, before anything can trap (ND-500 000334B, ND-5000 000706B), so the
+     * trap handler sees it too. */
+    nd500_clear_flag(cpu, ND500_FLAG_K);
+
     /* STEP 1: Get current block address from B register */
     uint32_t block_addr = cpu->B;
 
@@ -142,13 +146,8 @@ void nd500_instr_Retb(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
 
 
-    /* STEP 4: Validate PREVB and RETA (check for stack underflow) */
-    if (prev_b == 0 && ret_addr == 0) {
-        /* Both zero - check if we should trap or switch domains */
-        ND500X_TRAPLOG("[TRAP] RETB at PC=0x%08X: Stack underflow (PREVB=0, RETA=0)\n", fi->address);
-        trap_stack_underflow(cpu, fi->address);
-        return;
-    }
+    /* STEP 4: PREVB and RETA are tested at the end, after the block is released (ND-500
+     * 002561B before 002543B, ND-5000 004365B before 004410B). */
 
     /* STEP 5: Free block back to heap using buddy system (if heap is initialized) */
     uint32_t heap_vars_addr = cpu->TOS;
@@ -164,9 +163,18 @@ void nd500_instr_Retb(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             /* Read current head of free list */
             uint32_t current_head = nd500_read_memory_32(cpu, freelist_addr);
 
+            /* A page fault on the heap variables or on the block: nothing is released, and
+             * the restart releases it. */
+            if (nd500_trap_occurred() || cpu->instr_aborted) {
+                return;
+            }
+
             /* Link block to head of free list */
             /* block.NEXT = old head */
             nd500_write_memory_32(cpu, block_addr, current_head);
+            if (nd500_trap_occurred() || cpu->instr_aborted) {
+                return;
+            }
 
             /* FLOG[log_size] = block */
             nd500_write_memory_32(cpu, freelist_addr, block_addr);
@@ -174,13 +182,13 @@ void nd500_instr_Retb(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
     /* Note: If TOS=0 (heap not initialized), we still perform the return but skip heap operations */
 
-    /* STEP 6: Restore CPU registers */
-    cpu->B = prev_b;         /* Restore previous stack frame (B.PREVB -> B) */
-    cpu->PC = ret_addr;      /* Jump to return address (B.RETA -> P) */
-    cpu->L = ret_addr;       /* Update link register (B.RETA -> L) */
+    if (nd500_trap_occurred() || cpu->instr_aborted) {
+        return;
+    }
 
-    /* STEP 7: Clear K flag (RETB clears, RETBK sets) */
-    nd500_clear_flag(cpu, ND500_FLAG_K);
+    /* STEP 6: the return itself, to the caller or the calling domain, and the stack
+     * underflow: the same words as RET (ND-500 002562B, ND-5000 004366B). */
+    nd500_subroutine_return(cpu, fi, "RETB", prev_b, ret_addr, prev_b == 0 || ret_addr == 0);
 
-    /* Data status bits are unaffected */
+    /* Data status bits: K as above, all others unaffected */
 }

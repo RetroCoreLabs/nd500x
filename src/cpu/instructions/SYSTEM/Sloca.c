@@ -94,10 +94,12 @@ void nd500_instr_Sloca(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* String operations use I1 as index register (like C# line 68) */
     uint32_t index = cpu->I[0];
 
-    /* ND-05.009.4 14.1 and 14.15: outside source K=0 Z=1, I1 unmodified, DR.
+    /* ND-05.009.4 14.1 and 14.15: outside source K=0, I1 unmodified, DR.
      * "Addressing a string of length zero will always be outside the string"
-     * (14.1), so the empty string is the same row. */
-    if (nd500_string_examine_outside(cpu, fi->address, index >= element_count, true, false)) {
+     * (14.1), so the empty string is the same row. The table in 14.15 says Z=1 here;
+     * both microprograms save the status of the constant 1, which has Z off (ND-500
+     * 004516B, ND-5000 010133B and 010153B), and the microprogram decides. */
+    if (nd500_string_examine_outside(cpu, fi->address, index >= element_count, false, false)) {
         return;
     }
 

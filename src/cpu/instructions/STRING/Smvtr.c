@@ -81,6 +81,34 @@ void nd500_instr_Smvtr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
+    /* 14.5: "Overlap is taken care of", so tr(S(I1)) is of the source as it was. When the
+     * destination begins inside the part of the source that is moved, move from the last
+     * byte down (ND-5000 007271B to 007303B; 14.1 OVERLAPPING STRINGS "if necessary, by
+     * operating on the string elements in the reverse order"). A page fault here leaves I1
+     * and I2, and the restart moves every byte again: the same open point as in Smove.c. */
+    uint32_t count = source_desc.element_count - src_index;
+    if (count > dest_desc.element_count - dest_index) {
+        count = dest_desc.element_count - dest_index;
+    }
+    uint32_t distance = (dest_desc.base_address + dest_index) -
+                        (source_desc.base_address + src_index);
+    if (distance != 0 && distance < count) {
+        for (uint32_t left = count; left > 0; left--) {
+            uint8_t element = nd500_read_memory_8(cpu,
+                source_desc.base_address + src_index + left - 1u);
+            uint8_t translated = nd500_read_memory_8(cpu, trans_table_addr + element);
+            if (nd500_trap_occurred() || cpu->instr_aborted) {
+                return;
+            }
+            nd500_write_memory_8(cpu, dest_desc.base_address + dest_index + left - 1u, translated);
+            if (nd500_trap_occurred() || cpu->instr_aborted) {
+                return;
+            }
+        }
+        src_index += count;
+        dest_index += count;
+    }
+
     /* Copy with translation until source empty or dest full */
     while (src_index < source_desc.element_count && dest_index < dest_desc.element_count) {
         /* Read source element */

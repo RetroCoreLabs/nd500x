@@ -1034,6 +1034,35 @@ bool nd500_string_outside_check(Nd500Cpu* cpu, uint32_t pc,
  * the caller returns with I1/I2 unmodified. */
 bool nd500_string_examine_outside(Nd500Cpu* cpu, uint32_t pc, bool outside, bool z, bool s);
 
+/**
+ * A pointer outside its string, for the string instructions that go on after it: SCOPA
+ * and SCOPT, where "an operand addressed outside the string is treated as consisting of
+ * pad bytes only" (14.12, 14.13), and SSPAR, which has nothing left to do (14.19). "In
+ * either case, a descriptor range trap condition arises". With the trap enabled the
+ * handler runs before anything is compared (ND-500 004363B, 004364B, 004624B).
+ * @param cpu     CPU state
+ * @param pc      Address of the instruction
+ * @param outside Whether a pointer is outside its string
+ * @param z       Z when the trap comes: SCOPA and SCOPT have it on when both are outside
+ * @param k       K when the trap comes
+ * @return true to go on, false when the trap handler has taken over
+ */
+bool nd500_string_outside_goes_on(Nd500Cpu* cpu, uint32_t pc, bool outside, bool z, bool k);
+
+/**
+ * The end of RET, RETK, IF K RET, RETB, RETBK and RETD (13.13): return to the calling
+ * domain, stack underflow, or the ordinary return.
+ * @param cpu      CPU state
+ * @param fi       The instruction
+ * @param name     Its name, for the diagnostics
+ * @param prev_b   New B (B.PREVB; RETD: B as it is)
+ * @param ret_addr New P and L (B.RETA; RETD: L)
+ * @param at_end   Whether there is no way back in this domain: B.PREVB or B.RETA is
+ *                 zero (RETD: L is zero)
+ */
+void nd500_subroutine_return(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, const char* name,
+                             uint32_t prev_b, uint32_t ret_addr, bool at_end);
+
 /* ============================================================================
  * FLOATING-POINT CONVERSION (ND-500 <-> IEEE 754 <-> Integer)
  * ============================================================================

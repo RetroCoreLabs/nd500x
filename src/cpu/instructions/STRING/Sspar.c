@@ -64,12 +64,24 @@ void nd500_instr_Sspar(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
-    if (mode > 3) {
-        trap_illegal_operand(cpu, fi->address);
-        return;
-    }
 
     uint32_t index = cpu->I[0];  /* I1 */
+    /* Outside the string there is no byte to set: K, DR and the end. The mode is looked at
+     * after this, so an illegal one does not matter here (ND-500 004622B to 004625B and
+     * 004634B, ND-5000 010270B to 010274B). */
+    if (!nd500_string_outside_goes_on(cpu, fi->address, index >= str_desc.element_count,
+                                      false, true)) {
+        return;
+    }
+    if (index < str_desc.element_count && mode > 3) {
+        /* "Any other value will cause an illegal operand value trap condition" (14.19):
+         * IOV, bit 16. K is on, as after every SSPAR. */
+        nd500_set_flag(cpu, ND500_FLAG_K);
+        nd500_clear_flag(cpu, ND500_FLAG_Z);
+        nd500_string_clear_unused_flags(cpu);
+        raise_trap(cpu, TRAP_IOV, fi->address, 0);
+        return;
+    }
     while (index < str_desc.element_count) {
         uint32_t addr = str_desc.base_address + index;
         uint8_t byte = nd500_read_memory_8(cpu, addr);

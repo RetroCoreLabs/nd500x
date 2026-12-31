@@ -577,8 +577,10 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     cpu->B = trap_frame_base;
     /* Step 5: TOS := B + operand2 (total trap handler stack demand) */
     cpu->TOS = trap_frame_base + stack_demand;
-    /* Step 6: L := B.SP (L points to first free location, same as B.SP) */
-    cpu->L = trap_frame_base + local_data_size;
+    /* Step 6: L := 0, the same as B.RETA. Figure 41 has "contents -> L" beside the zero in
+     * B.RETA, and one word writes both: ND-500 011703B, ND-5000 014053B. L used to be set
+     * to B.SP here, from reading the figure one row too low. */
+    cpu->L = 0;
 
     /* The trap context is now entirely in the guest-memory frame at THA, so the
      * emulator's single-level trap_saved_* fields are free to be reused. Release

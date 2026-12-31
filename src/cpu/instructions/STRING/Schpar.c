@@ -85,14 +85,6 @@ void nd500_instr_Schpar(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    /* Validate mode */
-    if (mode > 3) {
-        printf("[ERROR] SCHPAR at PC=0x%08X: Invalid mode %u (must be 0-3)\n",
-               fi->address, mode);
-        trap_illegal_operand(cpu, fi->address);
-        return;
-    }
-
     /* Load string descriptor */
     Nd500StringDescriptor string_desc;
     if (!nd500_load_string_descriptor(cpu, string_desc_addr, &string_desc)) {
@@ -111,6 +103,19 @@ void nd500_instr_Schpar(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * S is not named there; 14.1 DATA STATUS BITS leave it zero. */
     if (nd500_string_examine_outside(cpu, fi->address, index >= string_desc.element_count,
                                      false, false)) {
+        return;
+    }
+
+    /* The mode is looked at after the pointer (ND-500 004700B to 004702B, ND-5000 010343B
+     * to 010347B). "Any other value will cause an illegal operand value trap condition"
+     * (14.20): IOV, bit 16. */
+    if (mode > 3) {
+        ND500X_TRAPLOG("[TRAP] SCHPAR at PC=0x%08X: Invalid mode %u (must be 0-3)\n",
+               fi->address, mode);
+        nd500_clear_flag(cpu, ND500_FLAG_K);
+        nd500_clear_flag(cpu, ND500_FLAG_Z);
+        nd500_string_clear_unused_flags(cpu);
+        raise_trap(cpu, TRAP_IOV, fi->address, 0);
         return;
     }
 

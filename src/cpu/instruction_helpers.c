@@ -2433,6 +2433,205 @@ bool nd500_string_examine_outside(Nd500Cpu* cpu, uint32_t pc, bool outside, bool
     return true;
 }
 
+/* The end of every subroutine return, see instruction_helpers.h. Both microprograms have it
+ * once: ND-500 002543B to 002557B and 012615B to 012622B, ND-5000 RET_2 004410B on. */
+void nd500_subroutine_return(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, const char* name,
+                             uint32_t prev_b, uint32_t ret_addr, bool at_end)
+{
+    /* "each return from a stack subroutine" sets or resets STU (6.5.3.1). RET and the others
+     * have it reset before they run; IF K RET only does when it returns. */
+    cpu->ST1 &= ~(uint32_t)TRAP_STU;
+
+    /*
+     * CRITICAL: Domain boundary detection must happen BEFORE stack underflow check!
+     *
+     * From ND-500 Reference Manual Page 50:
+     * "Control reverts to the calling domain when either the return address,
+     *  the old base register, or both is zero when a return instruction is executed."
+     *
+     * "A return instruction with 0 in PREVB or RETA will only change domains
+     *  if there is a domain to return to. If CAD is unequal to CED and non-zero,
+     *  return is to the domain saved in the domain information table."
+     *
+     * CORRECT ORDER OF CHECKS:
+     * 1. Check if (PREVB==0 OR RETA==0) AND (CAD != CED) AND (CAD != 0)
+     *    -> This is a domain boundary, perform domain return
+     * 2. ELSE IF PREVB == 0 OR RETA == 0
+     *    -> This is stack underflow (no domain to return to)
+     * 3. ELSE
+     *    -> Normal return within same domain
+     *
+     * BUG FIX (2025-01-15):
+     * Previous implementation incorrectly checked stack underflow FIRST,
+     * causing valid cross-domain returns to trap with STU (Stack Underflow).
+     * The check order has been corrected to match ND-500 specification.
+     *
+     * Ported from (not authoritative): RetroCore/Emulated.HW/ND/CPU/ND500/Instructions/CALL/Ret.cs:72-105
+     */
+
+    /* Check for DOMAIN BOUNDARY first (before stack underflow) */
+    if (at_end && (cpu->CAD != cpu->CED) && (cpu->CAD != 0)) {
+        /*
+         * DOMAIN BOUNDARY DETECTED - perform a cross-domain return.
+         *
+         * ND-500 Reference Manual (ND-05.009.4) section 4.2.5.2:
+         *   "On return from a domain call, the registers CED, CAD, P and B are
+         *    loaded from the old domain information table."
+         *   "The memory management system will zeroize the return address and B
+         *    register value in the domain information table at a domain call
+         *    return to indicate that a call to the domain may be done."
+         *
+         * The "old" domain is the one we are returning FROM = the current CED.
+         * Its DIT entry lives at DITBASE + CED*256 (PCBSIZ). The domain-call
+         * save area (kernel struct pcb_call, verified against pcb.h and the
+         * manual's octal offsets) is:
+         *   call_ce (Calling Domain)            @ 128 (200B) 1 byte
+         *   call_ca (Alternative of caller)     @ 129 (201B) 1 byte
+         *   call_p  (P of caller)               @ 131 (203B) 4 bytes
+         *   call_b  (B of caller)               @ 135 (207B) 4 bytes
+         * DITBASE is a physical address, so use the physical bus accessors.
+         *
+         * TOS/THA/LL/HL loads from the NEW domain's DIT (also mandated by the
+         * manual) are intentionally deferred until proven necessary by a fault.
+         */
+        uint32_t old_base = cpu->DITBASE + (uint32_t)cpu->CED * 256u;
+        uint8_t  new_ced = nd500_bus_read8(cpu->machine, old_base + 128);
+        uint8_t  new_cad = nd500_bus_read8(cpu->machine, old_base + 129);
+        uint32_t new_p   = nd500_bus_read32(cpu->machine, old_base + 131);
+        uint32_t new_b   = nd500_bus_read32(cpu->machine, old_base + 135);
+
+        /* Diagnostic: a domain return whose saved P/B are ZERO means the DIT
+         * call area was never (re)filled - the RET was NOT the kernel's
+         * domain-call tail (locore 0x76E/0x76F) but some other frame whose
+         * prevb/reta happened to be 0. Jumping to user P=0/B=0 from there is
+         * catastrophic (crt0 runs with B=0). Log it loudly with the frame. */
+        if (new_p == 0 && new_b == 0) {
+            fprintf(stderr, "[DOMRET-BOGUS] %s@0x%08X CED=%u CAD=%u B=0x%08X prevb=0x%08X reta=0x%08X L=0x%08X -> call area EMPTY (P=0,B=0)\n",
+                    name, fi->address, cpu->CED, cpu->CAD, cpu->B, prev_b, ret_addr, cpu->L);
+            uint32_t fb = cpu->B;
+            for (int lvl = 0; lvl < 8 && fb; lvl++) {
+                uint32_t pb = nd500_read_memory_32(cpu, fb + 0);
+                uint32_t ra = nd500_read_memory_32(cpu, fb + 4);
+                fprintf(stderr, "[DOMRET-BOGUS]   frame L%d B=0x%08X prevb=0x%08X reta=0x%08X\n", lvl, fb, pb, ra);
+                if (pb == fb) break;
+                fb = pb;
+            }
+            { /* Which IMAGE is executing? Kernel text is loaded flat at
+               * physical 0..a_text; user text is demand-paged elsewhere. The
+               * physical address of the RET settles kernel-vs-user for good. */
+              uint32_t pa = nd500_mmu_translate(cpu, fi->address, 0, 1);
+              fprintf(stderr, "[DOMRET-BOGUS]   PC=0x%08X -> paddr=0x%08X byte=0x%02X (kernel text ends ~0x41A8C)\n",
+                      fi->address, pa, nd500_bus_read8(cpu->machine, pa));
+              nd500_dump_pc_ring("domret-bogus"); }
+        }
+
+        cpu->CED = new_ced;
+        cpu->CAD = new_cad;
+        cpu->PC  = new_p;
+        cpu->L   = new_p;
+        cpu->B   = new_b;
+
+        /* Privilege follows the domain being entered (e.g. /etc/init in domain 1
+         * runs non-privileged, pcb_pia=0), independent of the kernel's live PiA. */
+        nd500_apply_domain_pia(cpu, new_ced);
+
+        /* Zeroize return address (P) and B in the old DIT: marks the call as
+         * completed so the domain may be called again (manual 4.2.5.2). */
+        nd500_bus_write32(cpu->machine, old_base + 131, 0);
+        nd500_bus_write32(cpu->machine, old_base + 135, 0);
+
+        if (nd500_settings()->domdbg) {
+            printf("[DOMRET] %s@0x%08X: domain %u -> %u  P=0x%08X B=0x%08X CAD=%u\n",
+                   name, fi->address, new_cad /*caller alt was old CED path*/, new_ced,
+                   new_p, new_b, new_cad);
+        }
+        return;
+    }
+
+    /* One-shot DIT call-area dump at the /etc/init launch RET (PC=0x29).
+     * Verifies the real kernel DIT layout (256B/domain, call area at octal
+     * 200B=128) is visible at DITBASE + CED*256. Env-gated ND500X_DITDBG. */
+    if (nd500_settings()->ditdbg && fi->address == 0x29) {
+        uint32_t base = cpu->DITBASE + (uint32_t)cpu->CED * 256u;
+        printf("[DITDBG] PC=0x29 DITBASE=0x%08X CED=%u CAD=%u base=0x%08X\n",
+               cpu->DITBASE, cpu->CED, cpu->CAD, base);
+        printf("[DITDBG]   call_ce@128=%u call_ca@129=%u call_x@130=%u call_p@131=0x%08X call_b@135=0x%08X\n",
+               nd500_bus_read8(cpu->machine, base + 128),
+               nd500_bus_read8(cpu->machine, base + 129),
+               nd500_bus_read8(cpu->machine, base + 130),
+               nd500_bus_read32(cpu->machine, base + 131),
+               nd500_bus_read32(cpu->machine, base + 135));
+    }
+
+    /* Check for STACK UNDERFLOW (after ruling out domain boundary) */
+    if (at_end) {
+        /*
+         * Stack underflow detected.
+         *
+         * PREVB or RETA is zero AND we're not at a domain boundary (either CAD == CED,
+         * or CAD == 0, meaning no calling domain exists). This indicates we're
+         * trying to return past the outermost stack frame: "If B.PREVB or B.RETA is
+         * zero, ... a stack underflow trap condition occurs" (13.13).
+         *
+         * STU is an ignorable trap (Table 10). When it is not enabled only its status bit
+         * is set and the return below is done all the same, to address zero when RETA is
+         * zero (ND-500 012621B, 012622B, then 002550B or 002555B to 002557B; ND-5000
+         * 004422B to 004430B). This used to go on with the instruction after the RET.
+         */
+        ND500X_TRAPLOG("[TRAP] %s at PC=0x%08X: Stack underflow (PREVB=0x%08X RETA=0x%08X, no domain to return to)\n",
+               name, fi->address, prev_b, ret_addr);
+        int enabled = nd500_ignorable_trap_enabled(cpu, TRAP_STU);
+        trap_stack_underflow(cpu, fi->address);
+        if (enabled || nd500_trap_occurred() || cpu->instr_aborted) {
+            return;  /* the handler has taken over; B is still the frame with no way back */
+        }
+    }
+
+    /*
+     * NORMAL RETURN - Same domain, no domain switching
+     *
+     * This is the typical case: returning from a subroutine within
+     * the same domain. Restore the previous stack frame and jump
+     * to the return address.
+     */
+    cpu->PC = ret_addr;      /* Jump to return address (B.RETA -> P) */
+    cpu->L = ret_addr;       /* Update link register (B.RETA -> L) */
+    cpu->B = prev_b;         /* Restore previous stack frame (B.PREVB -> B) */
+
+    /* Stack frame automatically discarded (B now points to previous frame) */
+}
+
+/* Descriptor range of SCOPA, SCOPT and SSPAR, see instruction_helpers.h. */
+bool nd500_string_outside_goes_on(Nd500Cpu* cpu, uint32_t pc, bool outside, bool z, bool k)
+{
+    if (!outside)
+    {
+        return true;
+    }
+    nd500_string_clear_unused_flags(cpu);
+    if (z)
+    {
+        nd500_set_flag(cpu, ND500_FLAG_Z);
+    }
+    else
+    {
+        nd500_clear_flag(cpu, ND500_FLAG_Z);
+    }
+    if (k)
+    {
+        nd500_set_flag(cpu, ND500_FLAG_K);
+    }
+    else
+    {
+        nd500_clear_flag(cpu, ND500_FLAG_K);
+    }
+    /* An ignorable trap that is enabled does not set instr_aborted (see raise_trap), so
+     * the enable is asked for here, as in Init.c. */
+    int enabled = nd500_ignorable_trap_enabled(cpu, TRAP_DR);
+    trap_descriptor_range(cpu, pc);
+    return !(enabled || nd500_trap_occurred() || cpu->instr_aborted);
+}
+
 /* ============================================================================
  * FLOATING-POINT CONVERSION (ND-500 <-> IEEE 754 <-> Integer)
  * ============================================================================

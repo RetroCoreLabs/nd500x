@@ -169,7 +169,9 @@ int main(void)
     run_case("SCOTR source-2 outside", scotr, sizeof scotr, 4u, 0u, 4u, false, false);
     run_case("SSKIP outside source", sskip, sizeof sskip, 4u, 4u, 0u, true, false);
     run_case("SSKIP zero-length source", sskip, sizeof sskip, 0u, 0u, 0u, true, false);
-    run_case("SLOCA outside source", sloca, sizeof sloca, 4u, 4u, 0u, true, false);
+    /* The table in 14.15 says Z=1. Both microprograms save the status of the constant 1,
+     * so Z is off (ND-500 004516B, ND-5000 010133B, 010153B), and they decide. */
+    run_case("SLOCA outside source", sloca, sizeof sloca, 4u, 4u, 0u, false, false);
     run_case("SSCAN outside source", sscan, sizeof sscan, 4u, 4u, 0u, true, false);
     run_case("SSPAN outside source", sspan, sizeof sspan, 4u, 4u, 0u, false, false);
     run_case("SMATCH outside substring", smatch, sizeof smatch, 4u, 4u, 0u, true, false);

@@ -313,7 +313,7 @@ static const TrapCase CASES[] = {
 
   { "GETBI W: bit 32 out of range -> IOV", s_getbi_out_of_range, nd500_instr_Getbi,
     TRAP_IOV, TRAP_IOV | TRAP_IVO | ND500_FLAG_O,
-    TRAP_IOV, 3, 0xDEADu,   /* destination must be left untouched */
+    TRAP_IOV, 3, 0u,   /* the register gets 0 (ND-500 001463B, ND-5000 003132B); the manual names no result */
     "ND-05.009.4 6.5.3.1 names bit-field instructions as THE IOV example", 0, NULL },
 
   { "GETBI W: bit 3 in range, raises nothing", s_getbi_ok, nd500_instr_Getbi,
@@ -323,7 +323,8 @@ static const TrapCase CASES[] = {
 
   { "D WCONV: 1e18 out of word range -> O", s_wconv_double_clamp, nd500_instr_Wconv,
     ND500_FLAG_O, TRAP_O | TRAP_IVO | TRAP_IOV,
-    TRAP_O, 2, 0x7FFFFFFFu,
+    /* 10**18 = 0DE0B6B3A7640000H; 15.2 "by truncation of the most significant bits" */
+    TRAP_O, 2, 0xA7640000u,
     "ND-05.009.4 15.2; RetroCore's Wconv.cs raises it too", 0, NULL },
 
   { "AXI F: 0 ** -1 -> IOV", s_axi_zero_negative_power, nd500_instr_Axi,

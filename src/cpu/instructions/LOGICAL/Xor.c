@@ -23,7 +23,7 @@
  * Operands: 1 (value to XOR)
  *
  * Opcodes:
- *   0xFDF0-0xFDF3 (BI1 XOR through BI4 XOR) - Bit XOR
+ *   0xFDFC-0xFDFF (BI1 XOR through BI4 XOR) - Bit XOR
  *   0xFCA0-0xFCA3 (BY1 XOR through BY4 XOR) - Byte XOR
  *   0xFCA4-0xFCA7 (H1 XOR through H4 XOR) - Halfword XOR
  *   0x00A4-0x00A7 (W1 XOR through W4 XOR) - Word XOR

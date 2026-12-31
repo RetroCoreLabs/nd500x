@@ -27,7 +27,7 @@
  * If the K flag is clear, falls through to next instruction (no return).
  *
  * This instruction combines condition testing with return, allowing compact
- * error handling code. The K flag is cleared during the return (like RET).
+ * error handling code. The K flag stays set during the return (like RETK).
  *
  * Operand Structure:
  * - No operands (register-only operation)
@@ -36,17 +36,16 @@
  * 1. Test K flag
  * 2. If K == 0: Fall through to next instruction (no return)
  * 3. If K == 1: Perform RET operation:
- *    a. Clear K flag
- *    b. Read PREVB from B+0, RETA from B+4
- *    c. Check for stack underflow
- *    d. Restore B and jump to return address
+ *    a. Read PREVB from B+0, RETA from B+4
+ *    b. Check for the calling domain and stack underflow
+ *    c. Restore B and jump to return address
  *
  * Flag Behavior:
- * - K: Cleared if return occurs, unchanged if fall-through
+ * - K: Unchanged (13.13 "with the flag bit remaining set")
  * - Z, S, C, O: Unaffected
  *
  * Trap Conditions:
- * - Stack underflow (STU) if K==1 and PREVB==0
+ * - Stack underflow (STU) if K==1 and PREVB==0 or RETA==0
  * - Address trap fetch (ATF) if K==1 and return address invalid
  *
  * Typical Usage:
@@ -62,7 +61,7 @@
  * Notes:
  * - Equivalent to: IF K THEN RET
  * - More compact than separate IF K GO + RET sequence
- * - K flag is cleared during return (like RET, not RETK)
+ * - K flag stays set during return (like RETK, not RET)
  * - Useful for early returns on error conditions
  *
  * Related Instructions:
@@ -122,22 +121,7 @@ void nd500_instr_Ifkret(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
 
 
-    /* STEP 4: Check for domain boundary */
-    if ((prev_b == 0 || ret_addr == 0) && (cpu->CAD != cpu->CED) && (cpu->CAD != 0)) {
-        printf("[TODO] IFKRET at PC=0x%08X: Domain return not yet implemented\n", fi->address);
-        trap_stack_underflow(cpu, fi->address);
-        return;
-    }
-
-    /* STEP 5: Check for stack underflow */
-    if (prev_b == 0) {
-        ND500X_TRAPLOG("[TRAP] IFKRET at PC=0x%08X: Stack underflow (PREVB=0)\n", fi->address);
-        trap_stack_underflow(cpu, fi->address);
-        return;
-    }
-
-    /* STEP 6: Normal return - restore stack frame */
-    cpu->PC = ret_addr;
-    cpu->L = ret_addr;
-    cpu->B = prev_b;
+    /* STEP 4: the return itself, to the caller or the calling domain, and the stack
+     * underflow: the same words as RET (ND-500 002541B on, ND-5000 000705B on). */
+    nd500_subroutine_return(cpu, fi, "IF K RET", prev_b, ret_addr, prev_b == 0 || ret_addr == 0);
 }
