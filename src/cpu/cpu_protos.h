@@ -61,7 +61,8 @@ typedef struct Nd500OperandDecoded {
     uint8_t address_code;
     uint8_t has_alt_prefix;
     uint8_t has_desc_prefix;
-    uint8_t reg;
+    uint8_t illegal_prefix;      /* 1: ALT or DESC where 8.2.1 and 8.15 do not allow it (trap 34) */
+    uint8_t reg;                 /* with a DESC prefix 0-3, the index register of the descriptor */
     Nd500AddrMode mode;
     uint8_t data_len;
     uint8_t data[8];
@@ -539,6 +540,15 @@ typedef struct Nd500Cpu {
      * the instruction, which starts again from the status it had. */
     uint32_t replaced_status;
 
+    /* How many times the current instruction has counted each index register because of
+     * descriptor addressing (ND-05.009.4 8.15). When the instruction starts again after a
+     * trap the counts are taken back (nd500_take_back_descriptor_counts). */
+    uint8_t descriptor_counts[4];
+
+    /* 1 when the last operand with a DESC prefix was outside its array. JUMPG asks: it goes to
+     * the next instruction then (ND-05.009.4, JUMPG; ND-5000 003103B, 003110B). */
+    uint8_t descriptor_outside;
+
     /* 1 while nd500_execute_decoded runs the current instruction; 0 during
      * instruction fetch/decode. Lets raise_trap tell an instruction-FETCH
      * page fault (restart at the fetch address, since cur_instr_pc still
@@ -888,6 +898,9 @@ void trap_stack_overflow(Nd500Cpu* cpu, uint32_t pc);
 /* 1 when this ignorable trap is enabled (OTE or MTE), so raising it dispatches a
  * handler; 0 when raising it only sets its status bit. */
 int nd500_ignorable_trap_enabled(Nd500Cpu* cpu, uint64_t trapBit);
+
+/* Takes back what descriptor addressing has added to the index registers in this instruction. */
+void nd500_take_back_descriptor_counts(Nd500Cpu* cpu);
 void trap_stack_underflow(Nd500Cpu* cpu, uint32_t pc);
 void trap_breakpoint(Nd500Cpu* cpu, uint32_t pc);
 void trap_single_instruction(Nd500Cpu* cpu, uint32_t pc);

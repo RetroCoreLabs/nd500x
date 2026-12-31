@@ -1706,6 +1706,13 @@ int nd500_ignorable_trap_enabled(Nd500Cpu* cpu, uint64_t trapBit) {
     return (trapBit & (ote | mte) & TRAP_IGNORABLE_MASK) != 0;
 }
 
+void nd500_take_back_descriptor_counts(Nd500Cpu* cpu) {
+    for (unsigned i = 0; i < 4u; i++) {
+        cpu->I[i] -= cpu->descriptor_counts[i];
+        cpu->descriptor_counts[i] = 0;
+    }
+}
+
 /* ---- Trap trace (see cpu_protos.h for the line forms) --------------------
  * The file is opened at the first trap after the setting names it, and opened
  * again (truncated) when the setting changes to another path. Each line is
@@ -2029,6 +2036,7 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
         cpu->instr_aborted = 1;   /* dispatch or halt - the instruction aborts */
         cpu->ST1 |= cpu->replaced_status;   /* and has replaced no status bit */
         cpu->replaced_status = 0;
+        nd500_take_back_descriptor_counts(cpu);   /* nor counted an index register */
         /* ---- Mother-domain trap dispatch (manual 4.2.5.3 + ch.6 Fig.18) ----
          * When a trap in the current (child) domain is NOT own-handled there but a
          * mother domain has a handler, switch to the handling mother domain so its

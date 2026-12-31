@@ -451,6 +451,8 @@ int nd500_instr_operand_is_direct(uint16_t opcode, uint8_t operand_idx) {
 
 /* Forward declarations */
 static uint32_t compute_effective_address(Nd500Cpu* cpu, Nd500OperandDecoded* op, Nd500DataType dtype, int peek);
+static void address_operand(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi,
+                            Nd500OperandDecoded* op, uint8_t operand_idx, int peek);
 static uint32_t get_operand_value32(const Nd500OperandDecoded* op);
 static uint32_t get_short_embedded(const Nd500OperandDecoded* op);
 
@@ -471,12 +473,16 @@ static uint32_t get_short_embedded(const Nd500OperandDecoded* op);
  *   t SMOVN             <source>,<dest>,<m/r/W>                      2: W
  *   tn SFILLN           <dest/w/t/I2>,<m/r/W>                        1: W
  *   tn POLY             <x/r/t>,<m/s/BY>,<cm/r/t>,...                1: BY
- * H RIOM (count /r/W) recomputes its own address in Riom.c.
+ *   t BMOVE             <source/r/t>,<dest/w/t>,<m/r/W>              2: W
+ *   FREEB               <log size/r/BY>,<element/s/W>                0: BY
+ *   Wn GETB             <log size/r/BY>                              0: BY
+ *   H RIOM              <ND-100 addr/r/W>,<buffer/w/H>,<number/r/W>  0, 2: W
  */
 static Nd500DataType operand_data_type(uint16_t opcode, uint8_t operand_idx,
                                        Nd500DataType instruction_type) {
     if (operand_idx == 1) {
         if ((opcode >= 0xFCA8 && opcode <= 0xFCAA) ||      /* SHL */
+            (opcode >= 0xFCAB && opcode <= 0xFCAD) ||      /* SHA */
             (opcode >= 0xFCAE && opcode <= 0xFCB0) ||      /* SHR */
             (opcode >= 0xFCB4 && opcode <= 0xFCBB) ||      /* GETBI */
             (opcode >= 0xFDD0 && opcode <= 0xFDD3) ||      /* GETBI */
@@ -491,8 +497,18 @@ static Nd500DataType operand_data_type(uint16_t opcode, uint8_t operand_idx,
             return ND500_DTYPE_WORD;
         }
     }
+    if (operand_idx == 0) {
+        if (opcode == 0xFDB6 || (opcode >= 0xFE4C && opcode <= 0xFE4F)) {
+            return ND500_DTYPE_BYTE;                       /* FREEB, GETB */
+        }
+        if (opcode == 0xFE76) return ND500_DTYPE_WORD;     /* RIOM */
+    }
     if (operand_idx == 2) {
         if (opcode >= 0xFDE0 && opcode <= 0xFDF7) return ND500_DTYPE_BYTE;  /* GETBF, PUTBF */
+        if (opcode == 0xFD20 || (opcode >= 0xFE78 && opcode <= 0xFE7B)) {
+            return ND500_DTYPE_WORD;                       /* BMOVE */
+        }
+        if (opcode == 0xFE76) return ND500_DTYPE_WORD;     /* RIOM */
         if (opcode >= 0xFD76 && opcode <= 0xFD7B) return ND500_DTYPE_WORD;  /* SMOVN */
         return instruction_type;
     }
@@ -514,6 +530,61 @@ static Nd500DataType operand_data_type(uint16_t opcode, uint8_t operand_idx,
         default:
             return instruction_type;
     }
+}
+
+/* What an instruction does with an operand, as far as descriptor addressing asks. */
+typedef enum OperandUse {
+    OPERAND_DATA,           /* read, written or both: DESC counts the index register once */
+    OPERAND_ADDRESS,        /* only the address is wanted: "/aa/" in ND-05.009.4, no count */
+    OPERAND_DESCRIPTOR      /* itself the address of a descriptor: DESC is illegal (14.1, 17) */
+} OperandUse;
+
+/*
+ * The use of one operand, from the formats of ND-05.009.4. FREEB is the one that is not marked /aa/:
+ * "Write access to the <element> is required, but if <element> is addressed with a DESC prefix, the
+ * index register is not updated" (15.14).
+ */
+static OperandUse operand_use(uint16_t opcode, uint8_t operand_idx) {
+    if (opcode == 0xC3u || opcode == 0xB5u) {                    /* CALL, CALLG */
+        return (operand_idx >= 2u) ? OPERAND_ADDRESS : OPERAND_DATA;
+    }
+    if (opcode == 0xFDB6u) {                                     /* FREEB */
+        return (operand_idx == 1u) ? OPERAND_ADDRESS : OPERAND_DATA;
+    }
+    const char* name = nd500_instr_mnemonic(opcode);
+    if (name == NULL) return OPERAND_DATA;
+
+    static const char* const address_first[] = {"laddr", "rladdr", "bladdr", "chain", "phyladr"};
+    if (operand_idx == 0u) {
+        for (size_t i = 0; i < sizeof address_first / sizeof address_first[0]; i++) {
+            if (strcmp(name, address_first[i]) == 0) return OPERAND_ADDRESS;
+        }
+    }
+
+    /* The string and decimal instructions: how many operands are descriptors, and which operand
+     * is a translation table, "addressed directly, not via an implicit descriptor" (14.1). */
+    static const struct {
+        const char* name;
+        uint8_t     descriptors;
+        uint8_t     table;         /* 0: none */
+    } implicit[] = {
+        {"smove", 2, 0},  {"smvwh", 2, 0},  {"smvun", 2, 0},   {"smvtr", 2, 2},  {"smvtu", 2, 2},
+        {"smovn", 2, 0},  {"sfill", 1, 0},  {"sfilln", 1, 0},  {"scomp", 2, 0},  {"scotr", 2, 2},
+        {"scopa", 2, 0},  {"scopt", 2, 2},  {"sskip", 1, 0},   {"sloca", 1, 0},  {"sscan", 1, 2},
+        {"sspan", 1, 2},  {"smatch", 2, 0}, {"sspar", 1, 0},   {"schpar", 1, 0},
+        {"padd", 3, 0},   {"paddr", 3, 0},  {"psub", 3, 0},    {"psubr", 3, 0},  {"pmpy", 3, 0},
+        {"pmpyr", 3, 0},  {"pcomp", 2, 0},  {"pshift", 2, 0},  {"pshiftr", 2, 0},
+        {"ppack", 2, 0},  {"ppackr", 2, 0}, {"pupack", 2, 0},  {"pupackr", 2, 0},
+        {"pwconv", 1, 0}, {"wpconv", 1, 0},
+    };
+    for (size_t i = 0; i < sizeof implicit / sizeof implicit[0]; i++) {
+        if (strcmp(name, implicit[i].name) == 0) {
+            if (operand_idx < implicit[i].descriptors) return OPERAND_DESCRIPTOR;
+            if (implicit[i].table != 0u && operand_idx == implicit[i].table) return OPERAND_ADDRESS;
+            return OPERAND_DATA;
+        }
+    }
+    return OPERAND_DATA;
 }
 
 static Nd500AddrMode classify_mode(uint8_t addr_code) {
@@ -628,6 +699,9 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
     /* Always reset extra_operand_count - prevents stale operands from previous CALL/CALLG */
     if (m->cpu) {
         m->cpu->extra_operand_count = 0;
+        if (!peek) {
+            memset(m->cpu->descriptor_counts, 0, sizeof m->cpu->descriptor_counts);
+        }
     }
 
     /* Fetch opcode with MMU translation if CPU available */
@@ -706,16 +780,21 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
         _ac = decode_fetch8(m, *(cursor_ptr), peek, &peek_failed); \
         _op->has_alt_prefix = 0; \
         _op->has_desc_prefix = 0; \
-        while (_ac == 0xC8 || (_ac >= 0xF0 && _ac <= 0xF3)) { \
+        _op->illegal_prefix = 0; \
+        /* Legal are ALT, DESC and ALT(DESC()) (8.2.1). Anything after that is an operand \
+         * specifier that traps, and nothing more is read as a prefix. */ \
+        while (!_op->illegal_prefix && (_ac == 0xC8 || (_ac >= 0xF0 && _ac <= 0xF3))) { \
             if (*(byte_idx_ptr) < sizeof(out->bytes)) out->bytes[(*byte_idx_ptr)++] = _ac; \
+            if (_op->has_desc_prefix || (_ac == 0xC8 && _op->has_alt_prefix)) { \
+                _op->illegal_prefix = 1; \
+            } \
             if (_ac == 0xC8) { \
                 _op->has_alt_prefix = 1; \
-                (*(cursor_ptr)) += 1; \
             } else { \
                 _op->has_desc_prefix = 1; \
                 _op->reg = _ac & 0x03; \
-                (*(cursor_ptr)) += 1; \
             } \
+            (*(cursor_ptr)) += 1; \
             _ac = decode_fetch8(m, *(cursor_ptr), peek, &peek_failed); \
         } \
         _op->address_code = _ac; \
@@ -723,6 +802,11 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
         _op->mode = classify_mode(_ac); \
         if (!_op->has_desc_prefix && (_op->mode == ND500_ADDR_REGISTER || _op->mode == ND500_ADDR_PREINDEXED)) { \
             _op->reg = (_ac & 0x03) + 1; /* 0xD0-D3 -> registers 1-4 (I1-I4) */ \
+        } \
+        if ((_op->has_alt_prefix || _op->has_desc_prefix) && \
+            (_op->mode == ND500_ADDR_REGISTER || _op->mode == ND500_ADDR_CONSTANT || \
+             _op->mode == ND500_ADDR_CONSTANT_SHORT)) { \
+            _op->illegal_prefix = 1; /* "All address codes except constant and register" */ \
         } \
         (*(cursor_ptr)) += 1; \
         if (_op->mode == ND500_ADDR_CONSTANT_SHORT || \
@@ -751,6 +835,7 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
         Nd500OperandDecoded *_op = (op_ptr); \
         _op->has_alt_prefix = 0; \
         _op->has_desc_prefix = 0; \
+        _op->illegal_prefix = 0; \
         _op->address_code = 0xFE + (op_idx); /* Special marker for direct operands */ \
         _op->mode = ND500_ADDR_CONSTANT; \
         _op->reg = 0; \
@@ -865,14 +950,21 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
     /* Must be done AFTER all operands are decoded and requires CPU register state */
     /* data_type is used for post-index scaling in PI modes */
     if (m->cpu) {
+        /* An operand is finished before the next one: its descriptor may count an index register
+         * that the next one uses. After a trap no further operand is looked at. */
+        uint8_t fixed_count = is_var_op_instr ? 2u : out->operand_count;
         for (uint8_t i = 0; i < out->operand_count; ++i) {
-            out->operands[i].effective_address = compute_effective_address(
-                m->cpu, &out->operands[i], operand_data_type(opcode, i, out->data_type), peek);
+            if (!peek && m->cpu->instr_aborted) break;
+            if (!peek && i >= fixed_count) break;          /* those are the extra operands below */
+            address_operand(m->cpu, out, &out->operands[i], i, peek);
         }
         /* Compute effective addresses for extra operands (CALL/CALLG/POLY arguments) */
         for (uint16_t i = 0; i < m->cpu->extra_operand_count && i < ND500_MAX_OPERANDS; ++i) {
-            m->cpu->extra_operands[i].effective_address =
-                compute_effective_address(m->cpu, &m->cpu->extra_operands[i], out->data_type, peek);
+            if (!peek && m->cpu->instr_aborted) break;
+            address_operand(m->cpu, out, &m->cpu->extra_operands[i], 2, peek);
+            if (!peek && i + 2u < out->operand_count) {
+                out->operands[i + 2u] = m->cpu->extra_operands[i];
+            }
         }
     } else {
         /* No CPU linked yet - zero the addresses */
@@ -905,6 +997,69 @@ static uint32_t get_operand_value32(const Nd500OperandDecoded* op) {
 
 static uint32_t get_short_embedded(const Nd500OperandDecoded* op) {
     return (uint32_t)(op->address_code & 0x3F);
+}
+
+/*
+ * One word of data in the current domain that the addressing needs: an indirect address or a word
+ * of a descriptor. Neither follows an ALT prefix (ND-05.009.4 8.14, 8.2.1).
+ */
+static uint32_t read_data_word(Nd500Cpu* cpu, uint32_t address, int peek) {
+    if (!peek) {
+        return mmu_read32(cpu, address, 0, 0); /* is_write=0, is_instruction=0 */
+    }
+    /* A listing: the DATA table of the running domain, trap-free (see
+     * decode_fetch8). A pointer that is not mapped gives no address,
+     * which every listing already shows as "none" (0). */
+    if (mmu_span_crosses(cpu, address, 4)) {
+        /* The pointer lies in two pages: each byte has its own frame. */
+        uint32_t pointer = 0;
+        for (uint32_t i = 0; i < 4; i++) {
+            uint32_t pa = nd500_mmu_peek_space(cpu, address + i, (uint8_t)cpu->CED, 0);
+            if (pa == 0xFFFFFFFFu) return 0;
+            pointer = (pointer << 8) | (uint32_t)nd500_bus_read8(cpu->machine, pa);
+        }
+        return pointer;
+    }
+    uint32_t paddr = address;
+    if (cpu->machine->mmu_enabled) {
+        paddr = nd500_mmu_peek_space(cpu, address, (uint8_t)cpu->CED, 0);
+    }
+    return (paddr == 0xFFFFFFFFu) ? 0u : nd500_bus_read32(cpu->machine, paddr);
+}
+
+/*
+ * Adds an index register to an address, in elements of the data type (8.2.2). For a bit it also
+ * gives the bit number in the byte.
+ */
+static uint32_t add_post_index(uint32_t address, int32_t index_value, Nd500DataType dtype,
+                               uint8_t* bit_position) {
+    /* Determine scale factor based on data type */
+    int scale;
+    switch (dtype) {
+        case ND500_DTYPE_BIT: {
+            /* BIT addressing: index is bit offset, not byte offset
+             * Per ND-500 Reference Manual page 133-134:
+             * "Post indexing always counts the data elements from the left"
+             * bn = 7 - REM(index/8) = 7 - (index % 8)
+             *
+             * Effective address = base + (bit_index / 8)
+             * Bit position = 7 - (bit_index % 8), counting from MSB
+             */
+            *bit_position = 7 - (uint8_t)(index_value & 0x07);  /* bit position, counted from left */
+            address = (uint32_t)((int32_t)address + (index_value >> 3));  /* byte offset = bit_index / 8 */
+            return address;  /* Early return - no additional scaling */
+        }
+        case ND500_DTYPE_BYTE:       scale = 1; break;
+        case ND500_DTYPE_HALFWORD:   scale = 2; break;
+        case ND500_DTYPE_WORD:       scale = 4; break;
+        /* F is a 4-byte data element, and "post indexing always counts
+         * the data elements" (ND-500 Reference Manual, quoted above). */
+        case ND500_DTYPE_FLOAT:      scale = 4; break;
+        case ND500_DTYPE_DOUBLEWORD: scale = 8; break;
+        default:                     scale = 1; break;
+    }
+
+    return (uint32_t)((int32_t)address + scale * index_value);
 }
 
 /**
@@ -991,12 +1146,9 @@ static uint32_t compute_effective_address(Nd500Cpu* cpu, Nd500OperandDecoded* op
 
         case ND500_ADDR_PREINDEXED:
             /* Pre-indexed - I[n] + displacement (unsigned) */
-            /* op->reg is 1-4, cpu->I[] is 0-indexed (I[0]=I1, I[1]=I2, etc.) */
-            if (op->reg >= 1 && op->reg <= 4) {
-                address = cpu->I[op->reg - 1] + displacement;
-            } else {
-                address = displacement;
-            }
+            /* The register is in the address code itself: with a DESC prefix op->reg is the
+             * index register of the descriptor. */
+            address = cpu->I[op->address_code & 0x03] + displacement;
             break;
 
         case ND500_ADDR_CONSTANT:
@@ -1015,29 +1167,7 @@ static uint32_t compute_effective_address(Nd500Cpu* cpu, Nd500OperandDecoded* op
         case ND500_ADDR_LOCAL_IND:
         case ND500_ADDR_LOCAL_IND_PI:
             /* Indirect - read 32-bit pointer from address (DATA access, not instruction) */
-            if (!peek) {
-                address = mmu_read32(cpu, address, 0, 0); /* is_write=0, is_instruction=0 */
-            } else {
-                /* A listing: the DATA table of the running domain, trap-free (see
-                 * decode_fetch8). A pointer that is not mapped gives no address,
-                 * which every listing already shows as "none" (0). */
-                if (mmu_span_crosses(cpu, address, 4)) {
-                    /* The pointer lies in two pages: each byte has its own frame. */
-                    uint32_t pointer = 0;
-                    for (uint32_t i = 0; i < 4; i++) {
-                        uint32_t pa = nd500_mmu_peek_space(cpu, address + i, (uint8_t)cpu->CED, 0);
-                        if (pa == 0xFFFFFFFFu) { pointer = 0; break; }
-                        pointer = (pointer << 8) | (uint32_t)nd500_bus_read8(cpu->machine, pa);
-                    }
-                    address = pointer;
-                    break;
-                }
-                uint32_t paddr = address;
-                if (cpu->machine->mmu_enabled) {
-                    paddr = nd500_mmu_peek_space(cpu, address, (uint8_t)cpu->CED, 0);
-                }
-                address = (paddr == 0xFFFFFFFFu) ? 0u : nd500_bus_read32(cpu->machine, paddr);
-            }
+            address = read_data_word(cpu, address, peek);
             break;
         default:
             break;
@@ -1056,33 +1186,7 @@ static uint32_t compute_effective_address(Nd500Cpu* cpu, Nd500OperandDecoded* op
             uint8_t pi_reg = op->address_code & 0x03;
             int32_t index_value = (int32_t)cpu->I[pi_reg];
 
-            /* Determine scale factor based on data type */
-            int scale;
-            switch (dtype) {
-                case ND500_DTYPE_BIT: {
-                    /* BIT addressing: index is bit offset, not byte offset
-                     * Per ND-500 Reference Manual page 133-134:
-                     * "Post indexing always counts the data elements from the left"
-                     * bn = 7 - REM(index/8) = 7 - (index % 8)
-                     *
-                     * Effective address = base + (bit_index / 8)
-                     * Bit position = 7 - (bit_index % 8), counting from MSB
-                     */
-                    op->bit_position = 7 - (uint8_t)(index_value & 0x07);  /* bit position, counted from left */
-                    address = (uint32_t)((int32_t)address + (index_value >> 3));  /* byte offset = bit_index / 8 */
-                    return address;  /* Early return - no additional scaling */
-                }
-                case ND500_DTYPE_BYTE:       scale = 1; break;
-                case ND500_DTYPE_HALFWORD:   scale = 2; break;
-                case ND500_DTYPE_WORD:       scale = 4; break;
-                /* F is a 4-byte data element, and "post indexing always counts
-                 * the data elements" (ND-500 Reference Manual, quoted above). */
-                case ND500_DTYPE_FLOAT:      scale = 4; break;
-                case ND500_DTYPE_DOUBLEWORD: scale = 8; break;
-                default:                     scale = 1; break;
-            }
-
-            address = (uint32_t)((int32_t)address + scale * index_value);
+            address = add_post_index(address, index_value, dtype, &op->bit_position);
             break;
         }
         default:
@@ -1090,6 +1194,86 @@ static uint32_t compute_effective_address(Nd500Cpu* cpu, Nd500OperandDecoded* op
     }
 
     return address;
+}
+
+/*
+ * DESC(<operand>)(Rn), ND-05.009.4 8.15: the element Rn of the array that the descriptor at
+ * descriptor_address describes. The first word of a descriptor is the number of elements, the second
+ * the address of element 0.
+ *
+ *  - The last element sets K, and so does an access outside the array. K is never reset here
+ *    ("may set but never clear the K flag", 6.5.1).
+ *  - Outside the array the descriptor range bit is set, inside it is reset. Without the trap the
+ *    access is carried out. With it the instruction is not: the handler gets the index registers as
+ *    they were before it (CONT-STORE-10611 565B-616B and the trap entry 627B).
+ *  - The index is unsigned for the check, so a negative one is outside.
+ *  - A data access counts the register, once also for an operand that is read and written.
+ */
+static uint32_t descriptor_element(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi,
+                                   Nd500OperandDecoded* op, uint32_t descriptor_address,
+                                   Nd500DataType dtype, OperandUse use, int peek) {
+    uint32_t length = read_data_word(cpu, descriptor_address, peek);
+    if (!peek && cpu->instr_aborted) return 0;
+    uint32_t start = read_data_word(cpu, descriptor_address + 4u, peek);
+    if (!peek && cpu->instr_aborted) return 0;
+
+    uint32_t index = cpu->I[op->reg];
+    uint32_t address = add_post_index(start, (int32_t)index, dtype, &op->bit_position);
+    if (peek) return address;
+
+    uint8_t outside = (index >= length) ? 1u : 0u;
+    cpu->descriptor_outside = outside;
+    if (outside || index + 1u == length) {
+        cpu->ST1 |= ND500_FLAG_K;
+    }
+    cpu->ST1 &= ~(uint32_t)TRAP_DR;
+    if (outside) {
+        if (nd500_ignorable_trap_enabled(cpu, TRAP_DR)) {
+            nd500_take_back_descriptor_counts(cpu);
+            trap_descriptor_range(cpu, fi->address);
+            cpu->instr_aborted = 1;
+            return 0;
+        }
+        cpu->ST1 |= (uint32_t)TRAP_DR;
+    }
+    if (use == OPERAND_DATA) {
+        cpu->I[op->reg] = index + 1u;
+        cpu->descriptor_counts[op->reg]++;
+    }
+    return address;
+}
+
+/* The effective address of one operand, with its prefixes. */
+static void address_operand(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi,
+                            Nd500OperandDecoded* op, uint8_t operand_idx, int peek) {
+    Nd500DataType dtype = operand_data_type(fi->opcode, operand_idx, fi->data_type);
+
+    if (!op->has_desc_prefix) {
+        if (op->illegal_prefix && !peek) {
+            trap_illegal_operand(cpu, fi->address);
+            return;
+        }
+        /* The operand of a string or decimal instruction is a descriptor, and the factor of a
+         * post-index is then 8 (8.2.2: "8 (descriptor)"). */
+        if (op->mode == ND500_ADDR_LOCAL_PI || op->mode == ND500_ADDR_LOCAL_IND_PI ||
+            op->mode == ND500_ADDR_ABSOLUTE_PI) {
+            if (operand_use(fi->opcode, operand_idx) == OPERAND_DESCRIPTOR) {
+                dtype = ND500_DTYPE_DOUBLEWORD;
+            }
+        }
+        op->effective_address = compute_effective_address(cpu, op, dtype, peek);
+        return;
+    }
+
+    OperandUse use = operand_use(fi->opcode, operand_idx);
+    if ((op->illegal_prefix || use == OPERAND_DESCRIPTOR) && !peek) {
+        trap_illegal_operand(cpu, fi->address);
+        return;
+    }
+    /* The operand inside DESC() may be post-indexed, in an array of descriptors of 8 bytes. */
+    uint32_t descriptor_address = compute_effective_address(cpu, op, ND500_DTYPE_DOUBLEWORD, peek);
+    if (!peek && cpu->instr_aborted) return;
+    op->effective_address = descriptor_element(cpu, fi, op, descriptor_address, dtype, use, peek);
 }
 
 uint32_t read_operand_w(Nd500Cpu* cpu, const Nd500OperandDecoded* op) {
@@ -1220,6 +1404,8 @@ void nd500_execute_decoded(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Call the instruction implementation */
     func(cpu, fi);
     cpu->replaced_status = 0;
+    /* A trap from here on belongs to a finished instruction and takes no count back. */
+    memset(cpu->descriptor_counts, 0, sizeof cpu->descriptor_counts);
 }
 
 
@@ -1255,6 +1441,9 @@ void nd500_execute_decoded(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 uint32_t nd500_operand_ea_at_dtype(Nd500Cpu* cpu, const Nd500OperandDecoded* op,
                                    Nd500DataType dtype) {
     if (!cpu || !op) { return 0; }
+    /* The decoder has already used the operand's own type, and a second look at a descriptor would
+     * count its index register again. */
+    if (op->has_desc_prefix) { return op->effective_address; }
     /* compute_effective_address takes a non-const operand because the PI modes it
      * serves may update a register; the caller's copy is left alone by working on a
      * local. */

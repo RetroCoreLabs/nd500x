@@ -576,6 +576,12 @@ add_executable(test_trap_conformance
 )
 target_link_libraries(test_trap_conformance PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
 
+# DESC(<operand>)(Rn): element, count of the index register, K, bit 25 and its trap.
+add_executable(test_descriptor_operands
+    test_descriptor_operands.c
+)
+target_link_libraries(test_descriptor_operands PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
 
 # Interactive-terminal smoke test: runs the real nd500x --debug binary on a
 # pty (readline and termios behave differently on a pipe, so only a pty can
@@ -763,6 +769,7 @@ add_test(NAME ndbus_station COMMAND test_ndbus_station)
 set_tests_properties(ndbus_station PROPERTIES FAIL_REGULAR_EXPRESSION "FAIL")
 add_test(NAME solo_traps COMMAND test_solo_traps)
 add_test(NAME trap_conformance COMMAND test_trap_conformance)
+add_test(NAME descriptor_operands COMMAND test_descriptor_operands)
 
 if(TARGET dap_objects)
     add_test(NAME dap_adapter COMMAND test_dap_adapter)

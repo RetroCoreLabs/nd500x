@@ -163,6 +163,12 @@ void nd500_instr_Jumpg(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
+    /* The ALT prefix is not allowed here (ND-5000 003112B: COND,IRALT to ILL_OP_SPEC). */
+    if (fi->operands[0].has_alt_prefix) {
+        trap_illegal_operand(cpu, fi->address);
+        return;
+    }
+
     // Read absolute target address (always word-sized)
     uint64_t address_raw = nd500_read_operand_value(cpu, &fi->operands[0], ND500_DTYPE_WORD);
     /* A faulting operand read must abort the instruction: commit nothing,
@@ -173,6 +179,12 @@ void nd500_instr_Jumpg(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
     uint32_t target_address = (uint32_t)(address_raw & 0xFFFFFFFF);
+
+    /* Outside a jump table in a descriptor: "the next instruction to be executed is the one
+     * following the JUMPG instruction" (ND-05.009.4, JUMPG). P is there already. */
+    if (fi->operands[0].has_desc_prefix && cpu->descriptor_outside) {
+        return;
+    }
 
     /* The target lives in DATA memory, so this read can page-fault. raise_trap
      * dispatches the fault synchronously: it installs the handler PC and clears
