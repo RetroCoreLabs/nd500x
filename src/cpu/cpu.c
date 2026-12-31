@@ -2027,6 +2027,8 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
     /* Check if this is a non-ignorable/fatal trap (bits 30-31, 32+) */
     if (trapBit & TRAP_NONIGNORABLE_MASK) {
         cpu->instr_aborted = 1;   /* dispatch or halt - the instruction aborts */
+        cpu->ST1 |= cpu->replaced_status;   /* and has replaced no status bit */
+        cpu->replaced_status = 0;
         /* ---- Mother-domain trap dispatch (manual 4.2.5.3 + ch.6 Fig.18) ----
          * When a trap in the current (child) domain is NOT own-handled there but a
          * mother domain has a handler, switch to the handling mother domain so its

@@ -167,6 +167,12 @@ void nd500_instr_IfStackGo(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     // Test if specified bit in status register (ST1) is NOT set
     bool bit_is_set = !outside && (cpu->ST1 & (1U << bit_number)) != 0;
 
+    // A number inside the range resets IOV, after the bit is read: bit 16 is IOV itself
+    // (ND-500 002235B reads S1, 002232B is the ANDCB of BM#20; ND-5000 003644B).
+    if (!outside) {
+        cpu->ST1 &= ~(uint32_t)TRAP_IOV;
+    }
+
     if (!bit_is_set) {
         // Read displacement value and sign-extend based on data type
         uint64_t value = nd500_read_operand_value(cpu, &fi->operands[1], fi->data_type);

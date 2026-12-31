@@ -115,6 +115,22 @@ if(CJSON_TEST_FOUND)
 
     message(STATUS "Building test_conformance with cJSON support")
 
+    # Status bits an instruction may not leave on, over the same corpus file.
+    add_executable(test_status_replaced
+        test_status_replaced.c
+        conformance_corpus.c
+    )
+    target_link_libraries(test_status_replaced PRIVATE
+        nd500_machine
+        nd500_cpu
+        nd500_debugger
+        nd500_ndlib
+        ${CJSON_TEST_LIBRARIES}
+    )
+    target_include_directories(test_status_replaced PRIVATE
+        ${CJSON_TEST_INCLUDE_DIRS}
+    )
+
     # Coverage ratchet over the same corpus file (see the header of
     # test_corpus_coverage.c for what it measures and how to move a baseline).
     add_executable(test_corpus_coverage
@@ -742,6 +758,7 @@ if(CJSON_TEST_FOUND)
     add_test(NAME conformance COMMAND test_conformance --continue)
     set_tests_properties(conformance PROPERTIES TIMEOUT 600)
     add_test(NAME corpus_coverage COMMAND test_corpus_coverage)
+    add_test(NAME status_replaced COMMAND test_status_replaced)
 endif()
 
 # DOM integration smoke test: load and run a real 1990 SINTRAN-linked binary

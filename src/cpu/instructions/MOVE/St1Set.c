@@ -27,15 +27,16 @@
  * Operation: <source> -> regs.ST.ST1
  *
  * Description:
- *   Reads the source operand as a word (32-bit) and loads it MASKED (AND 0o7773777740)
- *   into the ST1 status word, PRESERVING the live condition flags Z/C/S/O (no ST,SAVA in the
- *   LOAST1/LOAD_ST1 microcode path - the flags are left unchanged, exactly like st1=:).
+ *   Reads the source operand as a word (32-bit) and loads the bits a program may set into
+ *   ST1. ND-05.009.4, 16.7: "The instruction ST1:= will load the data status bits from the
+ *   operand. Setting status bits that are modified after each instruction is legal but
+ *   meaningless, as they will be cleared before the next instruction."
  *
  *   The ST1 register contains CPU status flags including Z (zero), S (sign),
  *   C (carry), and O (overflow) flags. This instruction allows programs to
  *   restore a previously saved processor status.
  *
- * Flags: NONE changed - st1:= leaves the condition flags unchanged (no ST,SAVA, per B30)
+ * Flags: Z C S K O IVO DZ FU FO BO IOV and the other trap bits come from the operand
  *
  * Trap conditions:
  *   - Addressing traps
@@ -51,18 +52,6 @@ void nd500_instr_St1Set(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    // st1:= LOADS the ST1 status word (masked) but does NOT latch the live macro condition
-    // flags Z/C/S/O - they are left UNCHANGED, exactly like the store st1=:.
-    //
-    // Verified against the REAL B30 microcode: the whole LOAST1 path
-    //   LOAST1 @001012 (READ ADACT -> SC5), @001013 (save old status -> SC6),
-    //   LOAD_ST1 @012052 : SC5 = value AND 0o7773777740 (= 0x3FEFFFE0, mask off protected bits
-    //     0-4 Reserved0/PIA/PD/IR/PSD and bit17 SIT),
-    //   @012053..@012070 : merge SC5 with the old status (SC6) + IDU status, committing via
-    //     ST,LOAD @012062 (internal AluSts) and D,IDU,STS.
-    // There is NO ST,SAVA / ST,SAVC anywhere in that path (the next instruction LOATE1 @001014
-    // has ST,SAVA - st1:= deliberately does not), so the macro-visible Z/C/S/O are untouched.
-    // The old code recomputed Z/S from value-as-a-number, which was wrong twice over.
     uint32_t value = nd500_read_operand_word(cpu, &fi->operands[0]);
     /* A faulting operand read must abort the instruction: commit nothing,
      * and raise no second trap on top of the fault the kernel is already
@@ -71,7 +60,24 @@ void nd500_instr_St1Set(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
-    const uint32_t COND_FLAGS = ND500_FLAG_Z | ND500_FLAG_C | ND500_FLAG_S | ND500_FLAG_O;
-    uint32_t old_flags = cpu->ST1 & COND_FLAGS;                     // preserve the live condition flags
-    cpu->ST1 = ((value & 0x3FEFFFE0u) & ~COND_FLAGS) | old_flags;   // load masked word, keep Z/C/S/O
+
+    // ND-500 microprogram, CONT-STORE-10611 (ND-5000, MICRO-5800-B30, in brackets):
+    //   002651B  operand AND 7771777740B: bits 5-18 and 21-29 (012052B: 7773777740B). Bits
+    //            17-19 and 21 are not loaded here: every instruction sets or resets
+    //            them (6.5.2, 6.5.3.1 ATF), so the next one would clear them
+    //   002652B  DR, STO and STU (3200000000B) leave the operand when their trap is
+    //            enabled, so that loading the bit does not trap
+    //   002655B  the old status AND 30000000022B keeps PIA, PSD, DT and DE (012071B)
+    // ST1:= writes Z, C, S and O too: ST,LOAD (012062B) loads the status of the ALU. An
+    // earlier version left the four alone, because ST,LOAD was not known to do that.
+    const uint32_t loaded_bits = 0x3FC1FFE0u;
+    const uint32_t kept_bits = ND500_FLAG_PIA | ND500_FLAG_PSD | (uint32_t)TRAP_DT | (uint32_t)TRAP_DE;
+    const uint64_t while_disabled[] = {TRAP_DR, TRAP_STO, TRAP_STU};
+    uint32_t loaded = value & loaded_bits;
+    for (size_t i = 0; i < sizeof while_disabled / sizeof while_disabled[0]; i++) {
+        if (nd500_ignorable_trap_enabled(cpu, while_disabled[i])) {
+            loaded &= ~(uint32_t)while_disabled[i];
+        }
+    }
+    cpu->ST1 = (cpu->ST1 & kept_bits) | loaded;
 }

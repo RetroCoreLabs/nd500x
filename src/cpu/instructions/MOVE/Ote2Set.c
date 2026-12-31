@@ -60,28 +60,9 @@ void nd500_instr_Ote2Set(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    /* TEMM gating (manual OTE load, ref line 10253): a bit in OTE may only be
-     * modified if the corresponding TEMM2 bit is set. Attempting to change a
-     * non-modifiable bit causes an illegal operand value trap; OTE2 is left
-     * unchanged. */
-    uint32_t changed = value ^ cpu->OTE2;
-    if (!nd500_temm_allows_change(changed, cpu->TEMM2)) {
-        raise_trap(cpu, TRAP_IOV, fi->address, 0);
-        return;
-    }
-
-    cpu->OTE2 = value;
-
-    // Set Z and S flags based on the value
-    if (value == 0) {
-        cpu->ST1 |= ND500_FLAG_Z;
-    } else {
-        cpu->ST1 &= ~ND500_FLAG_Z;
-    }
-
-    if ((value & 0x80000000) != 0) {
-        cpu->ST1 |= ND500_FLAG_S;
-    } else {
-        cpu->ST1 &= ~ND500_FLAG_S;
-    }
+    /* A value that changes a protected bit is refused with an illegal operand value trap;
+     * Z and S are then those of the register that stayed (nd500_load_own_trap_enable). */
+    uint32_t status_of = nd500_temm_allows_change(value ^ cpu->OTE2, cpu->TEMM2) ? value : cpu->OTE2;
+    nd500_set_flags_zs(cpu, status_of, ND500_DTYPE_WORD);
+    (void)nd500_load_own_trap_enable(cpu, fi->address, 2, value);
 }

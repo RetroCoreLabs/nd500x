@@ -235,6 +235,20 @@ uint32_t nd500_read_operand_word(Nd500Cpu* cpu, const Nd500OperandDecoded* opera
 bool nd500_temm_allows_change(uint32_t changed_bits, uint32_t temm);
 
 /**
+ * Load a new value into OTE1 or OTE2, for OTE1:=, OTE2:=, SETE and CLTE.
+ *
+ * A bit that TEMM protects makes the value illegal: the register stays and IOV is
+ * raised. An accepted OTE1 resets BPT, DR, STO and STU where it enables their traps,
+ * so that a condition from before the trap was enabled is not taken now.
+ * @param cpu   CPU state
+ * @param pc    Address of the instruction, for the trap
+ * @param half  1 for OTE1, 2 for OTE2
+ * @param value The new value
+ * @return The value that decides Z and S: the new one, or the register when it stays
+ */
+uint32_t nd500_load_own_trap_enable(Nd500Cpu* cpu, uint32_t pc, int half, uint32_t value);
+
+/**
  * Read doubleword (64-bit) from operand
  * @param cpu CPU state
  * @param operand Decoded operand

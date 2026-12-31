@@ -534,6 +534,11 @@ typedef struct Nd500Cpu {
      * already 0 back in the instruction - this flag is the reliable signal.) */
     uint32_t instr_aborted;
 
+    /* The ST1 bits that were on when the current instruction started and that it
+     * replaces (nd500_execute_decoded). raise_trap puts them back when the trap aborts
+     * the instruction, which starts again from the status it had. */
+    uint32_t replaced_status;
+
     /* 1 while nd500_execute_decoded runs the current instruction; 0 during
      * instruction fetch/decode. Lets raise_trap tell an instruction-FETCH
      * page fault (restart at the fetch address, since cur_instr_pc still

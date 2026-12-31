@@ -15,6 +15,7 @@
 #include "cpu_protos.h"
 #include "../machine/machine_protos.h"
 #include "nd500_instructions.h"
+#include "nd500_replaced_status.h"
 #include "nd500_mmu.h"
 #include "instruction_helpers.h"
 #include "nd500_settings.h"   /* emulator knobs, as plain fields */
@@ -229,6 +230,7 @@ typedef struct InstrMeta {
     uint8_t variant;
     uint8_t has_variable_operands;  /* 1 if instruction accepts variable operands (CALL, CALLG, POLY) */
     uint32_t op_templates[4];
+    uint32_t replaced_status;       /* ST1 bits the instruction sets or resets (6.5.1) */
 } InstrMeta;
 
 static InstrMeta* g_table = NULL;
@@ -339,6 +341,7 @@ static void build_meta_index(void) {
             t[i].variant = g_nd500_instrs[i].variant;
             t[i].has_variable_operands = g_nd500_instrs[i].has_variable_operands;
             for (int j = 0; j < 4; j++) t[i].op_templates[j] = g_nd500_instrs[i].op_templates[j];
+            t[i].replaced_status = nd500_replaced_status_of(g_instr_exec_table[t[i].opcode]);
         }
         g_table = t;
         g_table_count = g_nd500_instrs_count;
@@ -1207,8 +1210,16 @@ void nd500_execute_decoded(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
+    /* Manual 6.5.1: "All data status bits not mentioned are reset." The bits are kept until
+     * the instruction ends, because one that is aborted has replaced nothing: raise_trap
+     * puts them back before the handler or the operating system sees the status. */
+    uint32_t replaced = cpu->ST1 & lookup(fi->opcode)->replaced_status;
+    cpu->replaced_status = replaced;
+    cpu->ST1 &= ~replaced;
+
     /* Call the instruction implementation */
     func(cpu, fi);
+    cpu->replaced_status = 0;
 }
 
 

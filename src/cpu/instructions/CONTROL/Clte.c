@@ -258,8 +258,9 @@ void nd500_instr_Clte(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    // TEMM gating (manual 10.25, ref line 10209): the bit is modifiable only if
-    // the corresponding TEMM bit is set, else an illegal operand value trap.
+    // TEMM gating (manual 16.6): the bit is modifiable only if the corresponding TEMM bit
+    // is set, else an illegal operand value trap. The rest is what OTE1:= and OTE2:= do
+    // (ND-500 012575B and 012603B jump to their words).
     uint32_t bit_in_half = 1U << (bit_number & 31);
     uint32_t temm_half = (bit_number < 32) ? cpu->TEMM1 : cpu->TEMM2;
     if (!nd500_temm_allows_change(bit_in_half, temm_half)) {
@@ -268,14 +269,12 @@ void nd500_instr_Clte(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
 
     // Clear bit in Own Trap Enable register (OTE1 for bits 0-31, OTE2 for bits 32-63)
-    if (bit_number < 32) {
-        cpu->OTE1 &= ~(1U << bit_number);
-    } else {
-        cpu->OTE2 &= ~(1U << (bit_number - 32));
-    }
+    (void)nd500_load_own_trap_enable(cpu, fi->address, (bit_number < 32) ? 1 : 2,
+                                     ((bit_number < 32) ? cpu->OTE1 : cpu->OTE2) & ~bit_in_half);
 
     printf("[CLTE] Disabled trap bit %u (OTE=0x%08X%08X) at PC=0x%08X\n",
            bit_number, cpu->OTE2, cpu->OTE1, fi->address);
 
-    // No status flags are modified by CLTE instruction
+    // Data status bits: Unaffected (16.6). IOV, and the bits of the traps that are
+    // enabled, are reset.
 }

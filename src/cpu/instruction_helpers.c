@@ -755,6 +755,28 @@ bool nd500_temm_allows_change(uint32_t changed_bits, uint32_t temm) {
     return (changed_bits & ~temm) == 0;
 }
 
+uint32_t nd500_load_own_trap_enable(Nd500Cpu* cpu, uint32_t pc, int half, uint32_t value) {
+    uint32_t* ote = (half == 1) ? &cpu->OTE1 : &cpu->OTE2;
+    uint32_t temm = (half == 1) ? cpu->TEMM1 : cpu->TEMM2;
+    uint32_t old = *ote;
+
+    /* TEMM gating (manual 16.5 - 16.7): a bit may only be changed when its TEMM bit is on.
+     * The register stays, and it is the register that decides Z and S (ND-500 012507B,
+     * ND-5000 012137B: ST,SAVA of the old value). */
+    if (!nd500_temm_allows_change(value ^ old, temm)) {
+        raise_trap(cpu, TRAP_IOV, pc, 0);
+        return old;
+    }
+
+    *ote = value;
+    if (half == 1) {
+        /* ND-500 012512B - 012517B, ND-5000 012144B - 012152B: status AND NOT (OTE1 AND
+         * 3204000000B), the bits BPT, DR, STO and STU. */
+        cpu->ST1 &= ~(value & (uint32_t)(TRAP_BPT | TRAP_DR | TRAP_STO | TRAP_STU));
+    }
+    return value;
+}
+
 void nd500_write_operand_word(Nd500Cpu* cpu, const Nd500OperandDecoded* operand, uint32_t value) {
     // Handle register direct
     if (operand->mode == ND500_ADDR_REGISTER) {
