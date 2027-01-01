@@ -248,6 +248,15 @@ static bool account(Nd500Machine *m, const cJSON *test)
         }
     }
 
+    /* A load that the mask refuses ends as a NOOP (6.5.3.1: "will be terminated (act as a NOOP
+     * instruction)"), and NOOP leaves the data status bits unaffected (15.10): IOV alone is
+     * replaced then. */
+    if ((strcmp(name, "ote1:=") == 0 || strcmp(name, "ote2:=") == 0) && (alone & IOV_BIT) != 0u)
+    {
+        stays = true;
+        replaced = IOV_BIT;
+    }
+
     /* A descriptor operand sets or resets DR, whatever the instruction (8.15). */
     for (uint32_t i = 0; i < fi.operand_count; i++)
     {

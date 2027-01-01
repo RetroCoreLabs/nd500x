@@ -444,9 +444,10 @@ void nd500_float_divide_by_zero(Nd500Cpu* cpu, uint32_t pc, uint64_t quotient, b
  * AAP status with ST,SAVF (Z and S from the difference, C=0, O from floating
  * overflow in the engine's reading of SAVF) and then load the status ANDed
  * with NOT 0x6000, clearing FU and FO; so a compare leaves neither set and
- * raises no floating trap.
+ * raises no floating trap. That is the ND-5000. The ND-500 sets FO or FU and
+ * raises the trap at pc (see the routine).
  */
-void nd500_float_compare_status(Nd500Cpu* cpu, uint64_t r, unsigned exc, bool is_double);
+void nd500_float_compare_status(Nd500Cpu* cpu, uint32_t pc, uint64_t r, unsigned exc, bool is_double);
 
 /*
  * Store an F or D mathematical function result (float_math.h) in register Fn or Dn:

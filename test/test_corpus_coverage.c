@@ -63,8 +63,8 @@ enum
     BASE_SEED_O       = 187,
     BASE_SEED_K       = 181,
     BASE_TRAP_ENABLE  = 13, /* sete, clte added: their cases now seed temm1/ote1 */
-    BASE_FLOAT_HIGH   = 22,
-    BASE_FLOAT_LOW    = 22
+    BASE_FLOAT_HIGH   = 23,
+    BASE_FLOAT_LOW    = 23
 };
 // clang-format on
 

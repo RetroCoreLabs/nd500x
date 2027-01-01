@@ -417,3 +417,45 @@ numbers, six forms each), 8 `Pwconv_MinInt32_Reg1..4` with their `_FlagsPreset` 
 `Solo_Default`, `Solo_Default_FlagsPreset`, `Solo_Default_NegativeTest_WrongZFlag` (the start
 status had bit 4 on, which made it a SOLO inside an open region; it is 12345668 now). None
 gone.
+
+## Floating REM out of range, and a refused OTE1:= or OTE2:= (2027-01-01)
+
+Taken from RetroCore (`CPU/RetroCore.CPU.ND500`, commit de15aea8).
+
+REM, F and D (`src/cpu/instructions/ARITHMETIC/Rem.c`). A divisor of zero: the quotient operand
+gets the largest value with the sign of the dividend, or 0 for zero by zero (ND-05.009.4 6.5.1,
+DZ), the register gets 0, and the status is Z and DZ. Before, nothing was stored and Z stayed
+off. The ND-500 microprogram stores too (002071B, 002072B for F, 002110B to 002112B for D,
+005221B); for zero by zero it stores the largest value, and the manual is followed there. A
+quotient that is too large no longer ends the instruction early: the values are stored and FO
+is set from all three steps (divide, multiply, subtract).
+
+OTE1:= and OTE2:= that the mask refuses (`src/cpu/instruction_helpers.c`,
+`instructions/MOVE/Ote1Set.c`, `Ote2Set.c`): the data status bits stay as they were. 6.5.3.1:
+"If the IOV trap condition is ignored the instruction will be terminated (act as a NOOP
+instruction)"; 15.10, NOOP: "Data status bits: Unaffected". Before, Z and S were those of the
+register that stayed and C and O were reset, which is what both microprograms do (ND-500
+012507B, ND-5000 012137B). `test/test_status_replaced.c` knows the rule.
+
+Floating COMP and COMP2 out of range, ND-500 setting only (`src/cpu/instruction_helpers.c`,
+`nd500_float_compare_status`): a difference that is too large sets FO and raises the floating
+overflow trap; one that is too small sets FU with the sign, leaves Z off and raises the
+underflow trap. Before, neither was reported and a too large difference set O. Sources:
+ND-05.009.4 10.9 and 10.10 give FO and FU as trap conditions; Norsk Data's test program
+N500-VERIFY, module FLOAT-COMP, has one table of expected status for the ND-500/I (DSEG 29C4
+for F, 2B5C for D) and another for the ND-500/II and the ND-5000 (29F8, 2B90): 004A1B60
+against 004A1B90 gives 2080 and 0080, 7FEE8AFF against FFEE8AFF gives 4000 and 0000. The
+ND-5000 setting is unchanged.
+
+The case file: 119,653 -> 119,733. Of the cases that are not sampled wrong-answer cases:
+64 new, 8 changed, none gone. Changed: `FloatExact_COMP_F/D_28`, `_29` and
+`FloatExact_COMP2_F/D_28`, `_29` (the new compare status). New: 8 `OldTrapBits_38/3C/2F/40_`
+twins of those, and the 56 below. The sampled `_NegativeTest_` cases (5 % of the list) are
+drawn again when the list changes: 6,646 before, 6,661 now.
+The 56:
+32 `Rem_F/D_R1..4_DivisorZero`, `_DivisorZeroNegative`, `_ZeroByZero`, `_QuotientTooLarge`;
+16 `OldTrapBits_FE58..FE5F_Rem_F/D_R1..4_DivisorZero` and `_QuotientTooLarge`, which the generator
+makes from those by starting with the other trap bits on; 8 `Register_Load_ote1/ote2_80000000/00000000_NotInMask` with their
+`_OldStatus` twins. The build before this change fails the REM cases (6 per form) and 6 of the
+8 load cases. `test/test_corpus_coverage.c`: the two floating operand counts go from 22 to 23,
+because REM now has very large and very small operands.

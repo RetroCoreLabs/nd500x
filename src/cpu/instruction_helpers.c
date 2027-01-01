@@ -825,9 +825,13 @@ uint32_t nd500_load_own_trap_enable(Nd500Cpu* cpu, uint32_t pc, int half, uint32
     uint32_t old = *ote;
 
     /* TEMM gating (manual 16.5 - 16.7): a bit may only be changed when its TEMM bit is on.
-     * The register stays, and it is the register that decides Z and S (ND-500 012507B,
-     * ND-5000 012137B: ST,SAVA of the old value). */
+     * The register stays. Z and S are the caller's: OTE1:= and OTE2:= leave them alone
+     * when the load is refused (6.5.3.1), SETE and CLTE never change them. */
     if (!nd500_temm_allows_change(value ^ old, temm)) {
+        /* The instruction ends as a NOOP (6.5.3.1), and NOOP leaves the data status bits
+         * unaffected (15.10): the bits that were reset before it ran are put back. */
+        cpu->ST1 |= cpu->replaced_status;
+        cpu->replaced_status = 0;
         raise_trap(cpu, TRAP_IOV, pc, 0);
         return old;
     }
@@ -1293,9 +1297,28 @@ void nd500_float_divide_by_zero(Nd500Cpu* cpu, uint32_t pc, uint64_t quotient, b
     trap_divide_by_zero(cpu, pc);
 }
 
-void nd500_float_compare_status(Nd500Cpu* cpu, uint64_t r, unsigned exc, bool is_double) {
+void nd500_float_compare_status(Nd500Cpu* cpu, uint32_t pc, uint64_t r, unsigned exc, bool is_double) {
     nd500_set_flags_zs_float(cpu, r, is_double);   /* also clears C and O */
     cpu->ST1 &= ~(ND500_FLAG_FO | ND500_FLAG_FU);
+    if (cpu->generation == ND500_GENERATION_ND500) {
+        /* The ND-500 reports a difference that is out of range: ND-05.009.4, 10.9 and 10.10,
+         * give FO and FU as trap conditions of COMP and COMP2, and Norsk Data's test program
+         * N500-VERIFY (module FLOAT-COMP) has one status table for the ND-500/I (DSEG 29C4
+         * for F, 2B5C for D) and another for the ND-500/II and the ND-5000 (29F8, 2B90):
+         * 004A1B60 against 004A1B90 gives S and FU on the ND-500/I and S alone on the others,
+         * 7FEE8AFF against FFEE8AFF gives FO alone and nothing on the others. Z stays off for
+         * a difference that is too small, and O is not set. Same as RetroCore
+         * FloatCompareStatus. */
+        if (exc & ND500_FX_FO) {
+            cpu->ST1 |= ND500_FLAG_FO;
+            trap_floating_overflow(cpu, pc);
+        } else if (exc & ND500_FX_FU) {
+            cpu->ST1 &= ~ND500_FLAG_Z;
+            cpu->ST1 |= ND500_FLAG_FU;
+            trap_floating_underflow(cpu, pc);
+        }
+        return;
+    }
     if (exc & ND500_FX_FO) {
         cpu->ST1 |= ND500_FLAG_O;
     }

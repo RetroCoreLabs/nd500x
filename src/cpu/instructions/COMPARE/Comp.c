@@ -93,7 +93,7 @@ void nd500_instr_Comp(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         }
         unsigned exc = 0;
         uint64_t r = nd500_fx_sub(a, b, is_double, &exc);
-        nd500_float_compare_status(cpu, r, exc, is_double);
+        nd500_float_compare_status(cpu, fi->address, r, exc, is_double);
         return;
     }
 

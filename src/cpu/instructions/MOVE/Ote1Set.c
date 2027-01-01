@@ -60,10 +60,14 @@ void nd500_instr_Ote1Set(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    /* A value that changes a protected bit is refused with an illegal operand value trap;
-     * Z and S are then those of the register that stayed (nd500_load_own_trap_enable). */
+    /* A value that changes a protected bit is refused with an illegal operand value trap,
+     * and the data status bits are then left alone: ND-05.009.4 6.5.3.1, "If the IOV trap
+     * condition is ignored the instruction will be terminated (act as a NOOP instruction)".
+     * Both microprograms save the status of the register that stayed instead (ND-500
+     * 012507B, ND-5000 012137B); the manual is followed. Same as RetroCore Ote1Set.cs. */
     nd500_take_trap_enable_mask(cpu);
-    uint32_t status_of = nd500_temm_allows_change(value ^ cpu->OTE1, cpu->TEMM1) ? value : cpu->OTE1;
-    nd500_set_flags_zs(cpu, status_of, ND500_DTYPE_WORD);
+    if (nd500_temm_allows_change(value ^ cpu->OTE1, cpu->TEMM1)) {
+        nd500_set_flags_zs(cpu, value, ND500_DTYPE_WORD);
+    }
     (void)nd500_load_own_trap_enable(cpu, fi->address, 1, value);
 }

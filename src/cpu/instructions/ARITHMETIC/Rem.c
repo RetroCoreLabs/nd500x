@@ -110,8 +110,32 @@ void nd500_instr_Rem(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     // <y> = 0 -> DZ (manual 10.33); an exponent field of 0 is exactly zero (7.2.5 / 7.2.6)
     int mb = is_double ? 54 : 22;
     if (((y >> mb) & 0x1FF) == 0) {
-        cpu->ST1 |= ND500_FLAG_DZ;
-        trap_divide_by_zero(cpu, fi->address);
+        /* The quotient is stored as 6.5.1 has it for every division with zero:
+         * "A division with zero will leave the largest possible value in the
+         * destination with the sign of the dividend, unless the dividend is also
+         * zero. Zero divided by zero gives a result of zero." The manual does not
+         * say what the register gets. The microprogram of the ND-500 puts zero in
+         * it and saves the status of that zero, so Z is set and S is not
+         * (F: 002071B and 002072B, D: 002110B to 002112B), and then adds DZ
+         * (005221B). Where the two differ the manual is followed: the
+         * microprogram also stores the largest value for zero divided by zero.
+         * Same as RetroCore Rem.cs. */
+        bool x_zero = ((x >> mb) & 0x1FF) == 0;
+        bool x_negative = ((x >> (is_double ? 63 : 31)) & 1) != 0;
+        uint64_t largest = is_double ? 0x7FFFFFFFFFFFFFFFull : 0x7FFFFFFFull;
+        if (x_negative) {
+            largest |= is_double ? 0x8000000000000000ull : 0x80000000ull;
+        }
+        nd500_write_operand_value(cpu, &fi->operands[2], x_zero ? 0 : largest, fi->data_type);
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
+        if (is_double) {
+            nd500_write_double_register(cpu, reg_num, 0);
+        } else {
+            nd500_write_float_register(cpu, reg_num, 0);
+        }
+        nd500_float_divide_by_zero(cpu, fi->address, 0, is_double);
         return;
     }
     cpu->ST1 &= ~ND500_FLAG_DZ;
@@ -129,11 +153,11 @@ void nd500_instr_Rem(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     uint64_t product = nd500_fx_mul(q, y, is_double, &mul_exc);
     uint64_t remainder = nd500_fx_sub(x, product, is_double, &sub_exc);
 
-    // Overflow check on the quotient (the value being stored)
-    if (div_exc & ND500_FX_FO) {
-        trap_floating_overflow(cpu, fi->address);
-        return;
-    }
+    // A quotient that is too large is stored as the largest value with its sign
+    // (6.5.1, FO: "The largest possible floating point value will be stored in
+    // the destination"), and the steps go on with that value, as the Note of
+    // 10.33 has it for a large quotient. FO and FU of the list in 10.33 are set
+    // below, after the values are stored.
 
     // Convert results back to ND-500 format and store:
     // integer part of quotient -> <q> operand, remainder -> register n
@@ -146,20 +170,8 @@ void nd500_instr_Rem(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         nd500_write_float_register(cpu, reg_num, (uint32_t)rem_bits);
     }
 
-    // Data status bits: remainder = 0 -> Z, remainder sign -> S
-    bool rem_zero = is_double ? nd500_double_is_zero(rem_bits)
-                              : nd500_float_is_zero((uint32_t)rem_bits);
-    bool rem_neg = is_double ? nd500_double_is_negative(rem_bits)
-                             : nd500_float_is_negative((uint32_t)rem_bits);
-
-    if (rem_zero) {
-        nd500_set_flag(cpu, ND500_FLAG_Z);
-    } else {
-        nd500_clear_flag(cpu, ND500_FLAG_Z);
-    }
-    if (rem_neg) {
-        nd500_set_flag(cpu, ND500_FLAG_S);
-    } else {
-        nd500_clear_flag(cpu, ND500_FLAG_S);
-    }
+    // Data status bits: remainder = 0 -> Z, remainder sign -> S, and FO or FU
+    // of any of the three steps with its trap (10.33: "floating underflow -> FU",
+    // "floating overflow -> FO").
+    nd500_float_status(cpu, fi->address, rem_bits, div_exc | mul_exc | sub_exc, is_double);
 }
