@@ -43,6 +43,15 @@ Stop anywhere, go one instruction at a time, and read registers, memory and stac
 
 You can do the same [from VS Code](docs/debugging.md#from-vs-code-or-another-editor).
 
+### Debug C in a web page
+
+The same emulator also builds as a web page. It shows the C source beside the registers, and runs, stops and steps there. Here it stands in a small
+kernel that comes with it:
+
+![The web debugger: the C source of the example kernel with the current line marked in yellow, and the registers of the processor on the right.](docs/images/readme/web-debugger.png)
+
+[Build the page and open it](docs/web-debugger.md).
+
 ### And more
 
 - **Several users:** let others log in [over telnet](docs/user-guide.md#telnet).
@@ -95,7 +104,6 @@ Version 1.0.8. The source code is ahead of it.
 - **NDIX:** starts, compiles and runs C programs, and has a network on Linux.
 - **SINTRAN programs:** the C compiler, the PLANC compiler and the linker work in a build of today's source code. In version 1.0.8 the C
   compiler works and **the linker does not**.
-- **The web debugger does not work:** [what it is](docs/web-debugger.md), and what to use instead.
 - **SINTRAN III itself does not run here:** it runs on an ND-100. For the two together, use [nd100x](https://github.com/RetroCoreLabs/nd100x).
 
 ## Guides
