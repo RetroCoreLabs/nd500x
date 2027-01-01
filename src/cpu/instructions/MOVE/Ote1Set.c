@@ -66,7 +66,7 @@ void nd500_instr_Ote1Set(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * Both microprograms save the status of the register that stayed instead (ND-500
      * 012507B, ND-5000 012137B); the manual is followed. Same as RetroCore Ote1Set.cs. */
     nd500_take_trap_enable_mask(cpu);
-    if (nd500_temm_allows_change(value ^ cpu->OTE1, cpu->TEMM1)) {
+    if (nd500_temm_allows_change(value ^ *nd500_own_trap_enable_word(cpu, 1), cpu->TEMM1)) {
         nd500_set_flags_zs(cpu, value, ND500_DTYPE_WORD);
     }
     (void)nd500_load_own_trap_enable(cpu, fi->address, 1, value);

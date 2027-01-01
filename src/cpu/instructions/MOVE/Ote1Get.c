@@ -52,7 +52,7 @@ void nd500_instr_Ote1Get(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    uint32_t value = cpu->OTE1;
+    uint32_t value = *nd500_own_trap_enable_word(cpu, 1);
     nd500_write_operand_word(cpu, &fi->operands[0], value);
 
     /* Z and S from the value; C and O are reset (manual 6.5.1; the microcode's

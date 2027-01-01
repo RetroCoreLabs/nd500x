@@ -139,6 +139,46 @@ int main(void)
     CHECK(cpu.OTE1 == 0x1000u, "the trap enables stay");
     nd500_machine_free(&m);
 
+    /* The own trap enables inside a handler. Norsk Data's test program N500-VERIFY, module
+     * ERBE-ENTT, loads one enable bit, causes the trap, stores OTE1 in the handler and compares it
+     * with the bit it loaded. The ND-500 microprogram reads and writes the word of the process
+     * with no test of the mark "inside a trap handler" (000500B, 012461B; 012506B, 012516B), and
+     * RETT only takes the mark off (011756B, 011757B). */
+    for (int kind = 0; kind < 2; kind++) {
+        machine_kind = kind == 0 ? ND500_GENERATION_ND500 : ND500_GENERATION_ND5000;
+        printf("=== own trap enables inside a handler, %s ===\n", kind == 0 ? "ND-500" : "ND-5000");
+        CHECK(enter_handler(0u, false), "the handler is entered");
+        /* OTE1 =: R2, OTE1 := R3, OTE1 =: R4, RETT */
+        const uint8_t rest[] = { 0xFD, 0xC5, 0xD1, 0xFD, 0xBB, 0xD2, 0xFD, 0xC5, 0xD3, RETT };
+        for (uint32_t i = 0; i < sizeof rest; i++) nd500_bus_write8(&m, HANDLER_AT + 5u + i, rest[i]);
+        cpu.TEMM1 = 0xFFFFFFFFu;
+        cpu.I[1] = 0xDEADBEEFu;
+        cpu.I[2] = 0x1000u;
+        cpu.I[3] = 0xDEADBEEFu;
+        CHECK(nd500_cpu_step(&cpu) && cpu.I[1] == BIT(9), "OTE1 =: gives the bits from before the trap");
+        CHECK(cpu.OTE1 == 0u, "own traps are off while the handler runs");
+        CHECK(nd500_cpu_step(&cpu) && cpu.OTE1 == 0u, "own traps are still off after OTE1 :=");
+        CHECK(nd500_cpu_step(&cpu) && cpu.I[3] == 0x1000u, "the loaded word is read back in the handler");
+        CHECK(nd500_cpu_step(&cpu) && cpu.PC == PROGRAM + 1u, "RETT goes on after the instruction that trapped");
+        CHECK(cpu.OTE1 == 0x1000u, "the value loaded in the handler is in force after the return");
+        nd500_machine_free(&m);
+    }
+    machine_kind = ND500_GENERATION_ND500;
+
+    printf("=== SETE and CLTE inside a handler ===\n");
+    CHECK(enter_handler(0u, false), "the handler is entered");
+    {
+        /* SETE $12, CLTE $9, OTE1 =: R2 */
+        const uint8_t rest[] = { 0xFD, 0x39, 0x0C, 0xFD, 0x3A, 0x09, 0xFD, 0xC5, 0xD1 };
+        for (uint32_t i = 0; i < sizeof rest; i++) nd500_bus_write8(&m, HANDLER_AT + 5u + i, rest[i]);
+        cpu.TEMM1 = 0xFFFFFFFFu;
+        cpu.I[1] = 0xDEADBEEFu;
+        CHECK(nd500_cpu_step(&cpu) && nd500_cpu_step(&cpu) && nd500_cpu_step(&cpu) && cpu.I[1] == BIT(12),
+              "bit 12 on and bit 9 off in the kept word");
+        CHECK(cpu.OTE1 == 0u, "own traps are off while the handler runs");
+    }
+    nd500_machine_free(&m);
+
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
     return tests_failed == 0 ? 0 : 1;
 }

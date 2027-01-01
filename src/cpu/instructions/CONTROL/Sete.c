@@ -235,7 +235,7 @@ void nd500_instr_Sete(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     // Set bit in Own Trap Enable register (OTE1 for bits 0-31, OTE2 for bits 32-63)
     nd500_take_trap_enable_mask(cpu);
     (void)nd500_load_own_trap_enable(cpu, fi->address, (bit_number < 32) ? 1 : 2,
-                                     ((bit_number < 32) ? cpu->OTE1 : cpu->OTE2) | bit_in_half);
+                                     *nd500_own_trap_enable_word(cpu, (bit_number < 32) ? 1 : 2) | bit_in_half);
 
     printf("[SETE] Enabled trap bit %u (OTE=0x%08X%08X) at PC=0x%08X\n",
            bit_number, cpu->OTE2, cpu->OTE1, fi->address);

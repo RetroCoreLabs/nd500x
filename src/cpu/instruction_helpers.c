@@ -819,8 +819,13 @@ bool nd500_temm_allows_change(uint32_t changed_bits, uint32_t temm) {
     return (changed_bits & ~temm) == 0;
 }
 
+uint32_t* nd500_own_trap_enable_word(Nd500Cpu* cpu, int half) {
+    if (nd500_is_in_trap_handler(cpu)) return (half == 1) ? &cpu->trap_saved_OTE1 : &cpu->trap_saved_OTE2;
+    return (half == 1) ? &cpu->OTE1 : &cpu->OTE2;
+}
+
 uint32_t nd500_load_own_trap_enable(Nd500Cpu* cpu, uint32_t pc, int half, uint32_t value) {
-    uint32_t* ote = (half == 1) ? &cpu->OTE1 : &cpu->OTE2;
+    uint32_t* ote = nd500_own_trap_enable_word(cpu, half);
     uint32_t temm = (half == 1) ? cpu->TEMM1 : cpu->TEMM2;
     uint32_t old = *ote;
 

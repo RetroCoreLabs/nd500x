@@ -234,6 +234,21 @@ uint32_t nd500_read_operand_word(Nd500Cpu* cpu, const Nd500OperandDecoded* opera
  */
 bool nd500_temm_allows_change(uint32_t changed_bits, uint32_t temm);
 
+/* The word of the own trap enables (half 1 or 2) that the program reads and loads with OTE1 =:,
+ * OTE1 :=, SETE and CLTE. In the machine the own enables are a word of the process that trap
+ * entry does not touch: ENTT only sets the mark "inside a trap handler", and the trap test
+ * leaves the own bits out while the mark is on (ND-05.009.4 6.2: "The Own Trap Enable register
+ * (OTE) is therefore cleared, forcing propagation to the mother domain"). This emulator takes
+ * the bits out of OTE1 and OTE2 at trap entry and keeps them in trap_saved_OTE1 and
+ * trap_saved_OTE2, from where RETT loads them back, so while a handler runs the kept word is
+ * the one the program reads and loads. Sources: the ND-500 microprogram 10611 reads the word
+ * with no test of the mark (000500B, 012461B, 012465B, 012466B), OTE1 := writes it (012506B,
+ * 012516B), RETT only takes the mark off (011756B, 011757B); Norsk Data's test program
+ * N500-VERIFY, module ERBE-ENTT, loads one enable bit, causes the trap, stores OTE1 in the
+ * handler (program 228C) and compares it with the bit it loaded. Same as RetroCore
+ * CpuND500.OwnTrapEnables1. */
+uint32_t* nd500_own_trap_enable_word(Nd500Cpu* cpu, int half);
+
 /**
  * Load a new value into OTE1 or OTE2, for OTE1:=, OTE2:=, SETE and CLTE.
  *

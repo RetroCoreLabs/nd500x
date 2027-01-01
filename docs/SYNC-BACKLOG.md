@@ -492,3 +492,28 @@ were drawn again. `test/test_corpus_coverage.c`: instructions with a case go fro
 codes with a case from 1,054 to 1,056. Not done: `src/cpu/instructions.json` and
 `docs/instructions/instructions.json` come from the `nd500-opcodes` tool of the pcc-nd500
 repository and do not have the two; the assembler and disassembler there do not know them.
+
+## The own trap enables inside a trap handler (2027-01-01)
+
+Taken from RetroCore `88c7c060` (`CpuND500.OwnTrapEnables1` and `OwnTrapEnables2`).
+
+`OTE1 =:`, `OTE2 =:`, `OTE1 :=`, `OTE2 :=`, `SETE` and `CLTE` inside a trap handler now read
+and change the own trap enables that are kept for the return (`trap_saved_OTE1`,
+`trap_saved_OTE2`), through `nd500_own_trap_enable_word` in `src/cpu/instruction_helpers.c`.
+Before, they read and changed the register that trap entry had cleared: a handler read 0, and
+a value it loaded was thrown away by `RETT`.
+
+Sources. Norsk Data's test program N500-VERIFY, module ERBE-ENTT: each round loads one enable
+bit with `OTE1 :=`, causes the trap, stores `OTE1 =:` in the handler (program 228C) and
+compares the stored word with the bit it loaded (block word 30, loop at 236C). The ND-500
+microprogram 10611: the own enables are a word of the process; `OTE1 =:` reads it with no test
+of the mark "inside a trap handler" (000500B, 012461B, 012465B, 012466B), `OTE1 :=` writes it
+(012506B, 012516B), `RETT` only takes the mark off (011756B, 011757B). The manual
+(ND-05.009.4, 6.2) says the register "is cleared" during trap handling; what it describes,
+that every trap in a handler goes to the mother, is unchanged: the register the trap test
+uses still holds no own bits while the handler runs. The ND-5000 microprogram was not read
+for this; both settings do the same.
+
+`test/test_rett_status.c` has the checks (44 pass; with the read put back 5 fail). The case
+file is unchanged: a fresh export from RetroCore has the same 119,737 cases, and none of the
+cases that are not sampled wrong-answer cases differs.
