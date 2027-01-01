@@ -380,6 +380,15 @@ const char* nd500_instr_mnemonic(uint16_t opcode) {
     return lookup(opcode)->mnemonic;
 }
 
+/* Says whether the machine this CPU is set to has the instruction code. CES=: (FE56) and
+ * CAS=: (FE57) are in the table from the microprogram of the ND-500. The ND-5000 has other
+ * routines for them (STORCES at 001146B and STORCAS at 001150B of MICRO-5800-A30) which have
+ * not been read to the end, so there the code is answered as an illegal instruction code, as
+ * it was before the two were added. */
+static inline bool nd500_instr_in_machine(const Nd500Cpu* cpu, uint16_t opcode) {
+    return (opcode & 0xFFFEu) != 0xFE56u || cpu->generation == ND500_GENERATION_ND500;
+}
+
 int nd500_instr_opcode_length(uint16_t opcode) {
     /* Determine opcode byte length:
      * - Opcodes 0x00xx (0-255) are 1-byte in memory (just the low byte)
@@ -728,6 +737,7 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
     out->opcode = opcode;
     out->opcode_len = (uint8_t)oplen;
     out->mnemonic = nd500_instr_mnemonic(opcode);
+    if (m->cpu && !nd500_instr_in_machine(m->cpu, opcode)) out->mnemonic = g_fallback_unknown.mnemonic;
 
     /* Capture bytes as we read them */
     out->bytes[0] = b0;
@@ -1406,7 +1416,7 @@ void nd500_execute_decoded(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (!cpu || !cpu->machine || !fi) return;
 
     /* O(1) dispatch using opcode-indexed function pointer table */
-    InstrExecFunc func = g_instr_exec_table[fi->opcode];
+    InstrExecFunc func = nd500_instr_in_machine(cpu, fi->opcode) ? g_instr_exec_table[fi->opcode] : NULL;
 
     if (func == NULL) {
         const char* not_built = not_built_reason(fi->opcode);

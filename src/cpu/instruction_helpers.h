@@ -441,8 +441,8 @@ void nd500_float_divide_by_zero(Nd500Cpu* cpu, uint32_t pc, uint64_t quotient, b
 /*
  * Status for a float COMP or COMP2 from the exact difference r (float_exact.h).
  * COMPF @002143, COMPD @002147, COMP2F @002155 and COMP2D @002161 save the
- * AAP status with ST,SAVF (Z and S from the difference, C=0, O from floating
- * overflow in the engine's reading of SAVF) and then load the status ANDed
+ * AAP status with ST,SAVF (Z and S from the difference, C=0; O is not set, and
+ * Z stays off for a difference that is too small) and then load the status ANDed
  * with NOT 0x6000, clearing FU and FO; so a compare leaves neither set and
  * raises no floating trap. That is the ND-5000. The ND-500 sets FO or FU and
  * raises the trap at pc (see the routine).

@@ -99,6 +99,72 @@ int main(void)
         const Nd500Generation gen = g == 0 ? ND500_GENERATION_ND500 : ND500_GENERATION_ND5000;
         const bool nd500 = g == 0;
 
+        /* F2 COMP A3 and D2 COMP A3 with a difference out of range, against the tables of Norsk
+         * Data's test program N500-VERIFY, module FLOAT-COMP: status of the ND-500/I at DSEG 29C4
+         * (F) and 2B5C (D), of the ND-500/II and the ND-5000 at 29F8 and 2B90. The mask is the
+         * program's own, 00017AE0. Too small: S and FU in the ND-500, S alone in the ND-5000. Too
+         * large: FO in the ND-500, nothing in the ND-5000. */
+        {
+            static const struct {
+                uint8_t code;
+                uint32_t a, a_low, b, b_low, nd500_status, nd5000_status;
+            } rows[] = {
+                {0x39, 0x004A1B60u, 0u, 0x004A1B90u, 0u, 0x2080u, 0x0080u},
+                {0x39, 0x7FEE8AFFu, 0u, 0xFFEE8AFFu, 0u, 0x4000u, 0x0000u},
+                {0x39, 0x7FEE8AFFu, 0u, 0x7FEE8AFFu, 0u, 0x0020u, 0x0020u},
+                {0x3D, 0x004A1B60u, 0x3B064372u, 0x004A1B90u, 0xCC1AF9FAu, 0x2080u, 0x0080u},
+                {0x3D, 0x7FEE8AFFu, 0x4357FD6Du, 0xFFEE8AFFu, 0x4357FD6Du, 0x4000u, 0x0000u},
+            };
+            for (unsigned r = 0u; r < sizeof rows / sizeof rows[0]; r++) {
+                const uint8_t code[] = {rows[r].code, 0xD2};
+                build(gen, code, sizeof code);
+                cpu.A[1] = rows[r].a;
+                cpu.E[1] = rows[r].a_low;
+                cpu.A[2] = rows[r].b;
+                cpu.E[2] = rows[r].b_low;
+                step();
+                const uint32_t expected = nd500 ? rows[r].nd500_status : rows[r].nd5000_status;
+                snprintf(name, sizeof name, "%s: %s COMP %08X with %08X, status %04X", kind(gen),
+                         rows[r].code == 0x39 ? "F" : "D", rows[r].a, rows[r].b, expected);
+                check(name, (cpu.ST1 & 0x00017AE0u) == expected);
+                done();
+            }
+        }
+
+        /* CES=: R2 (FE 56 D1) and CAS=: R2 (FE 57 D1): the ND-500 stores bits 27 to 31 of P, the
+         * number of the segment the program runs in, and saves Z and S (microprogram 10611,
+         * 000511B and 000512B, then 012560B and 012561B). The ND-5000 setting answers illegal
+         * instruction code and leaves the register. The machine runs without page tables here,
+         * so an address is its own place in memory and segment 1 needs memory up to 08001003. */
+        for (unsigned r = 0u; r < 4u; r++) {
+            const uint8_t second = (r & 1u) == 0u ? 0x56 : 0x57;
+            const uint32_t address = r < 2u ? CODE_ADDR : 0x08001000u;
+            memset(&m, 0, sizeof m);
+            nd500_machine_init(&m, 0x08002000u);
+            nd500_cpu_init(&cpu, &m);
+            cpu.generation = gen;
+            nd500_bus_write8(&m, address, 0xFE);
+            nd500_bus_write8(&m, address + 1u, second);
+            nd500_bus_write8(&m, address + 2u, 0xD1);
+            cpu.PC = address;
+            cpu.ST1 = 0u;
+            cpu.ST2 = 0u;
+            cpu.I[1] = 0x12345678u;
+            m.run_flag = 1;
+            nd500_trap_clear();
+            step();
+            const uint32_t segment = address >> 27;
+            if (nd500) {
+                snprintf(name, sizeof name, "ND-500: FE%02X at %08X stores segment %u", second, address, segment);
+                check(name, cpu.I[1] == segment && cpu.PC == address + 3u && !nd500_trap_occurred() &&
+                                (cpu.ST1 & 0xA0u) == (segment == 0u ? 0x20u : 0u));
+            } else {
+                snprintf(name, sizeof name, "ND-5000: FE%02X at %08X is an illegal instruction code", second, address);
+                check(name, cpu.I[1] == 0x12345678u && nd500_trap_occurred());
+            }
+            done();
+        }
+
         /* BI TEST R2 with the bit on: C is on in the ND-500 (as the manual says), off in the ND-5000. */
         {
             static const uint8_t code[] = {0x41, 0xD1};

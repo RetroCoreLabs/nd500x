@@ -459,3 +459,36 @@ makes from those by starting with the other trap bits on; 8 `Register_Load_ote1/
 `_OldStatus` twins. The build before this change fails the REM cases (6 per form) and 6 of the
 8 load cases. `test/test_corpus_coverage.c`: the two floating operand counts go from 22 to 23,
 because REM now has very large and very small operands.
+
+## Floating compare out of range on the ND-5000 setting; CES=: and CAS=: (2027-01-01)
+
+Both are in RetroCore first: commit 19b2934a (compare) and commit a198a938 (CES=: and CAS=:).
+
+Floating COMP and COMP2 out of range, ND-5000 setting (`src/cpu/instruction_helpers.c`,
+`nd500_float_compare_status`): neither O nor a trap bit is set, and Z stays off for a
+difference that is too small, so the status is S alone there and nothing for a difference
+that is too large. Before, the ND-5000 setting set O for too large and Z for too small.
+Sources: Norsk Data's test program N500-VERIFY, module FLOAT-COMP, table for the ND-500/II and
+the ND-5000 (DSEG 29F8 for F, 2B90 for D: 0080 and 0000 where the ND-500/I table has 2080 and
+4000); the ND-5000 microprogram MICRO-5800-A30, 002143B to 002153B, saves the floating status
+and clears FU and FO with the mask 060000B, and no word of the routine sets O. The ND-500
+setting is unchanged. `test/test_generation.c` has five rows for each setting.
+
+CES=: (FE56) and CAS=: (FE57), ND-500 setting only (`src/cpu/instructions/MOVE/CesGet.c`,
+`CasGet.c`): the operand gets bits 27 to 31 of P, the number of the segment the program runs
+in, as a word, and Z and S are saved from it. The two are not in ND-05.009.4 (16.8 ends at
+CAD=: FE55). Source: the ND-500 microprogram 10611; 000511B and 000512B are the same word
+(P into a work register, go to 012560B), 012560B shifts with the short argument 177745B
+(minus 27: to the right), 012561B stores the word and saves the status. On the ND-5000 setting
+the two codes stay illegal instruction codes (`nd500_instr_in_machine` in
+`src/cpu/cpu_instr.c`): its microprogram has other routines for them (STORCES 001146B,
+STORCAS 001150B) which have not been read to the end. `test/test_generation.c` has four rows
+for each setting; a shift by 26 makes the segment 1 row fail.
+
+The case file: 119,733 -> 119,737. Of the cases that are not sampled wrong-answer cases: four
+new, none changed, none gone: `StoreSpecial_CES_Segment0`, `StoreSpecial_CAS_Segment0` and
+their `OldTrapBits_FE56_` and `OldTrapBits_FE57_` twins. The sampled `_NegativeTest_` cases
+were drawn again. `test/test_corpus_coverage.c`: instructions with a case go from 247 to 249,
+codes with a case from 1,054 to 1,056. Not done: `src/cpu/instructions.json` and
+`docs/instructions/instructions.json` come from the `nd500-opcodes` tool of the pcc-nd500
+repository and do not have the two; the assembler and disassembler there do not know them.

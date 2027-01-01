@@ -55,8 +55,8 @@
  * twins and the cases by class of input included). See the file header for when and how to change them. */
 enum
 {
-    BASE_INSTRUCTIONS = 247,
-    BASE_OPCODES      = 1054,
+    BASE_INSTRUCTIONS = 249,
+    BASE_OPCODES      = 1056,
     BASE_SEED_Z       = 191,
     BASE_SEED_C       = 194,
     BASE_SEED_S       = 188,

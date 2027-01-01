@@ -71,6 +71,7 @@ static const ReplacedStatus s_replaced[] = {
     {nd500_instr_TosGet, DATA_BITS},           {nd500_instr_TosSet, DATA_BITS},
     {nd500_instr_ThaGet, DATA_BITS},           {nd500_instr_ThaSet, DATA_BITS},
     {nd500_instr_CadGet, DATA_BITS},           {nd500_instr_CedGet, DATA_BITS},
+    {nd500_instr_CesGet, DATA_BITS},           {nd500_instr_CasGet, DATA_BITS},
     {nd500_instr_PGet, DATA_BITS},             {nd500_instr_PsGet, DATA_BITS},
     {nd500_instr_Cte1Get, DATA_BITS},          {nd500_instr_Cte2Get, DATA_BITS},
     {nd500_instr_Mte1Get, DATA_BITS},          {nd500_instr_Mte2Get, DATA_BITS},

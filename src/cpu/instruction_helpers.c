@@ -1300,27 +1300,31 @@ void nd500_float_divide_by_zero(Nd500Cpu* cpu, uint32_t pc, uint64_t quotient, b
 void nd500_float_compare_status(Nd500Cpu* cpu, uint32_t pc, uint64_t r, unsigned exc, bool is_double) {
     nd500_set_flags_zs_float(cpu, r, is_double);   /* also clears C and O */
     cpu->ST1 &= ~(ND500_FLAG_FO | ND500_FLAG_FU);
-    if (cpu->generation == ND500_GENERATION_ND500) {
-        /* The ND-500 reports a difference that is out of range: ND-05.009.4, 10.9 and 10.10,
-         * give FO and FU as trap conditions of COMP and COMP2, and Norsk Data's test program
-         * N500-VERIFY (module FLOAT-COMP) has one status table for the ND-500/I (DSEG 29C4
-         * for F, 2B5C for D) and another for the ND-500/II and the ND-5000 (29F8, 2B90):
-         * 004A1B60 against 004A1B90 gives S and FU on the ND-500/I and S alone on the others,
-         * 7FEE8AFF against FFEE8AFF gives FO alone and nothing on the others. Z stays off for
-         * a difference that is too small, and O is not set. Same as RetroCore
-         * FloatCompareStatus. */
-        if (exc & ND500_FX_FO) {
-            cpu->ST1 |= ND500_FLAG_FO;
-            trap_floating_overflow(cpu, pc);
-        } else if (exc & ND500_FX_FU) {
-            cpu->ST1 &= ~ND500_FLAG_Z;
-            cpu->ST1 |= ND500_FLAG_FU;
-            trap_floating_underflow(cpu, pc);
-        }
+    bool too_large = (exc & ND500_FX_FO) != 0;
+    bool too_small = !too_large && (exc & ND500_FX_FU) != 0;
+    if (too_small) {
+        /* The stored zero of an underflow is not the answer of a compare: the numbers
+         * differ. Both tables of Norsk Data's test program have S alone here. */
+        cpu->ST1 &= ~ND500_FLAG_Z;
+    }
+    /* The ND-5000 saves the floating status and then clears FU and FO (002144B and
+     * 002145B, 002151B and 002152B of MICRO-5800-A30: the mask 060000B); no word of the
+     * routine sets O. Its table in N500-VERIFY, module FLOAT-COMP (DSEG 29F8 for F, 2B90
+     * for D) has neither O nor a trap bit: 004A1B60 against 004A1B90 gives 0080,
+     * 7FEE8AFF against FFEE8AFF gives 0000. */
+    if (cpu->generation != ND500_GENERATION_ND500) {
         return;
     }
-    if (exc & ND500_FX_FO) {
-        cpu->ST1 |= ND500_FLAG_O;
+    /* The ND-500 reports a difference that is out of range: ND-05.009.4, 10.9 and 10.10,
+     * give FO and FU as trap conditions of COMP and COMP2, and the table of the ND-500/I
+     * (DSEG 29C4 for F, 2B5C for D) has 2080 and 4000 for the two rows above. Same as
+     * RetroCore FloatCompareStatus. */
+    if (too_large) {
+        cpu->ST1 |= ND500_FLAG_FO;
+        trap_floating_overflow(cpu, pc);
+    } else if (too_small) {
+        cpu->ST1 |= ND500_FLAG_FU;
+        trap_floating_underflow(cpu, pc);
     }
 }
 
