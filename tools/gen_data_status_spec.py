@@ -95,10 +95,9 @@ OPERATION_WRITES = {
 # for one data type. Ronny's standing ruling: verified microcode wins over the
 # manual. Value: {data type: (flags kept, evidence)}.
 MICROCODE_KEEPS = {
-    'getbf': {'W': (set(DATA_FLAGS),
-                    'microcode: WORD GETBF ends GETBFW 000506 -> BFW_END 003431 -> 003436 '
-                    '(ST,LOAD + G,OOPS) with no ST,SAVA, so Z/S/C/O are unchanged '
-                    '(nd500x fdd6d78, raw decode with the microword CpuND5000)')},
+    # Empty. WORD GETBF stood here until 2027-01-01, because its last words (003431B to 003436B)
+    # have no ST,SAVA. They have ST,LOAD, which writes the status register too ("Load F-bus to
+    # the status register", ND-05.022.1), so Z and S are set as the manual says.
 }
 
 # Instructions where the microword CpuND5000 sweep contradicts the manual's list
@@ -268,7 +267,7 @@ def main():
     w('//')
     w('using System.Collections.Generic;')
     w('')
-    w('namespace Emulated.Tests.ND500.Validation')
+    w('namespace RetroCore.CPU.ND500.Tests.Validation')
     w('{')
     w('    /// <summary>')
     w('    /// What the ND-500 Reference Manual says each instruction does to the data status')

@@ -52,6 +52,7 @@ void nd500_instr_Temm1Get(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
+    nd500_take_trap_enable_mask(cpu);
     uint32_t value = cpu->TEMM1;
     nd500_write_operand_word(cpu, &fi->operands[0], value);
 

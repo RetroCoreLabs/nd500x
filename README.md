@@ -214,7 +214,7 @@ This will:
 
 ## Testing
 
-The emulator includes an instruction validation suite: `test_conformance --continue` ran **119,643 cases, 119,643 passed** on 2027-01-01 (RelWithDebInfo build), and ctest lists 114 entries. The per-class counts in the table below are from an older count of 37,298 and were not measured again.
+The emulator includes an instruction validation suite: `test_conformance --continue` ran **119,653 cases, 119,653 passed** on 2027-01-01 (RelWithDebInfo build), and ctest lists 118 entries. The per-class counts in the table below are from an older count of 37,298 and were not measured again.
 
 ### Running Tests
 
@@ -316,6 +316,7 @@ For negative tests, additional fields mark expected failures:
 | `--args <string>` | Set command buffer (program arguments) |
 | `--pc <addr>` | Override starting PC address |
 | `--run` | Run program non-interactively (exit on MON 0B or error) |
+| `--cpu <nd500\|nd5000>` | Which machine the processor is; a few instructions differ (default `nd500`, INI key `cpu`; NDIX always runs on an ND-5000) |
 | `--max-steps <n>` | Maximum instructions to execute (default: unlimited) |
 | `--fault-limit <n>` | Shell: end a program after n fatal traps in a row without progress (default 1000, 0: never; INI key `fault-limit`) |
 | `--trace-file <path>` | Write instruction trace to file |
@@ -875,4 +876,4 @@ Eric R. Smith.
 
 ---
 
-**Version**: 1.0.8 (CMake project version, tag v1.0.8) | **Tests**: 119,643 instruction cases passed, 2027-01-01
+**Version**: 1.0.8 (CMake project version, tag v1.0.8) | **Tests**: 119,653 instruction cases passed, 2027-01-01

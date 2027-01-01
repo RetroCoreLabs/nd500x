@@ -2,12 +2,11 @@
  * ND-05.009.4 Table 13, integer rows: a constant wider than the instruction's
  * operand type is an illegal operand specifier (IOS) trap condition.
  *
- *   BI: :B :H :W :F :D are IOS     BY: :W :F :D are IOS
+ *   BI: :B :H :W :F :D are IOS     BY: :H :W :F :D are IOS
  *   H:  :W :F :D are IOS           W:  :D is IOS
  *
- * BY with a :H constant is NOT IOS here, against Table 13 (ND-05.009.4 page
- * 119): owner decision 2026-11-24, because the real PLANC-500 G compiler writes
- * BY := 128 as 06 CE 00 80. The byte operand takes the low byte of the halfword.
+ * The PLANC-500 G compiler writes BY := 128 as 06 CE 00 80, a :H constant. That is
+ * a fault of the compiler: the instruction is IOS too.
  *
  * Constant codes (ND-05.009.4 8.12): :B 0CDH, :H 0CEH, :W/:F 0CFH, :D 0CCH.
  * The bytes are the RetroCore corpus case ARITHMETIC__add_.json
@@ -79,10 +78,9 @@ int main(void)
 
     printf("ND500 Table 13 integer constant rows\n");
     expect("BY1 + :W constant is IOS, I1 unchanged", by_w, sizeof(by_w), true, 0x7Fu);
-    /* 0x7F + low byte 0x34 = 0xB3 */
-    expect("BY1 + :H constant runs with the low byte (owner decision)", by_h, sizeof(by_h), false, 0xB3u);
+    expect("BY1 + :H constant is IOS, I1 unchanged", by_h, sizeof(by_h), true, 0x7Fu);
     /* The exact bytes the real PLANC-500 G compiler writes for BY := 128. */
-    expect_reg("06 CE 00 80 (BY3 := :H 128) gives 128 in I3", by_set_128, sizeof(by_set_128), false, 0x80u, 3);
+    expect_reg("06 CE 00 80 (BY3 := :H 128) is IOS, I3 unchanged", by_set_128, sizeof(by_set_128), true, 0u, 3);
     expect("H1 + :W constant is IOS, I1 unchanged", h_w, sizeof(h_w), true, 0x7Fu);
     expect("BY1 + :B constant is accepted (NC)", by_b, sizeof(by_b), false, 0x80u);
     printf("Passed: %d\nFailed: %d\n", tests_passed, tests_failed);

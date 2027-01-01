@@ -98,9 +98,10 @@ void nd500_instr_Psum(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
          * against the 55 of D, and one rounding is not two. */
         unsigned exc = 0;
         uint64_t product = nd500_fx_mul(x_bits, y_bits, is_double, &exc);
-        uint64_t result_bits = nd500_fx_add(product, reg_bits, is_double, &exc);
+        unsigned sum_exc = 0;
+        uint64_t result_bits = nd500_fx_add(product, reg_bits, is_double, &sum_exc);
         nd500_write_float_reg(cpu, reg_num, result_bits, is_double);
-        nd500_float_status(cpu, fi->address, result_bits, exc, is_double);
+        nd500_float_status_after_product(cpu, fi->address, result_bits, exc, sum_exc, is_double);
         return;
     }
 

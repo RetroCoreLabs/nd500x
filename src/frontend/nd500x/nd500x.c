@@ -86,6 +86,7 @@ static void print_usage(const char* prog) {
     printf("  --dump <file>            Load the dump of an ended ND-500 program (NAME-001.DUMP) and serve it\n");
     printf("                           to a debugger (--dap, port 4500 when not given); nothing runs\n");
     printf("  --dap-wait               With --dap: run nothing until a client sent configurationDone\n");
+    printf("  --cpu <nd500|nd5000>     Which machine the processor is (default: nd500; NDIX: nd5000)\n");
     printf("  --max-steps <n>          Maximum instructions to execute (default: unlimited)\n");
     printf("  --fault-limit <n>        Shell: end a program after n fatal traps without progress\n");
     printf("                           (default: 1000, 0: never)\n");
@@ -245,6 +246,19 @@ static const char* expand_tilde(const char* in, char* out, size_t out_size) {
     return out;
 }
 
+/* The machine named by --cpu and the ini key cpu. False: the name is not known. */
+static bool set_generation(const char* name) {
+    if (strcasecmp(name, "nd500") == 0) {
+        nd500_settings()->generation = ND500_GENERATION_ND500;
+    } else if (strcasecmp(name, "nd5000") == 0) {
+        nd500_settings()->generation = ND500_GENERATION_ND5000;
+    } else {
+        fprintf(stderr, "nd500x: '%s' is not a processor; it is nd500 or nd5000\n", name);
+        return false;
+    }
+    return true;
+}
+
 /* Load an ini/config file: simple "key = value" lines, '#'/';' comments,
  * '[section]' lines ignored. Recognised keys: sintran-root, user,
  * terminal-type, telnet-port, monitor. Command-line flags override these
@@ -265,6 +279,7 @@ static int load_config(const char* path, int* telnet_port, int* monitor_mode, in
          * truncated there is caught here with a warning instead. */
         char rootbuf[512];
         if (strcasecmp(key, "fault-limit") == 0)       nd500x_shell_set_fault_limit((int)strtol(val, NULL, 0));
+        else if (strcasecmp(key, "cpu") == 0)        { if (!set_generation(val)) { fclose(f); return -2; } }
         else if (strcasecmp(key, "sintran-root") == 0)      mon_config_set_sintran_root(expand_tilde(val, rootbuf, sizeof rootbuf));
         else if (strcasecmp(key, "user") == 0)       { mon_config_set_current_user(val); if (user_set) *user_set = 1; }
         else if (strcasecmp(key, "terminal-type") == 0) mon_set_terminal_type(1, atoi(val));
@@ -479,6 +494,8 @@ int main(int argc, char** argv) {
             ndix_kernel = argv[++i];
         } else if (strcmp(argv[i], "--run") == 0) {
             run_mode = 1;
+        } else if (strcmp(argv[i], "--cpu") == 0 && i + 1 < argc) {
+            if (!set_generation(argv[++i])) return 1;
         } else if (strcmp(argv[i], "--max-steps") == 0 && i + 1 < argc) {
             max_steps = strtoull(argv[++i], NULL, 0);
         } else if (strcmp(argv[i], "--fault-limit") == 0 && i + 1 < argc) {

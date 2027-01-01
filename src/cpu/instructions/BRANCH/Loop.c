@@ -80,7 +80,7 @@
  * Flags: Z (zero), S (sign) - based on modified index value (manual 13.6)
  *   The other data status bits are cleared. With a step of zero the two machines
  *   differ: the ND-500 sets Z and S from the index that stays (002332B, 002340B),
- *   the ND-5000 from the constant 1, so both are off (003703B). This is the latter.
+ *   the ND-5000 from the constant 1, so both are off (003703B).
  *
  * Trap conditions:
  *   - Addressing traps for operand access
@@ -314,7 +314,9 @@ void nd500_instr_Loop(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             case ND500_DTYPE_WORD:     step_zero = ((int32_t)step == 0); break;
             default: break;
         }
-        if (!step_zero) {
+        if (step_zero) {
+            nd500_loop_step_zero_status(cpu, index, data_type);
+        } else {
             // Add step to index (full 32-bit operation)
             uint64_t new_index = index + step;
 

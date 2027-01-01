@@ -112,12 +112,27 @@ void nd500_instr_Biconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * addressed byte changes, the decoder gives its byte and bit position. */
     nd500_write_operand_value(cpu, &fi->operands[1], bit_result ? 1 : 0, ND500_DTYPE_BIT);
 
-    /* Set flags: Z (result is 0), S (result is 1) */
-    if (bit_result) {
+    /* Z: the result is 0. S: the ND-5000 saves the status at the width of one bit (003172B, TYP,BI
+     * with ST,SAVA), so the bit itself is the sign; in the ND-500 the result is the number 1, which
+     * has no sign. */
+    bool zero = !bit_result;
+    if (fi->opcode == 0xFD58 && fi->operands[1].mode != ND500_ADDR_REGISTER &&
+        cpu->generation == ND500_GENERATION_ND500) {
+        /* Only F to memory on the ND-500: 002725B saves the status of the whole byte it writes, and
+         * 005217B then switches off S alone. So Z is on only when the other seven bits of the byte
+         * are 0 too. The manual (15.2) says "result = 0 -> Z"; the microprogram goes first. */
+        nd500_use_alternative_domain(cpu, &fi->operands[1]);
+        zero = nd500_read_memory_8(cpu, fi->operands[1].effective_address) == 0;
+        nd500_use_alternative_domain(cpu, NULL);
+    }
+    if (zero) {
+        nd500_set_flag(cpu, ND500_FLAG_Z);
+    } else {
         nd500_clear_flag(cpu, ND500_FLAG_Z);
+    }
+    if (bit_result && cpu->generation == ND500_GENERATION_ND5000) {
         nd500_set_flag(cpu, ND500_FLAG_S);
     } else {
-        nd500_set_flag(cpu, ND500_FLAG_Z);
         nd500_clear_flag(cpu, ND500_FLAG_S);
     }
 

@@ -38,6 +38,10 @@ static int tests_failed = 0;
 
 static Nd500Machine m;
 static Nd500Cpu cpu;
+/* The machine the next enter_handler makes. */
+static Nd500Generation machine_kind = ND500_GENERATION_ND500;
+#define LOW_LIMIT     0x80000u
+#define HIGH_LIMIT    0x80010u
 
 /* The program has just trapped (overflow, enabled) and the handler's ENTT has run. */
 static bool enter_handler(uint32_t status, bool with_table)
@@ -45,6 +49,9 @@ static bool enter_handler(uint32_t status, bool with_table)
     memset(&m, 0, sizeof m);
     nd500_machine_init(&m, MEMORY_SIZE);
     nd500_cpu_init(&cpu, &m);
+    cpu.generation = machine_kind;
+    cpu.LL = LOW_LIMIT;
+    cpu.HL = HIGH_LIMIT;
     nd500_trap_clear();
     nd500_bus_write8(&m, PROGRAM, NEG_W1);
     nd500_bus_write8(&m, PROGRAM + 1u, NEG_W1);
@@ -88,6 +95,27 @@ int main(void)
         CHECK(cpu.ST2 == 0x40u, "ST2 in the frame is not taken");
         nd500_machine_free(&m);
     }
+
+    /* ENTT: the ND-500 switches the address limits off for the handler (HL := LL, 012540B-012543B);
+     * the ND-5000 leaves them. RETT: bit 18 comes from the frame and bit 20 from the kept copy on
+     * the ND-500 (011770B, 07773777740B); on the ND-5000 it is the other way round (014425B,
+     * 07776777740B). Only bit 20 is looked at: bit 18 is the branch trap bit, which every
+     * instruction sets or clears anew, so it is off again when RETT has ended. */
+    for (int kind = 0; kind < 2; kind++) {
+        machine_kind = kind == 0 ? ND500_GENERATION_ND500 : ND500_GENERATION_ND5000;
+        printf("=== %s ===\n", kind == 0 ? "ND-500" : "ND-5000");
+        CHECK(enter_handler(0u, false), "the handler is entered");
+        CHECK(cpu.LL == LOW_LIMIT && cpu.HL == (kind == 0 ? LOW_LIMIT : HIGH_LIMIT),
+              kind == 0 ? "ENTT makes HL equal to LL" : "ENTT leaves HL");
+        uint32_t st = nd500_bus_read32(&m, ST1_IN_FRAME);
+        nd500_bus_write32(&m, ST1_IN_FRAME, st | BIT(18) | BIT(20));
+        cpu.trap_saved_OTE1 = BIT(9);
+        bool on = nd500_cpu_step(&cpu);
+        printf("  after RETT: PC=0x%X ST1=0x%08X\n", cpu.PC, cpu.ST1);
+        CHECK(on && ((cpu.ST1 & BIT(20)) != 0u) == (kind == 1), "bit 20 of the frame is taken by the ND-5000 only");
+        nd500_machine_free(&m);
+    }
+    machine_kind = ND500_GENERATION_ND500;
 
     printf("=== a trap bit set in the frame, its trap not enabled ===\n");
     CHECK(enter_handler(0u, false), "the handler is entered");

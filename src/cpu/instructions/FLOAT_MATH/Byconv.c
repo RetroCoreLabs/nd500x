@@ -99,7 +99,7 @@ void nd500_instr_Byconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
         bool fits = true;
-        source_value = nd500_real_to_integer(float_bits, false, false, 8, &fits);
+        source_value = nd500_real_to_integer(float_bits, false, false, false, 8, &fits);
         overflow = !fits;
     } else if (fi->opcode == 0xFD5E) {
         /* D BYCONV: Double to byte (truncate toward zero) */
@@ -112,7 +112,7 @@ void nd500_instr_Byconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
         bool fits = true;
-        source_value = nd500_real_to_integer(double_bits, true, false, 8, &fits);
+        source_value = nd500_real_to_integer(double_bits, true, false, false, 8, &fits);
         overflow = !fits;
     } else {
         printf("[ERROR] BYCONV at PC=0x%08X: Unknown opcode 0x%04X\n",

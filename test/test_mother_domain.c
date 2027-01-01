@@ -47,6 +47,7 @@ static void build(void)
     memset(&m, 0, sizeof m);
     nd500_machine_init(&m, MEMORY_SIZE);
     nd500_cpu_init(&cpu, &m);
+    cpu.generation = ND500_GENERATION_ND5000;   /* the flag "in a handler" is in the table on this machine */
     nd500_trap_clear();
     const uint8_t handler[] = { 0xBC, 0xCD, 0x7F, 0xCD, 0x7F, 0x83 };   /* ENTT, RETT */
     for (uint32_t d = TOP; d <= CHILD; d++) {

@@ -264,6 +264,7 @@ void nd500_instr_Clte(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     uint32_t bit_in_half = 1U << (bit_number & 31);
 
     // Clear bit in Own Trap Enable register (OTE1 for bits 0-31, OTE2 for bits 32-63)
+    nd500_take_trap_enable_mask(cpu);
     (void)nd500_load_own_trap_enable(cpu, fi->address, (bit_number < 32) ? 1 : 2,
                                      ((bit_number < 32) ? cpu->OTE1 : cpu->OTE2) & ~bit_in_half);
 

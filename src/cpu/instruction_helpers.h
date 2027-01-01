@@ -423,6 +423,14 @@ uint64_t nd500_float_finish(Nd500Cpu* cpu, uint32_t pc, double result, bool is_d
 void nd500_float_status(Nd500Cpu* cpu, uint32_t pc, uint64_t bits, unsigned exc, bool is_double);
 
 /*
+ * The same for MULAD and PSUM, a product and then a sum. On the ND-500 a product that is too small
+ * sets FU and leaves Z to the sum (002133B and 002153B save the status of the sum, 005222B adds FU).
+ * The ND-5000 collects both with ST,ACCF; whether Z is on there is not known, it is set here.
+ */
+void nd500_float_status_after_product(Nd500Cpu* cpu, uint32_t pc, uint64_t bits, unsigned product_exc,
+                                      unsigned sum_exc, bool is_double);
+
+/*
  * Floating divide by zero (manual 6.5.1, DZ). The caller has stored the quotient from
  * nd500_fx_div (the largest value with the sign of the dividend, or zero for a zero
  * dividend). This sets Z and S from that quotient, clears C and O and the FO and FU
@@ -1119,21 +1127,24 @@ void nd500_subroutine_return(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, c
 
 // Single precision conversions
 uint32_t nd500_float_from_int32(int32_t value);
-/* 15.3 rounding to a whole number by the 7.2.7 rule (instruction_helpers.c). */
-int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool* too_big);
+/* 15.3 rounding to a whole number (instruction_helpers.c). half_up: the ND-500, where a number
+ * exactly halfway goes away from zero; else the 7.2.7 rule of the ND-5000, to the even neighbour. */
+int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool half_up, bool* too_big);
 
 /**
  * The whole number in a float or double, for BYCONV, HCONV, WCONV (15.2) and
  * BYCONR, HCONR, WCONR (15.3).
  * @param bits      The float (low 32 bits) or double
  * @param is_double The type of bits
- * @param rounded   true: rounded by 7.2.7, false: the fraction is cut off
+ * @param rounded   true: rounded, false: the fraction is cut off
+ * @param half_up   With rounded: true for the ND-500 (a half goes away from zero), false for
+ *                  the ND-5000 (a half goes to the even neighbour)
  * @param width     Bits of the destination: 8, 16 or 32
  * @param fits      Set to whether the number fits in a signed integer of that width
  * @return The low 32 bits of the number, a negative one in two's complement
  */
-uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded, unsigned width,
-                               bool* fits);
+uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded, bool half_up,
+                               unsigned width, bool* fits);
 
 /**
  * The end of a conversion to BY, H or W: store the low part in operand 1, set Z and S
@@ -1153,9 +1164,19 @@ typedef enum
 {
     ND500_LOOP_JUMP,      /**< go on: P + displacement */
     ND500_LOOP_NEXT,      /**< the loop is over: next instruction */
-    ND500_LOOP_STEP_ZERO, /**< LOOP with a step of zero: nothing changed yet, IOV */
+    ND500_LOOP_STEP_ZERO, /**< LOOP with a step of zero: the status is set, the index stays, IOV */
     ND500_LOOP_STOPPED    /**< a trap stopped the instruction */
 } Nd500LoopResult;
+
+/**
+ * Z and S of a LOOP with the step zero. The ND-500 takes them from the index that stays
+ * (002332B, 002340B), as 13.6 says. In the ND-5000 both are off: 000637B saves the status of a
+ * zero, but LOOP_IOV saves it again from the constant 1 (003676B, 003703B).
+ * @param cpu    CPU state
+ * @param index  The index
+ * @param dtype  The data type of the index
+ */
+void nd500_loop_step_zero_status(Nd500Cpu* cpu, uint64_t index, Nd500DataType dtype);
 
 /**
  * F and D LOOP (13.6), LOOPI (13.4) and LOOPD (13.5): change the index, set Z and S

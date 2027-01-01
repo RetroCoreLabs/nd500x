@@ -88,9 +88,10 @@ void nd500_instr_Mulad(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
          * stays set (MICRO-5800-B30 @002633, @027220). */
         unsigned exc = 0;
         uint64_t product = nd500_fx_mul(r0, x, is_double, &exc);
-        uint64_t r = nd500_fx_add(product, y, is_double, &exc);
+        unsigned sum_exc = 0;
+        uint64_t r = nd500_fx_add(product, y, is_double, &sum_exc);
         nd500_write_float_reg(cpu, fi->target_register, r, is_double);
-        nd500_float_status(cpu, fi->address, r, exc, is_double);
+        nd500_float_status_after_product(cpu, fi->address, r, exc, sum_exc, is_double);
         return;
     }
 

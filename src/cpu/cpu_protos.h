@@ -9,6 +9,7 @@
 
 #ifndef CPU_PROTOS_H
 #define CPU_PROTOS_H
+#include "nd500_settings.h"   /* Nd500Generation */
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -126,6 +127,8 @@ typedef struct {
 } Nd500TrapState;
 
 typedef struct Nd500Cpu {
+    /* Which machine this is. Set by nd500_cpu_init from the settings; a reset keeps it. */
+    Nd500Generation generation;
     /* Core registers */
     uint32_t PC;
     /* Integer */
@@ -839,6 +842,8 @@ void nd500_dit_write_tha(Nd500Cpu* cpu, uint32_t domain, uint32_t value);
 /* THA belongs to the domain: after a change of CED the live one is made that of the domain now
  * executing. Nothing is done without a domain information table. */
 void nd500_load_domain_tha(Nd500Cpu* cpu);
+/* ND-5000: takes TEMM1 and TEMM2 from the domain information table, where there is one. */
+void nd500_take_trap_enable_mask(Nd500Cpu* cpu);
 /* Apply a domain's PiA (privilege) to live ST1; privilege follows CED across
  * domain transitions (trap dispatch, RETT, domain return). No-op without a DIT. */
 void nd500_apply_domain_pia(Nd500Cpu* cpu, uint32_t domain);
@@ -999,13 +1004,16 @@ static inline void nd500_data_address(Nd500Cpu* cpu, uint32_t address, bool is_w
     nd500_look_at_data_address(cpu, address, is_write);
 }
 
-/* The logical address lies in the area that LL and HL guard: LL <= address < HL, unsigned.
- * HL below LL guards everything outside HL to LL; equal registers guard nothing. The manual
- * writes LL < address <= HL; the comparators of the board (drawing 5108, sheet 4) decide. */
+/* The logical address lies in the area that LL and HL guard: LL < address <= HL, unsigned
+ * (ND-05.009.4, 6.5.3: "unsigned greater than the LL register and less than or equal to the
+ * HL register"). HL below LL guards 0 to HL and everything above LL ("access to addresses
+ * from HL+1 to LL will not be trapped"); equal registers guard nothing. Norsk Data's own
+ * test program DESMODUR, part TRAP-1, agrees with these edges. Until 2027-01-01 LL was
+ * counted in and HL out, from a reading of drawing 5108 sheet 4 that was wrong. */
 static inline bool nd500_in_guarded_area(const Nd500Cpu* cpu, uint32_t address) {
     if (cpu->LL == cpu->HL) return false;
-    if (cpu->LL < cpu->HL) return address >= cpu->LL && address < cpu->HL;
-    return address >= cpu->LL || address < cpu->HL;
+    if (cpu->LL < cpu->HL) return address > cpu->LL && address <= cpu->HL;
+    return address > cpu->LL || address <= cpu->HL;
 }
 void trap_stack_underflow(Nd500Cpu* cpu, uint32_t pc);
 void trap_breakpoint(Nd500Cpu* cpu, uint32_t pc);

@@ -99,6 +99,12 @@ void nd500_instr_Fconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
+        /* The ND-500 adds 1 to the last bit first, unless the upper half is zero (microcode
+         * 000431B, 002752B, 002756B, 002757B), and then cuts the lower half off. So a lower half of
+         * all ones comes out one unit higher. */
+        if (cpu->generation == ND500_GENERATION_ND500 && (double_bits >> 32) != 0) {
+            double_bits++;
+        }
         float_result = nd500_double_to_single(double_bits);
     } else {
         printf("[ERROR] FCONV at PC=0x%08X: Unknown opcode 0x%04X\n",

@@ -90,9 +90,19 @@ void nd500_instr_Smatch(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* Naive substring search: advance I2 until the substring matches at I2. */
     bool found = false;
-    while (str_index + sublen <= string_desc.element_count) {
+    /* The ND-500 compares byte by byte until the string itself ends (004603B-004615B): a match
+     * that has begun and runs past the end stops the search, with I2 on its first byte. */
+    const bool is_nd500 = cpu->generation == ND500_GENERATION_ND500;
+    bool ran_out = false;
+    while (is_nd500 ? str_index < string_desc.element_count
+                    : str_index + sublen <= string_desc.element_count) {
         bool match = true;
         for (uint32_t i = 0; i < sublen; i++) {
+            if (str_index + i >= string_desc.element_count) {
+                match = false;
+                ran_out = true;
+                break;
+            }
             uint8_t s = nd500_read_memory_8(cpu, substr_desc.base_address + sub_start + i);
             uint8_t d = nd500_read_memory_8(cpu, string_desc.base_address + str_index + i);
             /* A page fault on either read aborts the instruction with I2 and
@@ -111,11 +121,14 @@ void nd500_instr_Smatch(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             found = true;
             break;
         }
+        if (ran_out) {
+            break;
+        }
         str_index++;
     }
 
     /* I1 is left unmodified; I2 updated to the match position or next element. */
-    if (!found) {
+    if (!found && !ran_out) {
         str_index = string_desc.element_count;
     }
     cpu->I[1] = str_index;

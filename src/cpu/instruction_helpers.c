@@ -892,8 +892,11 @@ uint64_t nd500_read_register_by_type(Nd500Cpu* cpu, uint8_t reg_num, Nd500DataTy
  * bit, G the first fraction bit, St the OR of the fraction bits below G; "if
  * G=1 and (St=1 or L=1) then add one". So 0.5 gives 0, 1.5 gives 2, 2.5 gives
  * 2. The format is sign and magnitude, so the rule works on the magnitude:
- * -1.5 gives -2, -0.5 gives 0. Owner decision 2026-11-24. */
-static uint64_t nd500_nd_integer_part(uint64_t bits, int mb, bool round) {
+ * -1.5 gives -2, -0.5 gives 0. That is the ND-5000.
+ * The ND-500 (half_up) adds one at the bit below the last one and cuts off (ND-500 binder
+ * with drawings, pages 121 and 137 to 141), so a number exactly halfway goes away from zero:
+ * 0.5 gives 1, 2.5 gives 3, -2.5 gives -3. Owner decision 2027-01-01. */
+static uint64_t nd500_nd_integer_part(uint64_t bits, int mb, bool round, bool half_up) {
     uint64_t sign = bits >> (mb + 9) & 1;
     int efield = (int)((bits >> mb) & 0x1FF);
     uint64_t mant_mask = ((uint64_t)1 << mb) - 1;
@@ -908,21 +911,21 @@ static uint64_t nd500_nd_integer_part(uint64_t bits, int mb, bool round) {
     uint64_t half = (uint64_t)1 << (frac - 1);          /* G alone */
     bool l = frac <= mb && ((sig >> frac) & 1);         /* units bit (0 when there is no integer bit) */
     sig &= ~frac_mask;
-    if (round && (low > half || (low == half && l))) sig += (uint64_t)1 << frac;
+    if (round && (low > half || (low == half && (l || half_up)))) sig += (uint64_t)1 << frac;
     if (sig == 0) return 0;
     if (sig >> (mb + 1)) { sig >>= 1; efield++; }       /* rounded up a binade */
     return (sign << (mb + 9)) | ((uint64_t)efield << mb) | (sig & mant_mask);
 }
 
 /* WCONR, HCONR, BYCONR (15.3 "The result is rounded"): the float or double
- * rounded to a whole number by the same 7.2.7 rule as INTR above (half to the
- * even neighbour, on the magnitude). Worked on the exact bits, no host float.
+ * rounded to a whole number by the same rule as INTR above (a half to the even
+ * neighbour in the ND-5000, away from zero in the ND-500, on the magnitude). Worked on the exact bits, no host float.
  * *too_big is set when the magnitude is 2**62 or more (then 0 is returned);
  * every destination range is far below that. */
-int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool* too_big) {
+int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool half_up, bool* too_big) {
     int mb = is_double ? 54 : 22;
     *too_big = false;
-    uint64_t r = nd500_nd_integer_part(bits, mb, true);
+    uint64_t r = nd500_nd_integer_part(bits, mb, true, half_up);
     int efield = (int)((r >> mb) & 0x1FF);
     if (efield == 0) return 0;
     int e = efield - 256;                               /* value = sig * 2**(e - mb - 1) */
@@ -939,8 +942,8 @@ int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool* too_big) {
  * two's complement, and set O when the number does not fit: ND-500 EX,CTI and
  * EX,CTIR with 002726B, 002732B, 002736B; ND-5000 FL_INT 023636B-023674B,
  * DFL_INT 023675B-023736B, and CTBY, CTHW, CTW 027542B-027616B. */
-uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded, unsigned width,
-                               bool* fits)
+uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded, bool half_up,
+                               unsigned width, bool* fits)
 {
     bool negative = false;
     uint64_t significand = 0;
@@ -959,7 +962,7 @@ uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded, unsi
     {
         /* The significand has at most 55 bits, so this one always fits. */
         bool too_big = false;
-        int64_t whole = nd500_round_to_integer(bits, is_double, &too_big);
+        int64_t whole = nd500_round_to_integer(bits, is_double, half_up, &too_big);
         magnitude = (whole < 0) ? (0u - (uint64_t)whole) : (uint64_t)whole;
     }
     else
@@ -988,6 +991,18 @@ void nd500_store_converted_integer(Nd500Cpu* cpu, const Nd500FetchedInstruction*
     {
         nd500_set_flag(cpu, ND500_FLAG_O);
         trap_integer_overflow(cpu, fi->address);
+    }
+}
+
+void nd500_loop_step_zero_status(Nd500Cpu* cpu, uint64_t index, Nd500DataType dtype)
+{
+    if (cpu->generation == ND500_GENERATION_ND500)
+    {
+        nd500_set_flags_zs(cpu, index, dtype);
+    }
+    else
+    {
+        nd500_set_flags_zs(cpu, 1, ND500_DTYPE_WORD);
     }
 }
 
@@ -1025,6 +1040,7 @@ Nd500LoopResult nd500_float_loop(Nd500Cpu* cpu, const Nd500FetchedInstruction* f
     uint64_t exponent = is_double ? ((step >> 54) & 0x1FFu) : ((step >> 22) & 0x1FFu);
     if (exponent == 0)
     {
+        nd500_loop_step_zero_status(cpu, index, dtype);
         return ND500_LOOP_STEP_ZERO;
     }
 
@@ -1058,7 +1074,8 @@ void nd500_execute_integer_part(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
-    uint64_t r = nd500_nd_integer_part(x, is_double ? 54 : 22, round);
+    uint64_t r = nd500_nd_integer_part(x, is_double ? 54 : 22, round,
+                                       cpu->generation == ND500_GENERATION_ND500);
     if (is_double) {
         nd500_write_double_register(cpu, fi->target_register, r);
     } else {
@@ -1247,6 +1264,25 @@ void nd500_float_status(Nd500Cpu* cpu, uint32_t pc, uint64_t bits, unsigned exc,
     } else if (exc & ND500_FX_FU) {
         trap_floating_underflow(cpu, pc);
     }
+}
+
+void nd500_float_status_after_product(Nd500Cpu* cpu, uint32_t pc, uint64_t bits, unsigned product_exc,
+                                      unsigned sum_exc, bool is_double) {
+    unsigned exc = product_exc | sum_exc;
+    if (cpu->generation == ND500_GENERATION_ND500 && !(sum_exc & ND500_FX_FU) &&
+        (product_exc & ND500_FX_FU)) {
+        nd500_set_flags_zs_float(cpu, bits, is_double);   /* Z from the sum; also clears C and O */
+        uint32_t zero = cpu->ST1 & ND500_FLAG_Z;
+        cpu->ST1 &= ~(ND500_FLAG_FO | ND500_FLAG_FU);
+        cpu->ST1 |= ND500_FLAG_FU | ((exc & ND500_FX_FO) ? ND500_FLAG_FO : 0u) | zero;
+        if (exc & ND500_FX_FO) {
+            trap_floating_overflow(cpu, pc);
+        } else {
+            trap_floating_underflow(cpu, pc);
+        }
+        return;
+    }
+    nd500_float_status(cpu, pc, bits, exc, is_double);
 }
 
 void nd500_float_divide_by_zero(Nd500Cpu* cpu, uint32_t pc, uint64_t quotient, bool is_double)
@@ -1648,12 +1684,11 @@ uint64_t nd500_read_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, 
      *
      * | Instruction type | :S (6-bit) | :B (byte) | :H (half) | :W (word) |
      * |------------------|------------|-----------|-----------|-----------|
-     * | BY               | SX         | NC        | low byte* | IOS       |
+     * | BY               | SX         | NC        | IOS       | IOS       |
      * | H                | SX         | SX        | NC        | IOS       |
      * | W                | SX         | SX        | SX        | NC        |
      *
      * SX = sign extended, NC = no conversion, IOS = illegal operand specifier
-     * * owner decision 2026-11-24, against the table: see case ND500_DTYPE_BYTE
      *
      * Note: "SX - sign extended (unless instruction calls for unsigned)"
      * Even for unsigned operations (UMUL, UDIV), constants are first sign-extended,
@@ -1749,21 +1784,15 @@ uint64_t nd500_read_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, 
                 return raw_val;  /* NC for halfword constant */
 
             case ND500_DTYPE_BYTE:
-                /* Table 13 (ND-05.009.4 page 119) makes type BY with a :H constant
-                 * IOS. Owner decision 2026-11-24: it is NOT IOS here, against the
-                 * table, because the real PLANC-500 G compiler writes BY := 128 as
-                 * 06 CE 00 80 (:H constant) for an ordinary ABS of a set, so its
-                 * own programs would trap under the strict rule. The manual says
-                 * nothing about the value; the byte operand takes the LOW byte of
-                 * the halfword (the only part a byte destination can hold; the code
-                 * before commit 097f181 passed the halfword and the byte callers
-                 * cut it to the low byte). Flags then come from that byte as for
-                 * any byte operand. To be checked again once a working ND-500 /
-                 * ND-5000 microcode CPU exists. :W, :F and :D stay IOS. */
-                if (op->data_len == 2) {
-                    return raw_val & 0xFFu;
-                }
-                if (op->data_len > 2) {
+                /* Table 13 (ND-05.009.4 page 119), type BY: a :H, :W, :F or :D constant
+                 * is IOS, on the ND-500 and on the ND-5000. The ND-5000 description
+                 * (ND-05.020.01, hardware reasons for IOS) has "illegal constant", and
+                 * its microprogram converts only to F and D (000060B-000062B, all other
+                 * entries of the constant mismatch go to ILL_OP_SPEC).
+                 * The PLANC-500 G compiler writes BY := 128 as 06 CE 00 80 (:H constant)
+                 * for an ABS of a set. That is a fault of the compiler: such a program
+                 * stops here with trap 34. */
+                if (op->data_len > 1) {
                     trap_illegal_operand(cpu, cpu->cur_instr_pc);
                     return 0;
                 }

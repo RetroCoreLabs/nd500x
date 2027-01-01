@@ -978,6 +978,11 @@ int nd500_ndix_boot(Nd500Machine* m, const Nd500NdixBoot* cfg) {
         notice("ndix-boot: no cpu linked");
         return -1;
     }
+    /* NDIX runs as an ND-5000 here. Its source has a build for each machine (#ifdef SAMSON is the
+     * ND-5000). This kernel returns from its trap handlers with LREGBL, an instruction of the '87
+     * extension (seen when it ran, commit 7961db3), and its trap handling has been run with the
+     * ND-5000's rules only. Which build the image is has not been read from the image itself. */
+    m->cpu->generation = ND500_GENERATION_ND5000;
     if (!cfg || !cfg->kernel_path || !cfg->kernel_path[0]) {
         notice("ndix-boot: no kernel path given");
         return -1;

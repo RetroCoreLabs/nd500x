@@ -137,6 +137,9 @@ void nd500_set_ext_device_hooks(int (*write)(Nd500Cpu* cpu, uint32_t device, uin
 
 int nd500_ext_device_write(Nd500Cpu* cpu, uint32_t device, uint32_t value)
 {
+    /* Device 0 is the octobus / ACCP of the ND-5000. That an ND-500 has nothing there is inferred
+     * from the manual calling WEXT an '87 extension; it is not measured. */
+    if (cpu->generation != ND500_GENERATION_ND5000) return 1;
     return (s_ext_write_fn != NULL) ? s_ext_write_fn(cpu, device, value) : 1;
 }
 
@@ -209,6 +212,7 @@ void nd500_cpu_init(Nd500Cpu* cpu, Nd500Machine* machine) {
     if (!cpu) return;
     memset(cpu, 0, sizeof(*cpu));
     cpu->machine = machine;
+    cpu->generation = nd500_settings()->generation;
     cpu->same_trap.pc = cpu->same_trap.data = 0xFFFFFFFFu;
     if (machine) machine->cpu = cpu;
 
@@ -752,7 +756,12 @@ invalid00_done: ;
         return false;
     }
     if (cpu->LL != cpu->HL) {
-        for (uint32_t i = 0; i < fi.total_len; i++) {
+        /* The ND-500 compares the address the instruction starts at and nothing else: "It is
+         * the starting address of the access that is checked against LL and HL" (ND-05.009.4,
+         * 6.5.3); DESMODUR, part ERBE-ENTT at 41D9H, fails when later bytes count. The ND-5000
+         * looks at every byte here; what the real one does has not been read. */
+        const uint32_t compared = cpu->generation == ND500_GENERATION_ND500 ? 1u : fi.total_len;
+        for (uint32_t i = 0; i < compared; i++) {
             if (nd500_in_guarded_area(cpu, old_pc + i)) cpu->fetched_in_area = 1;
         }
     }
@@ -1266,6 +1275,8 @@ int nd500_embedded = 0;
 #define DIT_OFF_CTE2      162u
 #define DIT_OFF_MTE1      166u
 #define DIT_OFF_MTE2      170u
+#define DIT_OFF_TEMM1     174u
+#define DIT_OFF_TEMM2     178u
 #define DIT_OFF_THA       182u
 #define DIT_OFF_MD        186u
 #define DIT_OFF_ITH       187u
@@ -1353,6 +1364,8 @@ bool nd500_dit_read_ith(Nd500Cpu* cpu, uint32_t domain) {
 
 void nd500_dit_write_ith(Nd500Cpu* cpu, uint32_t domain, bool inside) {
     if (!cpu || !cpu->machine || !cpu->dit_configured) return;
+    /* The ND-500 has the flag in the register block of the process. */
+    if (cpu->generation != ND500_GENERATION_ND5000) return;
     ndix_dit_w8(cpu, domain, DIT_OFF_ITH, (uint8_t)(inside ? 1u : 0u));
 }
 
@@ -1371,7 +1384,7 @@ void nd500_dit_write_ith(Nd500Cpu* cpu, uint32_t domain, bool inside) {
  * field is all there is, and these behave exactly as before. */
 bool nd500_is_in_trap_handler(Nd500Cpu* cpu) {
     if (!cpu) return false;
-    if (cpu->machine && cpu->dit_configured) {
+    if (cpu->machine && cpu->dit_configured && cpu->generation == ND500_GENERATION_ND5000) {
         return nd500_dit_read_ith(cpu, cpu->CED);
     }
     return cpu->in_trap_handler;
@@ -1452,6 +1465,16 @@ void nd500_set_in_trap_handler(Nd500Cpu* cpu, bool inside) {
     nd500_dit_write_ith(cpu, cpu->CED, inside);
 }
 
+/* The trap enable modification mask has no register of its own in the ND-5000: OTE1:=, OTE2:=,
+ * SETE, CLTE, TEMM1=: and TEMM2=: read it from the domain information table each time (012137B,
+ * 012076B, 012230B). Without a table, and in the ND-500, the register holds it. */
+void nd500_take_trap_enable_mask(Nd500Cpu* cpu) {
+    if (!cpu || !cpu->machine || !cpu->dit_configured) return;
+    if (cpu->generation != ND500_GENERATION_ND5000) return;
+    cpu->TEMM1 = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_TEMM1);
+    cpu->TEMM2 = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_TEMM2);
+}
+
 void nd500_load_domain_tha(Nd500Cpu* cpu) {
     if (!cpu || !cpu->machine || !cpu->dit_configured) return;
     cpu->THA = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_THA);
@@ -1474,13 +1497,15 @@ void nd500_load_domain_limits(Nd500Cpu* cpu) {
 void nd500_keep_trapped_status(Nd500Cpu* cpu) {
     cpu->trap_saved_ST1 = cpu->ST1;
     cpu->trap_saved_ST2 = cpu->ST2;
-    if (!cpu->machine || !cpu->dit_configured) return;
+    /* The ND-5000 has the two words in the domain information table (216B, 222B), the ND-500 in the
+     * register block of the process. */
+    if (!cpu->machine || !cpu->dit_configured || cpu->generation != ND500_GENERATION_ND5000) return;
     ndix_dit_w32(cpu, cpu->CED, DIT_OFF_TRAP_ST1, cpu->ST1);
     ndix_dit_w32(cpu, cpu->CED, DIT_OFF_TRAP_ST2, cpu->ST2);
 }
 
 void nd500_kept_trapped_status(Nd500Cpu* cpu, uint32_t* st1, uint32_t* st2) {
-    const bool table = cpu->machine && cpu->dit_configured;
+    const bool table = cpu->machine && cpu->dit_configured && cpu->generation == ND500_GENERATION_ND5000;
     *st1 = table ? ndix_dit_r32(cpu, cpu->CED, DIT_OFF_TRAP_ST1) : cpu->trap_saved_ST1;
     *st2 = table ? ndix_dit_r32(cpu, cpu->CED, DIT_OFF_TRAP_ST2) : cpu->trap_saved_ST2;
 }

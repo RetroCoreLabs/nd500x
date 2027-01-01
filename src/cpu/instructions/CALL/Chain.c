@@ -170,6 +170,15 @@
 /* The address without its segment number: 005335B LARG=00777777777 */
 #define CHAIN_ADDRESS_IN_SEGMENT 0x07FFFFFFu
 
+/* Tells if a link ends the chain. The ND-500 looks at the address inside the segment only: the
+ * mask of 005335B is 777777777B, so address 0 of any segment ends the chain (005341B, 005344B).
+ * The ND-5000 looks at the whole word: its mask is SC14 - 1, and SC14 is always 0 (010413B,
+ * 010425B, 010433B). */
+static bool chain_is_zero(const Nd500Cpu* cpu, uint32_t link) {
+    return cpu->generation == ND500_GENERATION_ND500 ? (link & CHAIN_ADDRESS_IN_SEGMENT) == 0
+                                                     : link == 0;
+}
+
 static int chain_dbg(void) {
     static _Atomic int latch = -1;
     if (latch < 0) latch = nd500_settings()->chaindbg;
@@ -220,7 +229,7 @@ void nd500_instr_Chain(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      *
      * Both microprograms do the same (ND-500 005335B to 005356B, ND-5000 010412B
      * to 010441B): the address and every link are tested BEFORE they go to the
-     * register. When the address within the segment (the lower 27 bits) is zero,
+     * register. When it is zero (chain_is_zero above: not the same in both machines),
      * the walk ends with K set, and the register gets the last element before it.
      *
      * The manual, 15.7, says of the zero link "This will also cause an illegal
@@ -233,7 +242,7 @@ void nd500_instr_Chain(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * that is a zero (005341B, 005354B to 005356B; ND-5000 010425B to 010427B).
      * ======================================================================== */
     uint32_t current_addr = start_address;
-    bool zero_link = (start_address & CHAIN_ADDRESS_IN_SEGMENT) == 0;
+    bool zero_link = chain_is_zero(cpu, start_address);
 
     for (int32_t i = 0; i < levels && !zero_link; i++) {
         /* Read the static link: memory[currentAddr + offset] */
@@ -251,7 +260,7 @@ void nd500_instr_Chain(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (chain_dbg()) printf("  CHAIN level %d/%d: addr=0x%08X, link@0x%08X = 0x%08X\n",
                i + 1, levels, current_addr, current_addr + static_link_offset, next_link);
 
-        zero_link = (next_link & CHAIN_ADDRESS_IN_SEGMENT) == 0;
+        zero_link = chain_is_zero(cpu, next_link);
         if (!zero_link) {
             /* Follow the static link to next scope */
             current_addr = next_link;

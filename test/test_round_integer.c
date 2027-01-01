@@ -32,6 +32,7 @@ static uint32_t run(const uint8_t *code, unsigned n, uint32_t a1, uint32_t a2)
     Nd500Cpu cpu;
     nd500_machine_init(&m, MEMORY_SIZE);
     nd500_cpu_init(&cpu, &m);
+    cpu.generation = ND500_GENERATION_ND5000;   /* a half to the even neighbour; the ND-500 is in test_generation.c */
     for (unsigned i = 0u; i < n; i++) {
         nd500_bus_write8(&m, CODE_ADDR + i, code[i]);
     }
@@ -56,6 +57,7 @@ static uint64_t run_d(uint64_t x)
     Nd500Cpu cpu;
     nd500_machine_init(&m, MEMORY_SIZE);
     nd500_cpu_init(&cpu, &m);
+    cpu.generation = ND500_GENERATION_ND5000;   /* a half to the even neighbour; the ND-500 is in test_generation.c */
     for (unsigned i = 0u; i < sizeof code; i++) {
         nd500_bus_write8(&m, CODE_ADDR + i, code[i]);
     }
@@ -81,6 +83,7 @@ static uint64_t run_d_mem(uint64_t x)
     Nd500Cpu cpu;
     nd500_machine_init(&m, MEMORY_SIZE);
     nd500_cpu_init(&cpu, &m);
+    cpu.generation = ND500_GENERATION_ND5000;   /* a half to the even neighbour; the ND-500 is in test_generation.c */
     for (unsigned i = 0u; i < sizeof code; i++) {
         nd500_bus_write8(&m, CODE_ADDR + i, code[i]);
     }

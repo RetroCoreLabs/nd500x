@@ -1,0 +1,301 @@
+/*
+ * The instructions that are not the same in the ND-500 and the ND-5000.
+ *
+ * Nd500Cpu.generation says which machine the processor is. Each case here is one instruction,
+ * run once as each machine. The expected values are those of the two microprograms (10611 for
+ * the ND-500, B30 for the ND-5000); the words are named at the code that does it.
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2025-2026 Ronny Hansen
+ */
+
+#include <stdio.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include "../src/cpu/cpu_protos.h"
+#include "../src/cpu/nd500_instructions.h"
+#include "../src/machine/machine_protos.h"
+#include "../src/cpu/instruction_helpers.h"
+
+#define MEMORY_SIZE (1 << 20)
+#define CODE_ADDR 0x1000u
+
+static int tests_passed = 0;
+static int tests_failed = 0;
+
+static Nd500Machine m;
+static Nd500Cpu cpu;
+
+/* A new machine of the given kind with the code at CODE_ADDR. The caller sets registers and steps. */
+static void build(Nd500Generation generation, const uint8_t *code, uint32_t len)
+{
+    memset(&m, 0, sizeof m);
+    nd500_machine_init(&m, MEMORY_SIZE);
+    nd500_cpu_init(&cpu, &m);
+    cpu.generation = generation;
+    for (uint32_t i = 0u; i < len; i++) {
+        nd500_bus_write8(&m, CODE_ADDR + i, code[i]);
+    }
+    cpu.PC = CODE_ADDR;
+    cpu.ST1 = 0u;
+    cpu.ST2 = 0u;
+    m.run_flag = 1;
+    nd500_trap_clear();
+}
+
+static void step(void)
+{
+    nd500_cpu_step(&cpu);
+}
+
+static void done(void)
+{
+    nd500_machine_free(&m);
+}
+
+static void check(const char *name, bool ok)
+{
+    if (ok) {
+        printf("  [PASS] %s\n", name);
+        tests_passed++;
+    } else {
+        printf("  [FAIL] %s (ST1 0x%08X I1 0x%08X I2 0x%08X A1 0x%08X PC 0x%X)\n", name, cpu.ST1, cpu.I[0],
+               cpu.I[1], cpu.A[0], cpu.PC);
+        tests_failed++;
+    }
+}
+
+static const char *kind(Nd500Generation g)
+{
+    return g == ND500_GENERATION_ND500 ? "ND-500" : "ND-5000";
+}
+
+int main(void)
+{
+    char name[160];
+    printf("Instructions that differ between the ND-500 and the ND-5000\n");
+
+    /* A new processor is what the settings say, and a reset keeps it. */
+    {
+        static const uint8_t noop[] = {0x00};
+        nd500_settings()->generation = ND500_GENERATION_ND5000;
+        build(ND500_GENERATION_ND5000, noop, 1);
+        memset(&cpu, 0, sizeof cpu);
+        nd500_cpu_init(&cpu, &m);
+        check("a new processor takes the machine of the settings", cpu.generation == ND500_GENERATION_ND5000);
+        nd500_cpu_reset(&cpu);
+        check("a reset keeps the machine", cpu.generation == ND500_GENERATION_ND5000);
+        done();
+        nd500_settings()->generation = ND500_GENERATION_ND500;
+        build(ND500_GENERATION_ND500, noop, 1);
+        memset(&cpu, 0, sizeof cpu);
+        nd500_cpu_init(&cpu, &m);
+        check("the machine is the ND-500 when nothing else is said", cpu.generation == ND500_GENERATION_ND500);
+        done();
+    }
+
+    for (int g = 0; g < 2; g++) {
+        const Nd500Generation gen = g == 0 ? ND500_GENERATION_ND500 : ND500_GENERATION_ND5000;
+        const bool nd500 = g == 0;
+
+        /* BI TEST R2 with the bit on: C is on in the ND-500 (as the manual says), off in the ND-5000. */
+        {
+            static const uint8_t code[] = {0x41, 0xD1};
+            build(gen, code, sizeof code);
+            cpu.I[1] = 1u;
+            step();
+            snprintf(name, sizeof name, "%s: BI TEST, C is %s", kind(gen), nd500 ? "on" : "off");
+            check(name, ((cpu.ST1 & ND500_FLAG_C) != 0) == nd500);
+            done();
+        }
+
+        /* F BICONV A2 (1.0) to BI1: the bit is 1; S is the bit in the ND-5000 only. */
+        {
+            static const uint8_t code[] = {0xFD, 0x58, 0xD1, 0xD0};
+            build(gen, code, sizeof code);
+            cpu.A[1] = 0x40400000u;
+            step();
+            snprintf(name, sizeof name, "%s: F BICONV of 1.0, S is %s", kind(gen), nd500 ? "off" : "on");
+            check(name, cpu.I[0] == 1u && ((cpu.ST1 & ND500_FLAG_S) != 0) == !nd500 &&
+                        (cpu.ST1 & ND500_FLAG_Z) == 0);
+            done();
+        }
+
+        /* D FCONV D2 to F1: the ND-500 adds 1 to the last bit before the cut, unless the upper half is 0. */
+        {
+            static const uint8_t code[] = {0xFD, 0x61, 0xD1, 0xD0};
+            static const uint32_t in[3][2] = {{0x40400000u, 0xFFFFFFFFu}, {0x40400000u, 0xFFFFFFFEu}, {0u, 0xFFFFFFFFu}};
+            static const uint32_t out500[3] = {0x40400001u, 0x40400000u, 0u};
+            static const uint32_t out5000[3] = {0x40400000u, 0x40400000u, 0u};
+            for (int i = 0; i < 3; i++) {
+                build(gen, code, sizeof code);
+                cpu.A[1] = in[i][0];
+                cpu.E[1] = in[i][1];
+                step();
+                snprintf(name, sizeof name, "%s: D FCONV of %08X %08X", kind(gen), in[i][0], in[i][1]);
+                check(name, cpu.A[0] == (nd500 ? out500[i] : out5000[i]));
+                done();
+            }
+        }
+
+        /* W LOOP I1 with the step 0: the index stays, IOV; Z and S from the index in the ND-500, off in the ND-5000. */
+        {
+            static const uint8_t code[] = {0xFD, 0x2F, 0xD0, 0x00, 0x05, 0xF0};
+            static const uint32_t index[2] = {0u, 0x80000000u};
+            for (int i = 0; i < 2; i++) {
+                build(gen, code, sizeof code);
+                cpu.I[0] = index[i];
+                cpu.ST1 = ND500_FLAG_C;   /* a bit the instruction clears */
+                step();
+                const uint32_t want = nd500 ? (i == 0 ? ND500_FLAG_Z : ND500_FLAG_S) : 0u;
+                snprintf(name, sizeof name, "%s: W LOOP with step 0 and index %08X", kind(gen), index[i]);
+                check(name, cpu.I[0] == index[i] && (cpu.ST1 & (uint32_t)TRAP_IOV) != 0 &&
+                            (cpu.ST1 & (ND500_FLAG_Z | ND500_FLAG_S | ND500_FLAG_C)) == want);
+                done();
+            }
+        }
+
+        /* W1 PWCONV B.100 of -2147483648: the ND-500 tests the positive sum before it turns the sign, so the
+         * word is right and O and K are on; on the ND-5000 the number fits. */
+        {
+            static const uint8_t code[] = {0xFE, 0xBC, 0x59};
+            static const uint8_t descriptor[] = {0x00, 0x00, 0x00, 0x0B, 0x00, 0x00, 0x21, 0x90};
+            static const uint8_t number[] = {0x02, 0x14, 0x74, 0x83, 0x64, 0x8D};
+            build(gen, code, sizeof code);
+            for (uint32_t i = 0; i < sizeof descriptor; i++) nd500_bus_write8(&m, 0x2064u + i, descriptor[i]);
+            for (uint32_t i = 0; i < sizeof number; i++) nd500_bus_write8(&m, 0x2190u + i, number[i]);
+            cpu.B = 0x2000u;
+            step();
+            const uint32_t want = ND500_FLAG_S | (nd500 ? (ND500_FLAG_O | ND500_FLAG_K) : 0u);
+            snprintf(name, sizeof name, "%s: PWCONV of -2147483648, O and K %s", kind(gen), nd500 ? "on" : "off");
+            check(name, cpu.I[0] == 0x80000000u &&
+                        (cpu.ST1 & (ND500_FLAG_S | ND500_FLAG_O | ND500_FLAG_K | ND500_FLAG_Z)) == want);
+            done();
+        }
+
+        /* A number exactly halfway made whole, F WCONR F2 to W1 and F1 INTR F2: away from zero in the
+         * ND-500, to the even neighbour in the ND-5000. 1.5 gives 2 in both. */
+        {
+            static const uint8_t wconr[] = {0xFE, 0x74, 0xD1, 0xD0};
+            static const uint8_t intr[] = {0xFE, 0x68, 0xD1};
+            static const uint32_t in[4] = {0x40000000u, 0x40900000u, 0xC0900000u, 0x40600000u};   /* 0.5 2.5 -2.5 1.5 */
+            static const int32_t whole500[4] = {1, 3, -3, 2};
+            static const int32_t whole5000[4] = {0, 2, -2, 2};
+            static const uint32_t float500[4] = {0x40400000u, 0x40A00000u, 0xC0A00000u, 0x40800000u};
+            static const uint32_t float5000[4] = {0u, 0x40800000u, 0xC0800000u, 0x40800000u};
+            for (int i = 0; i < 4; i++) {
+                build(gen, wconr, sizeof wconr);
+                cpu.A[1] = in[i];
+                step();
+                snprintf(name, sizeof name, "%s: F WCONR of %08X", kind(gen), in[i]);
+                check(name, (int32_t)cpu.I[0] == (nd500 ? whole500[i] : whole5000[i]));
+                done();
+                build(gen, intr, sizeof intr);
+                cpu.A[1] = in[i];
+                step();
+                snprintf(name, sizeof name, "%s: F INTR of %08X", kind(gen), in[i]);
+                check(name, cpu.A[0] == (nd500 ? float500[i] : float5000[i]));
+                done();
+            }
+        }
+
+        /* W1 CHAIN 3000H,0,1 with the link 08000000H (address 0 of segment 1) at 3000H. The ND-500
+         * looks at the address inside the segment only, so the chain ends there: K on, I1 = 3000H
+         * (005335B, 005341B). The ND-5000 looks at the whole word and follows the link (010413B). */
+        {
+            static const uint8_t code[] = {0xFD, 0x6C, 0xC4, 0x00, 0x00, 0x30, 0x00, 0x00, 0x01};
+            build(gen, code, sizeof code);
+            nd500_bus_write32(&m, 0x3000u, 0x08000000u);
+            step();
+            snprintf(name, sizeof name, "%s: CHAIN, a link to address 0 of another segment %s", kind(gen),
+                     nd500 ? "ends the chain" : "is followed");
+            check(name, nd500 ? (cpu.I[0] == 0x3000u && (cpu.ST1 & ND500_FLAG_K) != 0u)
+                              : (cpu.I[0] == 0x08000000u && (cpu.ST1 & ND500_FLAG_K) == 0u));
+            done();
+        }
+
+        /* BY SMATCH B.100, B.200: the substring at B.100 is "ABC", the string at B.200 "XXAB". The ND-500 compares
+         * byte by byte to the end of the string: the match that began at 2 runs out, and I2 stays
+         * on its first byte (004603B-004615B). The ND-5000 gives I2 the length of the string. */
+        {
+            static const uint8_t code[] = {0xFD, 0xB3, 0x59, 0x72};
+            static const uint8_t string[] = {'X', 'X', 'A', 'B'};
+            static const uint8_t substring[] = {'A', 'B', 'C'};
+            build(gen, code, sizeof code);
+            cpu.B = 0x2000u;
+            nd500_bus_write32(&m, 0x2000u + 100u, sizeof substring);
+            nd500_bus_write32(&m, 0x2000u + 104u, 0x3100u);
+            nd500_bus_write32(&m, 0x2000u + 200u, sizeof string);
+            nd500_bus_write32(&m, 0x2000u + 204u, 0x3000u);
+            for (uint32_t i = 0; i < sizeof string; i++) nd500_bus_write8(&m, 0x3000u + i, string[i]);
+            for (uint32_t i = 0; i < sizeof substring; i++) nd500_bus_write8(&m, 0x3100u + i, substring[i]);
+            step();
+            snprintf(name, sizeof name, "%s: SMATCH, a match that runs past the end leaves I2 at %u", kind(gen),
+                     nd500 ? 2u : 4u);
+            check(name, cpu.I[1] == (nd500 ? 2u : 4u));
+            done();
+        }
+
+        /* The area of LL and HL: above LL, up to and with HL (ND-05.009.4, 6.5.3). W1 := B.8 reads
+         * 2008H; the traps are off, so the status bit alone tells whether the address counted. */
+        {
+            static const uint8_t code[] = {0x0C, 0x42};
+            static const uint32_t low[9] = {0x2008u, 0x2007u, 0x2000u, 0x2000u, 0x3000u, 0x3000u, 0x2008u, 0x2007u, 0x2008u};
+            static const uint32_t high[9] = {0x2010u, 0x2010u, 0x2008u, 0x2007u, 0x2008u, 0x2007u, 0x1800u, 0x1800u, 0x2008u};
+            static const bool inside[9] = {false, true, true, false, true, false, false, true, false};
+            for (int i = 0; i < 9; i++) {
+                build(gen, code, sizeof code);
+                nd500_bus_write32(&m, 0x2008u, 0x11223344u);
+                cpu.B = 0x2000u;
+                cpu.LL = low[i];
+                cpu.HL = high[i];
+                step();
+                snprintf(name, sizeof name, "%s: read of 2008H with LL %X and HL %X is %s the area", kind(gen), low[i],
+                         high[i], inside[i] ? "in" : "outside");
+                check(name, cpu.I[0] == 0x11223344u && ((cpu.ST1 & (uint32_t)TRAP_ATR) != 0u) == inside[i]);
+                done();
+            }
+        }
+
+        /* The fetch trap, enabled, with a handler at 7000H. The instruction is the two bytes at
+         * 1000H. The ND-500 compares its first byte only; the ND-5000 here every byte. */
+        {
+            static const uint8_t code[] = {0x0C, 0x42};
+            static const uint8_t handler[] = {0xBC, 0xCD, 0x7F, 0xCD, 0x7F};
+            static const uint32_t low[3] = {0x0FFFu, 0x1000u, 0x0F00u};
+            static const uint32_t high[3] = {0x1000u, 0x1001u, 0x0FFFu};
+            const bool inside[3] = {true, !nd500, false};
+            for (int i = 0; i < 3; i++) {
+                build(gen, code, sizeof code);
+                for (uint32_t k = 0; k < sizeof handler; k++) nd500_bus_write8(&m, 0x7000u + k, handler[k]);
+                nd500_bus_write32(&m, 0x6000u + 21u * 4u, 0x7000u);
+                cpu.THA = 0x6000u;
+                cpu.TOS = 0x9000u;
+                cpu.OTE1 = (uint32_t)TRAP_ATF;
+                cpu.B = 0x2000u;
+                cpu.LL = low[i];
+                cpu.HL = high[i];
+                step();
+                snprintf(name, sizeof name, "%s: fetch at 1000H with LL %X and HL %X %s", kind(gen), low[i], high[i],
+                         inside[i] ? "goes to the handler" : "does not trap");
+                check(name, cpu.PC == (inside[i] ? 0x7000u : 0x1002u));
+                done();
+            }
+        }
+
+        /* SOLO inside an open region: switch error (bit 31) in the ND-500, nothing in the ND-5000. */
+        {
+            static const uint8_t code[] = {0xFE, 0x00};
+            build(gen, code, sizeof code);
+            cpu.ST1 = ND500_FLAG_PSD;
+            step();
+            snprintf(name, sizeof name, "%s: SOLO in an open region, %s", kind(gen), nd500 ? "switch error" : "no trap");
+            check(name, ((cpu.ST1 & (uint32_t)TRAP_DE) != 0) == nd500);
+            done();
+        }
+    }
+
+    printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
+    return tests_failed == 0 ? 0 : 1;
+}

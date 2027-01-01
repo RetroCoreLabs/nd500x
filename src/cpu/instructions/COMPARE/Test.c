@@ -98,7 +98,8 @@ void nd500_instr_Test(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
          * wins (Ronny-adjudicated over manual 10.11, LIND-style verify-vs-microcode).
          * Scoped to BI ONLY: BY/H/W keep the integer "1 -> C". COMP-BI is UNCHANGED - its
          * microcode (CS 003234 SC6-SC5) keeps the data-dependent reg>=operand carry. */
-        if (fi->data_type == ND500_DTYPE_BIT) {
+        /* That is the ND-5000 only. The microcode of the ND-500 sets C for BI too, as the manual says. */
+        if (fi->data_type == ND500_DTYPE_BIT && cpu->generation == ND500_GENERATION_ND5000) {
             nd500_clear_flag(cpu, ND500_FLAG_C);
         } else {
             nd500_set_flag(cpu, ND500_FLAG_C);

@@ -354,3 +354,66 @@ TEMM) gave the same rules. What follows from it, and nothing more:
 - For the C# side: read the DESC entry with the offsets in `include/nd500_desc.h`, load
   both files whole at offset 0 into the bitmap's segment slot, copy STADR/THA, OTE as
   above, refuse the same cases.
+
+
+## ND-500 or ND-5000: the processor has a machine setting (2027-01-01)
+
+Owner decision 2027-01-01: nd500x gets the same setting as RetroCore's processor
+(`CpuND500.Generation`). Taken from RetroCore 25c1b6b6 and the commits before it.
+
+`Nd500Generation` in `src/cpu/nd500_settings.h`, field `generation` in `Nd500Cpu`, set by
+`nd500_cpu_init` from `nd500_settings()->generation`, kept by a reset. Default: ND-500.
+`nd500x --cpu nd500|nd5000`, ini key `cpu`. The NDIX boot sets ND-5000 itself
+(`nd500_ndix_boot.c`), and so does nd100x for the processor behind the octobus. The recorded
+cases (`test/nd500-conformance.json`) are the ND-500's and run with the default.
+
+Where the two machines differ in nd500x now, each with a check per machine in
+`test/test_generation.c` unless another file is named:
+
+| What | ND-500 | ND-5000 | Source |
+|---|---|---|---|
+| BI TEST, C | on | off | as RetroCore `Test.cs` |
+| F BICONV, S; F to a bit in memory, Z | S off, Z from the whole byte | S = the bit | 002725B, 005217B |
+| D FCONV | adds 1 to the last bit when the upper half of the cut part is not 0, then cuts | cuts | 002756B |
+| LOOP with step 0 | Z and S of the index | Z and S off | ND-5000 003676B, 003703B |
+| SOLO inside an open region | trap 31 | nothing | as RetroCore `Solo.cs` |
+| PWCONV of -2147483648 | the word, with O and K | the word | 007253B, 007307B, 005220B |
+| A number exactly halfway made whole (INTR, WCONR, HCONR, BYCONR) | away from zero | to the even one | ND-500 binder with drawings, pages 121, 137 to 141; owner decision 2027-01-01 |
+| CHAIN, test for zero | lower 27 bits | whole word | 005335B; ND-5000 010413B |
+| SMATCH, a match that runs past the end | I2 on its first byte | I2 = the length of the string | 004603B-004615B |
+| MULAD, PSUM with a product that is too small | the sum decides Z | as before; what the ND-5000 really does is open | 002133B, 002153B; the ND-500 side is in the case file (`FloatExact_MULAD_*`), no ND-5000 check |
+| ENTT | HL := LL | HL kept | 012540B-012543B; `test_rett_status.c` |
+| RETT, status bits taken from the frame | 3FEFFFE0 | 3FFBFFE0 | 011770B; ND-5000 014425B; `test_rett_status.c` (bit 20) |
+| Fetch trap (21) | only the first byte of the instruction is compared | every byte (what the real one does has not been read) | ND-05.009.4, 6.5.3; DESMODUR, ERBE-ENTT |
+| WEXT to device 0 | K only | written | `test_wext_clock.c` (ND-5000 only) |
+| TEMM from the domain table, in-trap flag and kept trap status in the table | not in the table | in the table | `test_mother_domain.c` (ND-5000 only) |
+
+Both machines, changed in the same round:
+
+- A byte instruction with a two-byte constant is trap 34 (Table 13 of ND-05.009.4, page 119;
+  ND-5000: "Illegal constant" in ND-05.020.01 and B30 000060B-000062B). PLANC-500 G writes
+  `BY := 128` as `06 CE 00 80`, which is a fault of that compiler; nd-lang has been told.
+  `test/test_table13_integer.c`.
+- The area of LL and HL is above LL up to and with HL (ND-05.009.4, 6.5.3; Norsk Data's test
+  program DESMODUR, part TRAP-1, agrees). It was LL in and HL out. `test/test_generation.c`,
+  and the three address cases of `test/test_trap_addresses.c` have the new edges.
+- GETBF and PUTBF: a field of 32 bits is legal, S is the leftmost bit of the field and Z tells
+  a field of zeros, C and O off (ND-5000 003431B-003436B, 003444B-003446B, 003545B-003547B).
+
+Not in nd500x, because it has no place there: on the ND-500 the process block holds PS, HL,
+THA and the trap words at a context save (`CpuND500.ProcessControl.cs`,
+`CpuND500.ProcessTrapWords.cs`). nd500x has no ND-500 context save or load; its process
+switches come only from nd100x's octobus lane, which is the ND-5000's.
+
+Open in nd500x: the memory tables of the ND-500 have two-byte entries (RetroCore:
+`Nd500HalfwordTables`, tested in `Nd500GenerationContractTests`). `src/cpu/nd500_mmu.c` reads
+four-byte entries only, which is the ND-5000. An ND-500 with memory management on is therefore
+not right in nd500x yet; nothing runs one today (NDIX and SINTRAN under nd100x are ND-5000).
+
+The case file: 119,643 -> 119,653. Ten new: `IllegalOperand_BY_WideH`,
+`IllegalOperand_BY_WideH128`, their `_OldStatus` twins and six `RegisterNumber_6_` and `RegisterNumber_7_` copies
+of them. 317 changed: 306 `Convert_F/D_BYCONR/HCONR/WCONR_*` of a number exactly halfway (51
+numbers, six forms each), 8 `Pwconv_MinInt32_Reg1..4` with their `_FlagsPreset` twins, and
+`Solo_Default`, `Solo_Default_FlagsPreset`, `Solo_Default_NegativeTest_WrongZFlag` (the start
+status had bit 4 on, which made it a SOLO inside an open region; it is 12345668 now). None
+gone.

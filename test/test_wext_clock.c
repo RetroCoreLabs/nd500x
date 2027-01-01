@@ -95,6 +95,7 @@ int main(void) {
     memset(&m, 0, sizeof(m));
     nd500_machine_init(&m, MEMORY_SIZE);
     nd500_cpu_init(&cpu, &m);
+    cpu.generation = ND500_GENERATION_ND5000;   /* device 0 is the ACCP of the ND-5000 */
 
     /* ---- WEXT -------------------------------------------------------------- */
     printf("=== WEXT ===\n");

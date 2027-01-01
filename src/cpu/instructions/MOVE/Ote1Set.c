@@ -62,6 +62,7 @@ void nd500_instr_Ote1Set(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* A value that changes a protected bit is refused with an illegal operand value trap;
      * Z and S are then those of the register that stayed (nd500_load_own_trap_enable). */
+    nd500_take_trap_enable_mask(cpu);
     uint32_t status_of = nd500_temm_allows_change(value ^ cpu->OTE1, cpu->TEMM1) ? value : cpu->OTE1;
     nd500_set_flags_zs(cpu, status_of, ND500_DTYPE_WORD);
     (void)nd500_load_own_trap_enable(cpu, fi->address, 1, value);

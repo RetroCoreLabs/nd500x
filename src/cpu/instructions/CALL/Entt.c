@@ -550,8 +550,8 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * ======================================================================== */
 
 
-    /* Note: LL and HL are NOT modified by ENTT - the pre-trap values are saved
-     * in the register block but the current LL/HL remain unchanged */
+    /* LL and HL: the pre-trap values are in the register block above. What the handler gets
+     * depends on the machine, see below where B, TOS and L are set. */
 
     /* Step 9 (clear the causing trap bit) is done above, before ST1/ST2 are
      * stored in the register block. */
@@ -583,6 +583,11 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * B.RETA, and one word writes both: ND-500 011703B, ND-5000 014053B. L used to be set
      * to B.SP here, from reading the figure one row too low. */
     cpu->L = 0;
+    /* The ND-500 switches the address limits off for the handler; the frame has the old ones
+     * (012540B-012543B, 011652B). */
+    if (cpu->generation == ND500_GENERATION_ND500) {
+        cpu->HL = cpu->LL;
+    }
 
     /* The status as it is in the frame, kept once more where the handler cannot change it
      * (ND-500 011711B-011714B; ND-5000: the domain information table). */

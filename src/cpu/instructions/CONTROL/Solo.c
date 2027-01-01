@@ -247,9 +247,18 @@ void nd500_instr_Solo(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * could not give. */
     int was_open = (cpu->ST1 & ND500_FLAG_PSD) != 0;
 
+    /* ND-500: a SOLO inside an open region is a switch error, bit 31, and it traps. Word 002661B
+     * tests bit 4 of the status, 002662B jumps to 002667B, and 002670B turns on bit 31 and goes to
+     * the trap. The manual (16.1) calls it a time-out, bit 30. */
+    if (was_open && cpu->generation == ND500_GENERATION_ND500) {
+        raise_trap(cpu, TRAP_DE, fi->address, 0);
+        return;
+    }
+
     cpu->ST1 |= ND500_FLAG_PSD;
 
-    /* Stamp the start so check_solo_timeout() can measure the region. The
+    /* The rest is the ND-5000's nested SOLO, and the first SOLO of both.
+     * Stamp the start so check_solo_timeout() can measure the region. The
      * limit counts MACROINSTRUCTION cycles on the ND-5000 (ch.16.1), which is
      * what instruction_count holds.
      *
@@ -275,9 +284,8 @@ void nd500_instr_Solo(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * argument from absence. Corpus case T9 in
      * docs/SPEC-CORPUS-SOLO-TUTTI-DT-DE.md is the test that pins it.
      *
-     * Raising DT immediately on the nested SOLO instead - which is what the
-     * C# side does at Instructions/CONTROL/Solo.cs:53-58 - is a different and
-     * wrong reading: it traps two cycles into a region the manual allows to
+     * Raising DT immediately on the nested SOLO instead is a different and
+     * wrong reading for the ND-5000: it traps two cycles into a region the manual allows to
      * run for 256. */
     if (!was_open)
         cpu->solo_start_icount = cpu->instruction_count;

@@ -443,7 +443,7 @@ bool nd500_dec_store_ascii(Nd500Cpu* cpu, const Nd500DecDesc* dest, const Nd500D
     return true;
 }
 
-bool nd500_dec_to_int32(const Nd500Dec* v, uint32_t* out) {
+bool nd500_dec_to_int32(const Nd500Dec* v, bool sum_is_tested_before_the_sign, uint32_t* out) {
     uint32_t low = 0;          /* magnitude modulo 2**32 */
     uint64_t mag = 0;          /* exact magnitude until it passes 2**33 */
     bool big = false;
@@ -459,7 +459,12 @@ bool nd500_dec_to_int32(const Nd500Dec* v, uint32_t* out) {
         low *= 10u;
         if (!big) { mag *= 10u; if (mag > (1ull << 33)) big = true; }
     }
-    bool overflow = big || (v->negative ? mag > 0x80000000ull : mag > 0x7FFFFFFFull);
+    /* The ND-500 builds the number as a positive sum and tests that sum for overflow (007253B;
+     * 007307B sets K, 005220B sets O); only then 007255B turns the sign. So -2147483648 comes out
+     * as the right word, with O and K. The manual (17.9) does not say so. The words of the ND-5000
+     * for this have not been read: there the range is that of a 32 bit number. */
+    uint64_t largest_negative = sum_is_tested_before_the_sign ? 0x7FFFFFFFull : 0x80000000ull;
+    bool overflow = big || (v->negative ? mag > largest_negative : mag > 0x7FFFFFFFull);
     *out = v->negative ? (uint32_t)(0u - low) : low;
     return overflow;
 }
@@ -585,7 +590,7 @@ void nd500_dec_execute_pwconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) 
         /* "The fractional part of <source> is lost; no rounding is performed
          * ... On integer overflow the result is the least significant 32
          * bits of the binary result." */
-        overflow = nd500_dec_to_int32(&v, &value);
+        overflow = nd500_dec_to_int32(&v, cpu->generation == ND500_GENERATION_ND500, &value);
         nd500_write_integer_register(cpu, fi->target_register, value);
     }
     /* value = 0 -> Z, value.signbit -> S, overflow -> O, IVO or O -> K. */

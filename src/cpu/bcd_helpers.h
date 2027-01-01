@@ -96,7 +96,7 @@ bool nd500_dec_store_ascii(Nd500Cpu* cpu, const Nd500DecDesc* dest, const Nd500D
 
 /* The integer part of v (fraction dropped, no rounding) as 32 bits; returns
  * true on integer overflow, when the result is the least significant 32 bits. */
-bool nd500_dec_to_int32(const Nd500Dec* v, uint32_t* out);
+bool nd500_dec_to_int32(const Nd500Dec* v, bool sum_is_tested_before_the_sign, uint32_t* out);
 
 /* Status for a decimal instruction: Z and S from the stored value, BO from
  * the overflow, K = BO or IVO (manual chapter 17, STATUS BITS). C and O are

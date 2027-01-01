@@ -54,7 +54,7 @@ void nd500_instr_Byconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         }
         /* 15.3 "The result is rounded": 7.2.7 at the integer position, a half to the even neighbour. */
         bool fits = true;
-        source_value = nd500_real_to_integer(double_bits, true, true, 8, &fits);
+        source_value = nd500_real_to_integer(double_bits, true, true, cpu->generation == ND500_GENERATION_ND500, 8, &fits);
         overflow = !fits;
     } else {
         /* F BYCONR: Float to byte (rounded, 15.3 and 7.2.7).
@@ -68,7 +68,7 @@ void nd500_instr_Byconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
         bool fits = true;
-        source_value = nd500_real_to_integer(float_bits, false, true, 8, &fits);
+        source_value = nd500_real_to_integer(float_bits, false, true, cpu->generation == ND500_GENERATION_ND500, 8, &fits);
         overflow = !fits;
     }
 

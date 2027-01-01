@@ -144,7 +144,8 @@
  * Reference: ND-500 Reference Manual, Chapter 6.4
  * Ported from (not authoritative): RetroCore/Emulated.HW/ND/CPU/ND500/Instructions/CALL/Rett.cs
  */
-#define RETT_ST1_FROM_FRAME  0x3FFBFFE0u   /* 07776777740B: bits 5-17 and 19-29 */
+#define RETT_ST1_FROM_FRAME_ND5000  0x3FFBFFE0u   /* 014425B, 07776777740B: bits 5-17 and 19-29 */
+#define RETT_ST1_FROM_FRAME_ND500   0x3FEFFFE0u   /* 011770B, 07773777740B: bits 5-19 and 21-29 */
 
 void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* ========================================================================
@@ -267,7 +268,9 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * ======================================================================== */
     uint32_t kept_ST1, kept_ST2;
     nd500_kept_trapped_status(cpu, &kept_ST1, &kept_ST2);
-    saved_ST1 = (saved_ST1 & RETT_ST1_FROM_FRAME) | (kept_ST1 & ~RETT_ST1_FROM_FRAME);
+    const uint32_t from_frame = cpu->generation == ND500_GENERATION_ND500 ? RETT_ST1_FROM_FRAME_ND500
+                                                                         : RETT_ST1_FROM_FRAME_ND5000;
+    saved_ST1 = (saved_ST1 & from_frame) | (kept_ST1 & ~from_frame);
     saved_ST2 = kept_ST2;
 
     /* NOTHING IS RESTORED IF A FRAME READ FAULTED. RetroCore guards exactly

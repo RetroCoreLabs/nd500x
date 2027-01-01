@@ -47,7 +47,22 @@
 extern "C" {
 #endif
 
+/*
+ * Which machine the processor is. Most instructions are the same in both; where the two microprograms
+ * differ, the code asks Nd500Cpu.generation. The same setting as CpuND500.Generation in RetroCore.
+ */
+typedef enum Nd500Generation {
+    ND500_GENERATION_ND500  = 0,   /* the ND-500, microprogram 10611 */
+    ND500_GENERATION_ND5000 = 1    /* the ND-5000, microprogram B30 */
+} Nd500Generation;
+
 typedef struct Nd500Settings {
+
+    /* ---- The machine ------------------------------------------------------- */
+    /* What nd500_cpu_init gives a new processor. From --cpu and the ini key cpu; no environment
+     * variable. A host that builds one certain machine sets Nd500Cpu.generation itself (nd100x
+     * builds ND-5000s, NDIX is a system for the ND-5000). */
+    Nd500Generation generation;
 
     /* ---- Diagnostics - all default off ------------------------------------- */
     int allocdbg;          /* ND500X_ALLOCDBG             segment allocator bitmap */
