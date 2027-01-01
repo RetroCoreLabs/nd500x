@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../src/cpu/cpu_protos.h"
+#include "../src/cpu/instruction_helpers.h"
 #include "../src/machine/machine_protos.h"
 
 static int tests_passed = 0;
@@ -39,19 +40,21 @@ static int tests_failed = 0;
 #define HANDLER_AT    0x7000u
 #define FAULT_ADDR    0x12345u
 #define ENTT_OPCODE   0xBCu
+#define NEG_OPCODE    0x90u     /* one byte, no operands */
 #define PGF_NUMBER    38u
 #define PGF_OTE2_BIT  (1u << (PGF_NUMBER - 32u))
 
 static int sink_calls = 0;
 static uint16_t sink_last_trap = 0xFFFFu;
+static uint32_t sink_last_pc = 0;
 
 /* Accepts the trap, so raise_trap returns without stopping the machine. */
 static int counting_sink(void *ctx, uint16_t trap_number,
                          uint32_t trapping_pc, uint32_t trap_address)
 {
     (void)ctx;
-    (void)trapping_pc;
     (void)trap_address;
+    sink_last_pc = trapping_pc;
     sink_calls++;
     sink_last_trap = trap_number;
     return 1;
@@ -164,6 +167,49 @@ int main(void)
     raise_trap(&cpu, TRAP_PGF, START_PC, FAULT_ADDR);
     printf("  no sink, inside a handler, OTE2 bit 6: PC=0x%X\n", cpu.PC);
     CHECK(cpu.PC == HANDLER_AT, "no sink, inside a handler with OTE set: dispatched locally");
+
+    /* --- P1, the trapping P. A machine with an ND-100 beside it starts the process again at
+     * P1, so it must name the same instruction as the report. INSIDE A CALL that is the CALL:
+     * the call has been taken back, and the entry instruction alone would give an instruction
+     * sequence error (ND-500 011075B, 011076B, 011243B). Found with PLANC-500 under SINTRAN:
+     * the page of an entry instruction was not in memory, and trap 35 followed. --- */
+    (void)nd500_cpu_set_trap_sink(&cpu, counting_sink, NULL);
+    reset_case(&m, &cpu);
+    cpu.pending_call_return_address = START_PC + 6u;
+    nd500_call_started(&cpu, START_PC, 0x111u);
+    cpu.L = START_PC + 6u;
+    cpu.cur_instr_pc = HANDLER_AT;               /* the entry instruction is being fetched */
+    cpu.P1 = 0xDEADu;
+    raise_trap(&cpu, TRAP_PGF, HANDLER_AT, HANDLER_AT);
+    printf("  inside a call: reported P=0x%X P1=0x%X L=0x%X\n", sink_last_pc, cpu.P1, cpu.L);
+    CHECK(sink_last_pc == START_PC, "fault of an entry instruction: reported against the CALL");
+    CHECK(cpu.P1 == START_PC, "fault of an entry instruction: P1 is the CALL");
+    CHECK(cpu.pending_call_return_address == 0u && cpu.L == 0x111u,
+          "fault of an entry instruction: the call is taken back");
+
+    /* --- A trap taken at the end of an instruction: P1 is that instruction, not one from an
+     * earlier trap. Overflow enabled, no handler table, so it is reported. --- */
+    reset_case(&m, &cpu);
+    cpu.THA = 0;
+    cpu.OTE1 = ND500_FLAG_O;
+    cpu.ST1 |= ND500_FLAG_O;
+    cpu.P1 = 0xDEADu;
+    check_pending_traps(&cpu, START_PC);
+    printf("  end of an instruction: reported P=0x%X P1=0x%X\n", sink_last_pc, cpu.P1);
+    CHECK(sink_calls == 1 && sink_last_pc == START_PC, "trap at the end of an instruction: reported");
+    CHECK(cpu.P1 == START_PC, "trap at the end of an instruction: P1 is that instruction");
+
+    /* --- A machine with an ND-100 beside it never sets the run flag again after the first
+     * reported trap. A status bit of a trap that is not taken must not stop the instruction.
+     * Found with CPU-STAT under SINTRAN: its own handler for stack overflow was entered and
+     * the processor stopped in front of the handler, with nothing reported. --- */
+    reset_case(&m, &cpu);
+    nd500_bus_write8(&m, START_PC, NEG_OPCODE);
+    cpu.ST1 = (uint32_t)TRAP_STO;
+    m.run_flag = 0;
+    bool went_on = nd500_cpu_step(&cpu);
+    printf("  run flag 0, stack overflow on, not enabled: went on=%d PC=0x%X\n", went_on, cpu.PC);
+    CHECK(went_on && cpu.PC == START_PC + 1u, "run flag 0: a pending trap that is not taken does not stop");
 
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
     nd500_machine_free(&m);

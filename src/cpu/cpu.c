@@ -522,12 +522,14 @@ bool nd500_cpu_step(Nd500Cpu* cpu) {
      * taken here, so that both addresses name an instruction that has not run. */
     if ((cpu->ST1 & (uint32_t)(TRAP_DE | TRAP_BEFORE_IGNORABLE)) != 0u) {
         uint32_t p = cpu->PC;
+        /* An embedding may leave the run flag at 0 for good, so only a stop made here counts. */
+        const bool was_running = cpu->machine->run_flag != 0;
         take_pending_before_trap(cpu);
         if (nd500_trap_occurred()) {
             nd500_stop_on_pending_trap(cpu);
             return false;
         }
-        if (cpu->machine->run_flag == 0) return false;
+        if (was_running && cpu->machine->run_flag == 0) return false;
         if (cpu->PC != p) return true;       /* the handler starts with the next step */
     }
 
@@ -1910,6 +1912,10 @@ static void report_missing_handler(Nd500Cpu* cpu, uint32_t trappingP) {
 
 /* Give an ignorable trap that is on and enabled to its handler. */
 static void deliver_ignorable_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataAddr) {
+    /* The trapping P of this trap, which is also taken at the end of an instruction and before
+     * one, where raise_trap has not been. */
+    cpu->P1 = trapPC;
+
     /* NO HANDLER TABLE AT ALL -> there is no local handler to find, so offer
      * the trap outward instead of reading a vector out of address 0.
      *
@@ -2057,6 +2063,9 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
     if (trapBit & (TRAP_INTERRUPT_MASK | TRAP_BEFORE_IGNORABLE)) {
         if (nd500_inside_call(cpu)) {
             trapPC = cpu->call_pc;
+            /* P1 as well: an embedding with an ND-100 starts the process again at P1, and the
+             * entry instruction without its CALL gives an instruction sequence error. */
+            cpu->P1 = cpu->call_pc;
         } else if (cpu->cur_instr_pc != 0) {
             trapPC = cpu->cur_instr_pc;
         }
