@@ -18,6 +18,13 @@ Two rules keep this folder from silting up again:
 
 | Document | Covers |
 |---|---|
+| [get-started.md](get-started.md) | The first hour: NDIX, and the SINTRAN compilers. |
+| [user-guide.md](user-guide.md) | NDIX, the SINTRAN prompt, telnet, the settings file. |
+| [reference.md](reference.md) | Start options, the trace file, the a.out format. |
+| [debugging.md](debugging.md) | The debugger in short, and VS Code. |
+| [web-debugger.md](web-debugger.md) | The debugger in a web page. |
+| [building.md](building.md), [development.md](development.md) | Building it, and working on it. |
+| [how-it-works.md](how-it-works.md) | The parts of the emulator. |
 | [DEBUGGER_COMMAND_REFERENCE.md](DEBUGGER_COMMAND_REFERENCE.md) | Every interactive debugger command, the `.map` source-map format, debugging recipes, and manual verification procedures. The main reference. |
 | [DAP_INTEGRATION.md](DAP_INTEGRATION.md) | Running the DAP server on port 4500 and attaching VS Code or another DAP client. |
 | [DAP_COMMAND_TEST_MATRIX.md](DAP_COMMAND_TEST_MATRIX.md) | Every DAP command the adapter supports, with live test results. |

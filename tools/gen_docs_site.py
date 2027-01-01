@@ -90,6 +90,12 @@ SECTIONS = [
     ("Home", ["README.md"]),
     ("Documents overview", ["docs/README.md"]),
     ("Using the emulator", [
+        "docs/get-started.md",
+        "docs/user-guide.md",
+        "docs/reference.md",
+        "docs/building.md",
+        "docs/how-it-works.md",
+        "docs/development.md",
         "docker/README.md",
         "docs/INIT_SCRIPT_FORMAT.md",
         "docs/SINTRAN-SHELL-SPEC.md",
@@ -109,6 +115,8 @@ SECTIONS = [
         ]),
     ]),
     ("Debugger and DAP", [
+        "docs/debugging.md",
+        "docs/web-debugger.md",
         "docs/DEBUGGER_COMMAND_REFERENCE.md",
         "docs/DAP_INTEGRATION.md",
         "docs/DAP_COMMAND_TEST_MATRIX.md",
