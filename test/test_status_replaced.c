@@ -248,6 +248,15 @@ static bool account(Nd500Machine *m, const cJSON *test)
         }
     }
 
+    /* A descriptor operand sets or resets DR, whatever the instruction (8.15). */
+    for (uint32_t i = 0; i < fi.operand_count; i++)
+    {
+        if (fi.operands[i].has_desc_prefix)
+        {
+            replaced |= DR_BIT;
+        }
+    }
+
     Mnemonic *mc = mnemonic_of(name);
     if (mc == NULL)
     {

@@ -61,7 +61,7 @@ typedef struct Nd500OperandDecoded {
     uint8_t address_code;
     uint8_t has_alt_prefix;
     uint8_t has_desc_prefix;
-    uint8_t illegal_prefix;      /* 1: ALT or DESC where 8.2.1 and 8.15 do not allow it (trap 34) */
+    uint8_t illegal_prefix;      /* 1: ALT or DESC where 8.2.1 and 8.15 do not allow it, or address code 300B (trap 34) */
     uint8_t reg;                 /* with a DESC prefix 0-3, the index register of the descriptor */
     Nd500AddrMode mode;
     uint8_t data_len;
@@ -572,6 +572,11 @@ typedef struct Nd500Cpu {
     /* 1 when the last operand with a DESC prefix was outside its array. JUMPG asks: it goes to
      * the next instruction then (ND-05.009.4, JUMPG; ND-5000 003103B, 003110B). */
     uint8_t descriptor_outside;
+
+    /* 1 around the last access of an operand with the ALT prefix: a data access then goes through
+     * the capabilities of the alternative domain, CAD, and not those of CED (ND-05.009.4 4.2.2,
+     * 8.14). An indirect address and a descriptor are read before it is set. A trap clears it. */
+    uint8_t use_alternative_domain;
 
     /* 1 while nd500_execute_decoded runs the current instruction; 0 during
      * instruction fetch/decode. Lets raise_trap tell an instruction-FETCH

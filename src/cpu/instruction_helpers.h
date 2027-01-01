@@ -966,6 +966,7 @@ bool nd500_require_privilege(Nd500Cpu* cpu, uint32_t pc);
 typedef struct {
     uint32_t element_count;              // Number of elements
     uint32_t base_address;               // Address of element 0
+    bool alternative;                    // The elements are in the alternative domain (ALT prefix)
 } Nd500StringDescriptor;
 
 /**
@@ -975,7 +976,15 @@ typedef struct {
  * @param desc Output descriptor structure
  * @return true if successful, false on error
  */
-bool nd500_load_string_descriptor(Nd500Cpu* cpu, uint32_t desc_addr, Nd500StringDescriptor* desc);
+bool nd500_load_string_descriptor(Nd500Cpu* cpu, uint32_t desc_addr, const Nd500OperandDecoded* op,
+                                  Nd500StringDescriptor* desc);
+
+/* Turns on that data accesses go to the alternative domain when the operand has the ALT prefix, and
+ * off when it has not or is NULL. Only around the last access, to the data itself (8.14). */
+void nd500_use_alternative_domain(Nd500Cpu* cpu, const Nd500OperandDecoded* op);
+
+/* One byte of what an operand points at, as of a translation table. */
+uint8_t nd500_read_operand_byte_at(Nd500Cpu* cpu, const Nd500OperandDecoded* op, uint32_t address);
 
 /**
  * Read element value from string (generic)

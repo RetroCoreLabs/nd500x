@@ -65,7 +65,7 @@ void nd500_instr_Sspan(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     uint32_t table_addr = fi->operands[2].effective_address;
 
     Nd500StringDescriptor source_desc;
-    if (!nd500_load_string_descriptor(cpu, source_desc_addr, &source_desc)) {
+    if (!nd500_load_string_descriptor(cpu, source_desc_addr, &fi->operands[0], &source_desc)) {
         return;
     }
 
@@ -81,7 +81,7 @@ void nd500_instr_Sspan(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     bool stopped_on_zero = false;
     while (src_index < source_desc.element_count) {
         uint8_t element = nd500_read_memory_8(cpu, source_desc.base_address + src_index);
-        uint8_t translated = nd500_read_memory_8(cpu, table_addr + element);
+        uint8_t translated = nd500_read_operand_byte_at(cpu, &fi->operands[2], table_addr + element);
         /* A page fault on the element or table read aborts the instruction with
          * nothing stored: I1 and the status flags stay as they were, and the
          * restart after the page-in spans again from the same I1. ND-05.009.4

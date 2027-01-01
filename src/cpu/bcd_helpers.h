@@ -40,6 +40,7 @@ typedef struct {
     int8_t sc;            /* bits 23-16, two's complement: digits right of the point */
     uint8_t fw;           /* field width, nibbles (BCD) or bytes (ASCII), sign included */
     uint32_t address;     /* second word: leftmost byte of the numeric field */
+    bool alternative;     /* the field is in the alternative domain (ALT prefix, 14.1) */
 } Nd500DecDesc;
 
 /* Working width: 31 digits shifted by up to 63 scale steps, or a 62-digit

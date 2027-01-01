@@ -397,6 +397,10 @@ static void test_domain_header(void) {
     run(cmd);
     CHECK(has("Start addr: 2000B"), "start address in octal");
     CHECK(has("Restart addr: 4000B"), "restart address in octal");
+    /* The header names the file, and the random end of the name can hold "0x" itself. */
+    for (char* name = strstr(g_out, path); name != NULL; name = strstr(name, path)) {
+        memset(name, '-', strlen(path));
+    }
     CHECK(strstr(g_out, "0x") == NULL, "no C hex number left in the header");
     if (strstr(g_out, "0x")) printf("  got:\n%s\n", g_out);
     remove(path);

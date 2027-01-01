@@ -48,6 +48,13 @@ void nd500_instr_Bmove(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
+    /* "Constants and registers are illegal as destination operands" (15.1). Nothing has been moved. */
+    if (fi->operands[1].mode == ND500_ADDR_REGISTER || fi->operands[1].mode == ND500_ADDR_CONSTANT ||
+        fi->operands[1].mode == ND500_ADDR_CONSTANT_SHORT) {
+        trap_illegal_operand(cpu, fi->address);
+        return;
+    }
+
     /* Read count (operand 2, always Word) */
     uint32_t count = (uint32_t)nd500_read_operand_value(cpu, &fi->operands[2], ND500_DTYPE_WORD);
     /* A faulting operand read must abort the instruction: commit nothing,
@@ -125,6 +132,7 @@ void nd500_instr_Bmove(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             value = fill_value;
         } else {
             uint32_t src_addr = src_base + (i * element_size);
+            nd500_use_alternative_domain(cpu, &fi->operands[0]);
             switch (fi->data_type) {
                 case ND500_DTYPE_BYTE:
                     value = nd500_read_memory_8(cpu, src_addr);
@@ -143,6 +151,7 @@ void nd500_instr_Bmove(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
                     value = 0;
                     break;
             }
+            nd500_use_alternative_domain(cpu, NULL);
 
             /* Check for trap after read (e.g., MMU page fault). instr_aborted is
              * THE mid-instruction signal: a trap dispatched to a handler sets it,
@@ -167,6 +176,7 @@ void nd500_instr_Bmove(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         }
 
         /* Write to destination */
+        nd500_use_alternative_domain(cpu, &fi->operands[1]);
         switch (fi->data_type) {
             case ND500_DTYPE_BYTE:
                 nd500_write_memory_8(cpu, dst_addr, (uint8_t)value);
@@ -185,6 +195,7 @@ void nd500_instr_Bmove(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
                 /* Unreachable: the element-size switch at the top returned for every other type. */
                 abort();
         }
+        nd500_use_alternative_domain(cpu, NULL);
 
         /* Check for trap after write (e.g., MMU page fault, protection
          * violation). See the read-side check for why run_flag is not tested. */

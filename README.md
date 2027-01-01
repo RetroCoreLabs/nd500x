@@ -214,7 +214,7 @@ This will:
 
 ## Testing
 
-The emulator includes an instruction validation suite: `test_conformance --continue` ran **117,578 cases, 117,578 passed** on 2026-12-31 (RelWithDebInfo build), and ctest lists 111 entries. The per-class counts in the table below are from an older count of 37,298 and were not measured again.
+The emulator includes an instruction validation suite: `test_conformance --continue` ran **119,640 cases, 119,640 passed** on 2027-01-01 (RelWithDebInfo build), and ctest lists 114 entries. The per-class counts in the table below are from an older count of 37,298 and were not measured again.
 
 ### Running Tests
 
@@ -875,4 +875,4 @@ Eric R. Smith.
 
 ---
 
-**Version**: 1.0.8 (CMake project version, tag v1.0.8) | **Tests**: 117,578 instruction cases passed, 2026-12-31
+**Version**: 1.0.8 (CMake project version, tag v1.0.8) | **Tests**: 119,640 instruction cases passed, 2027-01-01

@@ -589,6 +589,12 @@ add_executable(test_descriptor_operands
 )
 target_link_libraries(test_descriptor_operands PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
 
+# The ALT prefix with two domains: which access goes to which.
+add_executable(test_alternative_domain
+    test_alternative_domain.c
+)
+target_link_libraries(test_alternative_domain PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
 
 # Interactive-terminal smoke test: runs the real nd500x --debug binary on a
 # pty (readline and termios behave differently on a pipe, so only a pty can
@@ -778,6 +784,7 @@ add_test(NAME solo_traps COMMAND test_solo_traps)
 add_test(NAME trap_conformance COMMAND test_trap_conformance)
 add_test(NAME trap_addresses COMMAND test_trap_addresses)
 add_test(NAME descriptor_operands COMMAND test_descriptor_operands)
+add_test(NAME alternative_domain COMMAND test_alternative_domain)
 
 if(TARGET dap_objects)
     add_test(NAME dap_adapter COMMAND test_dap_adapter)

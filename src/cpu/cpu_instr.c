@@ -707,6 +707,7 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
         m->cpu->extra_operand_count = 0;
         if (!peek) {
             memset(m->cpu->descriptor_counts, 0, sizeof m->cpu->descriptor_counts);
+            m->cpu->use_alternative_domain = 0;
         }
     }
 
@@ -813,6 +814,9 @@ static int decode_at(Nd500Machine* m, uint32_t pc, Nd500FetchedInstruction* out,
             (_op->mode == ND500_ADDR_REGISTER || _op->mode == ND500_ADDR_CONSTANT || \
              _op->mode == ND500_ADDR_CONSTANT_SHORT)) { \
             _op->illegal_prefix = 1; /* "All address codes except constant and register" */ \
+        } \
+        if (_op->mode == ND500_ADDR_UNKNOWN) { \
+            _op->illegal_prefix = 1; /* 0C0H, 300B, the one address code that is "not used" */ \
         } \
         (*(cursor_ptr)) += 1; \
         if (_op->mode == ND500_ADDR_CONSTANT_SHORT || \
@@ -1265,8 +1269,15 @@ static void address_operand(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi,
                             Nd500OperandDecoded* op, uint8_t operand_idx, int peek) {
     Nd500DataType dtype = operand_data_type(fi->opcode, operand_idx, fi->data_type);
 
+    /* A constant and a register have no address (ND-05.009.4 8.12: illegal as arguments, "as they
+     * have no address"; the trap also comes for LADDR, CHAIN and the strings, drawing 5109 sheet 4,
+     * gates 17B and 16B). */
+    const int no_address = (op->mode == ND500_ADDR_REGISTER || op->mode == ND500_ADDR_CONSTANT ||
+                            op->mode == ND500_ADDR_CONSTANT_SHORT) &&
+                           operand_use(fi->opcode, operand_idx) != OPERAND_DATA;
+
     if (!op->has_desc_prefix) {
-        if (op->illegal_prefix && !peek) {
+        if ((op->illegal_prefix || no_address) && !peek) {
             trap_illegal_operand(cpu, fi->address);
             return;
         }

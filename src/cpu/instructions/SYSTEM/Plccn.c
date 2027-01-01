@@ -70,9 +70,11 @@ void nd500_instr_Plccn(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
+    nd500_use_alternative_domain(cpu, src);
     uint32_t a = nd500_read_memory_32(cpu, src->effective_address);
     uint32_t l = nd500_read_memory_32(cpu, src->effective_address + 4u);
     uint32_t u = nd500_read_memory_32(cpu, src->effective_address + 8u);
+    nd500_use_alternative_domain(cpu, NULL);
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
@@ -83,8 +85,10 @@ void nd500_instr_Plccn(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
     uint32_t addr = a + 4u * l;
 
+    nd500_use_alternative_domain(cpu, dst);
     nd500_write_memory_32(cpu, dst->effective_address, (uint32_t)n);
     nd500_write_memory_32(cpu, dst->effective_address + 4u, addr);
+    nd500_use_alternative_domain(cpu, NULL);
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }

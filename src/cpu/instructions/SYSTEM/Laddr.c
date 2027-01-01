@@ -72,27 +72,9 @@ void nd500_instr_Laddr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    /* Get effective address from operand (like C# line 54) */
-    uint32_t address;
-
-    /* For CONSTANT and CONSTANT_SHORT modes, the "address" is the constant value itself.
-     * For memory addressing modes, use the computed effective_address */
-    if (op->mode == ND500_ADDR_CONSTANT_SHORT) {
-        /* Value embedded in address code (0x00-0x3F) */
-        address = op->address_code & 0x3F;
-    } else if (op->mode == ND500_ADDR_CONSTANT) {
-        /* Value in op->data (big-endian) */
-        switch (op->data_len) {
-            case 1: address = op->data[0]; break;
-            case 2: address = (op->data[0] << 8) | op->data[1]; break;
-            case 4: address = ((uint32_t)op->data[0] << 24) | ((uint32_t)op->data[1] << 16) |
-                              ((uint32_t)op->data[2] << 8) | (uint32_t)op->data[3]; break;
-            default: address = 0; break;
-        }
-    } else {
-        /* Memory addressing mode - use computed effective address */
-        address = op->effective_address;
-    }
+    /* A constant has no address: the trap has come before this (address_operand in cpu_instr.c,
+     * ND-05.009.4 8.12). */
+    uint32_t address = op->effective_address;
 
     /* Load address into target register (like C# line 57) */
     nd500_write_integer_register(cpu, fi->target_register, address);

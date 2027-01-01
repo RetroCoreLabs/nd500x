@@ -55,25 +55,9 @@ void nd500_instr_Schpar(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    /* First operand: string descriptor address
-     * Can be ABSOLUTE (effective_address is the address) or
-     * CONSTANT (value is the descriptor address, effective_address is 0)
-     */
-    uint32_t string_desc_addr;
-    if (fi->operands[0].mode == ND500_ADDR_CONSTANT ||
-        fi->operands[0].mode == ND500_ADDR_CONSTANT_SHORT) {
-        /* For constant addressing, the descriptor address IS the constant value */
-        string_desc_addr = nd500_read_operand_value(cpu, &fi->operands[0], ND500_DTYPE_WORD);
-    /* A faulting operand read must abort the instruction: commit nothing,
-     * and raise no second trap on top of the fault the kernel is already
-     * about to service. See the ADD3 guard (commit a351296) for the panic
-     * this prevents. */
-    if (nd500_trap_occurred() || cpu->instr_aborted) {
-    return;
-    }
-    } else {
-        string_desc_addr = fi->operands[0].effective_address;
-    }
+    /* First operand: string descriptor address. A constant or a register has no address: the trap
+     * has come before this (address_operand in cpu_instr.c, ND-05.009.4 8.12). */
+    uint32_t string_desc_addr = fi->operands[0].effective_address;
 
     /* Second operand: mode value (0-3) */
     uint8_t mode = nd500_read_operand_byte(cpu, &fi->operands[1]);
@@ -87,7 +71,7 @@ void nd500_instr_Schpar(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* Load string descriptor */
     Nd500StringDescriptor string_desc;
-    if (!nd500_load_string_descriptor(cpu, string_desc_addr, &string_desc)) {
+    if (!nd500_load_string_descriptor(cpu, string_desc_addr, &fi->operands[0], &string_desc)) {
         return;
     }
 

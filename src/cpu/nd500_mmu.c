@@ -929,7 +929,10 @@ uint32_t nd500_mmu_translate_domain(Nd500Cpu* cpu, uint32_t virtual_addr, int is
     const uint32_t tlb_key  = nd500_tlb_tag(virtual_addr, domain, is_instruction);
     const uint32_t tlb_idx  = nd500_tlb_slot(tlb_key);
     if (cpu->tlb != NULL && !cpu->tlb->init) nd500_tlb_init_once(cpu->tlb);
-    if (cpu->tlb != NULL && cpu->tlb->on) {
+    /* An access with the ALT prefix has one test more, the parameter access bit of the capability,
+     * and the cache does not hold that bit. */
+    const int alternative = (cpu->use_alternative_domain && !is_instruction) ? 1 : 0;
+    if (cpu->tlb != NULL && cpu->tlb->on && !alternative) {
         const TlbEntry* te = &cpu->tlb->entries[tlb_idx];
         if (te->tag == tlb_key && (!is_write || te->writable)) {
             uint32_t hit_phys = (te->pfn << PGSHIFT) | (virtual_addr & (NBPG - 1));
@@ -1262,6 +1265,17 @@ uint32_t nd500_mmu_translate_domain(Nd500Cpu* cpu, uint32_t virtual_addr, int is
         return virtual_addr;  /* Invalid PSN - return virtual address, trap will stop execution */
     }
 
+    /* "Parameter access to the segment on the alternative domain is required" (ND-05.009.4 8.14). */
+    if (alternative && !(capability & DC_PAC)) {
+        MMU_ERR("[MMU] TRAP: ALT access without DC_PAC! domain=%d segment=%d cap=0x%04X vaddr=0x%08X\n",
+                domain, segment, capability, virtual_addr);
+        cpu->mmu_pgf_where = MMW_ALTVIOL;
+        cpu->mmu_pgf_psn = (uint32_t)psn;
+        cpu->mmu_pgf_is_write = is_write ? 1 : 0;
+        trap_protect_violation(cpu, cpu->PC, virtual_addr);
+        return virtual_addr;
+    }
+
     /* Check write permission (for data writes only) */
     if (!is_instruction && is_write) {
         /* Check DC_WRP flag: DC_WRP SET = Write Permitted, DC_WRP CLEAR = Read-only */
@@ -1503,13 +1517,15 @@ uint32_t nd500_mmu_peek_access(Nd500Cpu* cpu, uint32_t virtual_addr, uint8_t dom
 }
 
 /**
- * Default MMU translation using CED (Current Executing Domain).
- * This is a convenience wrapper for code that doesn't need ALT prefix support.
- * For ALT prefix support, use nd500_mmu_translate_domain() with explicit domain.
+ * MMU translation in the domain of the access: CED (Current Executing Domain), or CAD for a
+ * data access while cpu->use_alternative_domain is on (see nd500_use_alternative_domain).
  */
 uint32_t nd500_mmu_translate(Nd500Cpu* cpu, uint32_t virtual_addr, int is_write, int is_instruction) {
-    /* Default to CED - most code doesn't use ALT prefix */
-    uint8_t domain = cpu ? cpu->CED : 0;
+    /* CED, or CAD while the last access of an operand with the ALT prefix is made. */
+    uint8_t domain = 0;
+    if (cpu) {
+        domain = (uint8_t)((cpu->use_alternative_domain && !is_instruction) ? cpu->CAD : cpu->CED);
+    }
     return nd500_mmu_translate_domain(cpu, virtual_addr, is_write, is_instruction, domain);
 }
 

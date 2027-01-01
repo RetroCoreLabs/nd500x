@@ -62,10 +62,10 @@ void nd500_instr_Scopt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* operand[0]/[1] string descriptors; operand[2] translate-table base
      * (256-byte, absolute address); operand[3] pad BYTE VALUE. */
     Nd500StringDescriptor desc1, desc2;
-    if (!nd500_load_string_descriptor(cpu, fi->operands[0].effective_address, &desc1)) {
+    if (!nd500_load_string_descriptor(cpu, fi->operands[0].effective_address, &fi->operands[0], &desc1)) {
         return;
     }
-    if (!nd500_load_string_descriptor(cpu, fi->operands[1].effective_address, &desc2)) {
+    if (!nd500_load_string_descriptor(cpu, fi->operands[1].effective_address, &fi->operands[1], &desc2)) {
         return;
     }
     uint32_t table_addr = fi->operands[2].effective_address;
@@ -101,8 +101,8 @@ void nd500_instr_Scopt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         uint8_t raw2 = (index2 < desc2.element_count)
             ? nd500_read_memory_8(cpu, desc2.base_address + index2) : pad;
 
-        uint8_t a = nd500_read_memory_8(cpu, table_addr + raw1);
-        uint8_t b = nd500_read_memory_8(cpu, table_addr + raw2);
+        uint8_t a = nd500_read_operand_byte_at(cpu, &fi->operands[2], table_addr + raw1);
+        uint8_t b = nd500_read_operand_byte_at(cpu, &fi->operands[2], table_addr + raw2);
 
         /* A page fault on any of the four reads aborts the instruction: I1, I2
          * and the status flags stay as they were, and the restart after the

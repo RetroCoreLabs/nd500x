@@ -77,6 +77,19 @@ bool nd500_dec_scale_difference_ok(const Nd500DecDesc* d1, const Nd500DecDesc* d
     return d >= -32 && d <= 32;
 }
 
+static uint8_t dec_read_byte(Nd500Cpu* cpu, const Nd500DecDesc* desc, uint32_t index) {
+    cpu->use_alternative_domain = desc->alternative ? 1 : 0;
+    uint8_t value = nd500_read_memory_8(cpu, desc->address + index);
+    cpu->use_alternative_domain = 0;
+    return value;
+}
+
+static void dec_write_byte(Nd500Cpu* cpu, const Nd500DecDesc* desc, uint32_t index, uint8_t value) {
+    cpu->use_alternative_domain = desc->alternative ? 1 : 0;
+    nd500_write_memory_8(cpu, desc->address + index, value);
+    cpu->use_alternative_domain = 0;
+}
+
 /* ------------------------------------------------------------------------
  * Packed: FW nibbles including the sign, right justified in (FW+1)/2
  * bytes; with FW odd the leftmost nibble is not significant. Digits are
@@ -88,7 +101,7 @@ Nd500DecRead nd500_dec_read_packed(Nd500Cpu* cpu, const Nd500DecDesc* desc, Nd50
     uint32_t bytes = ((uint32_t)desc->fw + 1) / 2;
     uint8_t nib[32];
     for (uint32_t i = 0; i < bytes; i++) {
-        uint8_t b = nd500_read_memory_8(cpu, desc->address + i);
+        uint8_t b = dec_read_byte(cpu, desc, (uint32_t)i);
         if (dec_faulted(cpu)) {
             return ND500_DEC_READ_FAULT;
         }
@@ -146,7 +159,7 @@ static bool ascii_separate(uint8_t b, bool* negative) {
 Nd500DecRead nd500_dec_read_ascii(Nd500Cpu* cpu, const Nd500DecDesc* desc, Nd500Dec* out) {
     uint8_t raw[32];
     for (uint32_t i = 0; i < desc->fw; i++) {
-        raw[i] = (uint8_t)(nd500_read_memory_8(cpu, desc->address + i) & 0x7F);
+        raw[i] = (uint8_t)(dec_read_byte(cpu, desc, (uint32_t)i) & 0x7F);
         if (dec_faulted(cpu)) {
             return ND500_DEC_READ_FAULT;
         }
@@ -369,7 +382,7 @@ bool nd500_dec_store_packed(Nd500Cpu* cpu, const Nd500DecDesc* dest, const Nd500
         nib[total - 2 - (uint32_t)i] = s.digit[i];
     }
     for (uint32_t i = 0; i < bytes; i++) {
-        nd500_write_memory_8(cpu, dest->address + i, (uint8_t)((nib[2 * i] << 4) | nib[2 * i + 1]));
+        dec_write_byte(cpu, dest, (uint32_t)i, (uint8_t)((nib[2 * i] << 4) | nib[2 * i + 1]));
         if (dec_faulted(cpu)) {
             return false;
         }
@@ -419,7 +432,7 @@ bool nd500_dec_store_ascii(Nd500Cpu* cpu, const Nd500DecDesc* dest, const Nd500D
             break;
     }
     for (int i = 0; i < fw; i++) {
-        nd500_write_memory_8(cpu, dest->address + (uint32_t)i, out[i]);
+        dec_write_byte(cpu, dest, (uint32_t)i, out[i]);
         if (dec_faulted(cpu)) {
             return false;
         }
@@ -488,6 +501,7 @@ static bool dec_operands(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, unsig
         if (!nd500_dec_load_desc(cpu, fi->address, fi->operands[i].effective_address, &desc[i])) {
             return false;
         }
+        desc[i].alternative = fi->operands[i].has_alt_prefix != 0;
     }
     return true;
 }

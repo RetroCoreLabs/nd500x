@@ -485,7 +485,9 @@ void nd500_instr_Riom(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         uint16_t data = nd500_read_nd100_word(cpu, nd100_addr);
 
         /* Write halfword to ND-500 memory */
+        nd500_use_alternative_domain(cpu, &fi->operands[1]);
         nd500_write_memory_16(cpu, nd500_addr, data);
+        nd500_use_alternative_domain(cpu, NULL);
 
         /* Debug trace for first and last transfers (avoid log spam for large transfers) */
         /* NAME THE FIRST TEN HALFWORDS. One halfword cannot say whether a transfer

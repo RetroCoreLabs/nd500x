@@ -2011,6 +2011,10 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
     if (!cpu) return;
     trap_check_bound(cpu);
 
+    /* The access that gave the trap may have been one to the alternative domain. The trap entry
+     * is not. */
+    cpu->use_alternative_domain = 0;
+
     /* Latch P1 = the TRAPPING P (see cpu_protos.h for the register's provenance).
      * Done for EVERY trap, and before anything below can return early, so a
      * handler or a post-mortem always sees the instruction the trap was raised

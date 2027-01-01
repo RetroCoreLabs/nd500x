@@ -849,7 +849,9 @@ void nd500_write_operand_word(Nd500Cpu* cpu, const Nd500OperandDecoded* operand,
     }
 
     // Memory operand
+    nd500_use_alternative_domain(cpu, operand);
     nd500_write_memory_32(cpu, operand->effective_address, value);
+    nd500_use_alternative_domain(cpu, NULL);
 }
 
 
@@ -1816,6 +1818,8 @@ uint64_t nd500_read_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, 
      */
     uint8_t domain = (op->has_alt_prefix && cpu) ? cpu->CAD : (cpu ? cpu->CED : 0);
 
+    uint64_t value = 0;
+    nd500_use_alternative_domain(cpu, op);
     switch (dtype) {
         case ND500_DTYPE_BIT: {
             /* BIT type: read single bit from memory
@@ -1827,20 +1831,27 @@ uint64_t nd500_read_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, 
              * bit_position (0-7) indicates which bit within that byte
              */
             uint8_t byte = nd500_read_memory_8_domain(cpu, op->effective_address, domain);
-            return (byte >> op->bit_position) & 1;  /* Extract single bit (0 or 1) */
+            value = (byte >> op->bit_position) & 1;  /* Extract single bit (0 or 1) */
+            break;
         }
         case ND500_DTYPE_BYTE:
-            return nd500_read_memory_8_domain(cpu, op->effective_address, domain);
+            value = nd500_read_memory_8_domain(cpu, op->effective_address, domain);
+            break;
         case ND500_DTYPE_HALFWORD:
-            return nd500_read_memory_16_domain(cpu, op->effective_address, domain);
+            value = nd500_read_memory_16_domain(cpu, op->effective_address, domain);
+            break;
         case ND500_DTYPE_WORD:
         case ND500_DTYPE_FLOAT:
-            return nd500_read_memory_32_domain(cpu, op->effective_address, domain);
+            value = nd500_read_memory_32_domain(cpu, op->effective_address, domain);
+            break;
         case ND500_DTYPE_DOUBLEWORD:
-            return nd500_read_memory_64_domain(cpu, op->effective_address, domain);
+            value = nd500_read_memory_64_domain(cpu, op->effective_address, domain);
+            break;
         default:
-            return 0;
+            break;
     }
+    nd500_use_alternative_domain(cpu, NULL);
+    return value;
 }
 
 void nd500_write_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, uint64_t value, Nd500DataType dtype) {
@@ -1898,6 +1909,7 @@ void nd500_write_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, uin
      */
     uint8_t domain = (op->has_alt_prefix && cpu) ? cpu->CAD : (cpu ? cpu->CED : 0);
 
+    nd500_use_alternative_domain(cpu, op);
     switch (dtype) {
         case ND500_DTYPE_BIT: {
             /* BIT type: write single bit to memory (read-modify-write)
@@ -1934,6 +1946,7 @@ void nd500_write_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, uin
         default:
             break;
     }
+    nd500_use_alternative_domain(cpu, NULL);
 }
 
 
@@ -2260,6 +2273,17 @@ bool nd500_validate_target_register(Nd500Cpu* cpu, const Nd500FetchedInstruction
  * ============================================================================
  */
 
+void nd500_use_alternative_domain(Nd500Cpu* cpu, const Nd500OperandDecoded* op) {
+    if (cpu) cpu->use_alternative_domain = (uint8_t)((op != NULL && op->has_alt_prefix) ? 1 : 0);
+}
+
+uint8_t nd500_read_operand_byte_at(Nd500Cpu* cpu, const Nd500OperandDecoded* op, uint32_t address) {
+    nd500_use_alternative_domain(cpu, op);
+    uint8_t value = nd500_read_memory_8(cpu, address);
+    nd500_use_alternative_domain(cpu, NULL);
+    return value;
+}
+
 /**
  * Helper: Read operand value at specific address
  * (Avoids duplication with nd500_read_operand_value which uses Nd500OperandDecoded)
@@ -2287,8 +2311,13 @@ static uint64_t nd500_read_value_at_address(Nd500Cpu* cpu, uint32_t addr, Nd500D
 /**
  * Load string descriptor from memory (based on StringDescriptor.LoadFromMemory)
  */
-bool nd500_load_string_descriptor(Nd500Cpu* cpu, uint32_t desc_addr, Nd500StringDescriptor* desc) {
+bool nd500_load_string_descriptor(Nd500Cpu* cpu, uint32_t desc_addr, const Nd500OperandDecoded* op,
+                                  Nd500StringDescriptor* desc) {
     if (!desc) return false;
+
+    /* "If the ALT prefix is used, the descriptor is found in the current domain. Only the byte
+     * string is found in the alternative domain" (14.1). */
+    desc->alternative = (op != NULL && op->has_alt_prefix != 0);
 
     /* Manual 7.2.8: bytes 0-3 the number of elements, bytes 4-7 the address of
      * element 0 (big-endian). Decimal descriptors pack SGN/SC/FW into the first
@@ -2318,8 +2347,8 @@ bool nd500_load_string_descriptor(Nd500Cpu* cpu, uint32_t desc_addr, Nd500String
  * Read element value from string (based on ReadElementValue)
  * Uses proper element size-based addressing for data type
  */
-uint64_t nd500_string_read_element(Nd500Cpu* cpu, const Nd500StringDescriptor* desc,
-                                    uint32_t index, Nd500DataType dtype) {
+static uint64_t string_read_here(Nd500Cpu* cpu, const Nd500StringDescriptor* desc,
+                                 uint32_t index, Nd500DataType dtype) {
     if (!desc || !cpu) return 0;
     if (index >= desc->element_count) return 0;
 
@@ -2347,6 +2376,15 @@ uint64_t nd500_string_read_element(Nd500Cpu* cpu, const Nd500StringDescriptor* d
     return nd500_read_value_at_address(cpu, addr, dtype);
 }
 
+uint64_t nd500_string_read_element(Nd500Cpu* cpu, const Nd500StringDescriptor* desc,
+                                    uint32_t index, Nd500DataType dtype) {
+    if (!desc || !cpu) return 0;
+    cpu->use_alternative_domain = desc->alternative ? 1 : 0;
+    uint64_t value = string_read_here(cpu, desc, index, dtype);
+    cpu->use_alternative_domain = 0;
+    return value;
+}
+
 /**
  * Get element size in bytes for data type
  */
@@ -2371,8 +2409,8 @@ uint32_t nd500_get_element_size(Nd500DataType dtype) {
  * Write element value to string (based on WriteElementValue)
  * Handles different data types (byte, halfword, word, etc.)
  */
-void nd500_string_write_element(Nd500Cpu* cpu, const Nd500StringDescriptor* desc,
-                                uint32_t index, uint64_t value, Nd500DataType dtype) {
+static void string_write_here(Nd500Cpu* cpu, const Nd500StringDescriptor* desc,
+                              uint32_t index, uint64_t value, Nd500DataType dtype) {
     if (!desc || !cpu) return;
     if (index >= desc->element_count) return;
 
@@ -2420,6 +2458,14 @@ void nd500_string_write_element(Nd500Cpu* cpu, const Nd500StringDescriptor* desc
             nd500_write_memory_8(cpu, addr, (uint8_t)(value & 0xFF));
             break;
     }
+}
+
+void nd500_string_write_element(Nd500Cpu* cpu, const Nd500StringDescriptor* desc,
+                                uint32_t index, uint64_t value, Nd500DataType dtype) {
+    if (!desc || !cpu) return;
+    cpu->use_alternative_domain = desc->alternative ? 1 : 0;
+    string_write_here(cpu, desc, index, value, dtype);
+    cpu->use_alternative_domain = 0;
 }
 
 /**

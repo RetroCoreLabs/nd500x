@@ -227,15 +227,10 @@ void nd500_instr_Sete(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
-    // TEMM gating (manual 16.5): the bit is modifiable only if the corresponding TEMM bit
-    // is set, else an illegal operand value trap. The rest is what OTE1:= and OTE2:= do
-    // (ND-500 012575B and 012603B jump to their words).
+    // TEMM gating (manual 16.5) and the rest is what OTE1:= and OTE2:= do (ND-500 012575B and
+    // 012603B jump to their words): only a bit that changes is looked up in TEMM (012533B, 012534B;
+    // ND-5000 012141B to 012144B).
     uint32_t bit_in_half = 1U << (bit_number & 31);
-    uint32_t temm_half = (bit_number < 32) ? cpu->TEMM1 : cpu->TEMM2;
-    if (!nd500_temm_allows_change(bit_in_half, temm_half)) {
-        raise_trap(cpu, TRAP_IOV, fi->address, 0);
-        return;
-    }
 
     // Set bit in Own Trap Enable register (OTE1 for bits 0-31, OTE2 for bits 32-63)
     (void)nd500_load_own_trap_enable(cpu, fi->address, (bit_number < 32) ? 1 : 2,

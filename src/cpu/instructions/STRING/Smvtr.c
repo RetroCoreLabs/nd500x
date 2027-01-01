@@ -55,10 +55,10 @@ void nd500_instr_Smvtr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* Load string descriptors */
     Nd500StringDescriptor source_desc, dest_desc;
-    if (!nd500_load_string_descriptor(cpu, source_desc_addr, &source_desc)) {
+    if (!nd500_load_string_descriptor(cpu, source_desc_addr, &fi->operands[0], &source_desc)) {
         return;
     }
-    if (!nd500_load_string_descriptor(cpu, dest_desc_addr, &dest_desc)) {
+    if (!nd500_load_string_descriptor(cpu, dest_desc_addr, &fi->operands[1], &dest_desc)) {
         return;
     }
 
@@ -96,7 +96,7 @@ void nd500_instr_Smvtr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         for (uint32_t left = count; left > 0; left--) {
             uint8_t element = nd500_read_memory_8(cpu,
                 source_desc.base_address + src_index + left - 1u);
-            uint8_t translated = nd500_read_memory_8(cpu, trans_table_addr + element);
+            uint8_t translated = nd500_read_operand_byte_at(cpu, &fi->operands[2], trans_table_addr + element);
             if (nd500_trap_occurred() || cpu->instr_aborted) {
                 return;
             }
@@ -116,7 +116,7 @@ void nd500_instr_Smvtr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         uint8_t element = nd500_read_memory_8(cpu, src_addr);
 
         /* Translate through 256-byte table: element (0-255) -> translated byte */
-        uint8_t translated = nd500_read_memory_8(cpu, trans_table_addr + element);
+        uint8_t translated = nd500_read_operand_byte_at(cpu, &fi->operands[2], trans_table_addr + element);
 
         /* Write to destination */
         uint32_t dest_addr = dest_desc.base_address + dest_index;

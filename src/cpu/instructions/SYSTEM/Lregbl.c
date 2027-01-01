@@ -82,9 +82,13 @@ void nd500_instr_Lregbl(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * atomic - CED/CAD take effect only at the instruction boundary - so all
      * reads use one consistent domain: read every selected word, then apply.
      *
-     * Non-privileged (manual 16.27.2): the mask is reduced to the registers an
-     * assembly instruction may change there - not ST2, PS, CED, CAD, CTE, MTE
-     * or TEMM (words 17, 18, 23, 24, 31-36). */
+     * Non-privileged (manual 16.27.2): the mask is reduced. The ND-5000 microprogram
+     * (MICRO-5800-B30 011371B) ANDs it with 00307377777B: PS, THA, CED, CAD, CTE, MTE
+     * and TEMM are left out. The manual (16.27) names the same but THA, and ST2, which
+     * the microprogram loads together with ST1. */
+    if (!privileged) {
+        mask &= 0x031DFFFFu;
+    }
     uint32_t vals[37];
     bool     has[37] = { false };
     for (unsigned bit = 0; bit < ND500_REGBLOCK_MASK_BITS; bit++) {
@@ -92,9 +96,6 @@ void nd500_instr_Lregbl(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         int n = (mask >> bit) & 1u ? nd500_regblock_words(bit, words) : 0;
         for (int k = 0; k < n; k++) {
             int w = words[k];
-            if (!privileged && (w == 17 || w == 18 || w == 23 || w == 24 || (w >= 31 && w <= 36))) {
-                continue;
-            }
             if (!nd500_regblock_register(cpu, w)) {
                 continue;                /* MIC is not emulated */
             }

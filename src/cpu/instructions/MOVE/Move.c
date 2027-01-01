@@ -63,9 +63,11 @@ void nd500_instr_Move(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * abort flag as well.) */
     if (nd500_trap_occurred() || cpu->instr_aborted) return;
 
+    /* Update status flags: Z, S. They are saved with the first operand, before the store (ND-500
+     * 000020B, ND-5000 000231B), so they are the new ones also when the store traps. */
+    cpu->replaced_status = 0;
+    nd500_set_flags_zs(cpu, value, fi->data_type);
+
     /* Write to destination operand (like C# WriteOperandValue) */
     nd500_write_operand_value(cpu, &fi->operands[1], value, fi->data_type);
-
-    /* Update status flags: Z, S */
-    nd500_set_flags_zs(cpu, value, fi->data_type);
 }
