@@ -19,7 +19,7 @@
  *
  * Mnemonic: rett
  * Operands: 0
- * Opcode: 0xFD3B (hex) / 0176473 (octal) / 64827 (decimal)
+ * Opcode: 0x83 (hex) / 0203 (octal) / 131 (decimal)
  *
  * Operation: Return from Trap Handler (Restore context and return)
  *
@@ -66,26 +66,20 @@
  * Operand Structure:
  * - No operands (zero-operand instruction)
  *
- * Operation Steps:
- * 1. Validate operand count (must be 0)
- * 2. Get current domain's PCB (Process Control Block)
- * 3. Verify inside trap handler (ISE trap if not)
- * 4. Get saved context from PCB (ISE trap if missing)
- * 5. Log operation
- * 6. Clear trap bit in ST register
- * 7. Restore trap enable registers (OTE1, OTE2, MTE1, MTE2)
- * 8. Restore main registers (B, I1-I4, A1-A4)
- * 9. Switch back to original domain (if cross-domain trap)
- * 10. Mark as no longer in trap handler
- * 11. Return to saved PC
+ * Operation Steps (ND-500 011737B-012024B, ND-5000 014347B-014516B):
+ * 1. Read the register block from the frame at B
+ * 2. Load the registers, with the status put together from the frame and the copy ENTT kept
+ * 3. Clear BPT, DR, STO and STU when they are enabled
+ * 4. End the handler in the domain that handled the trap
+ * 5. Change to the trapping domain (if cross-domain trap)
+ * 6. Continue at the saved P
  *
  * Flag Behavior:
- * - All flags restored from saved context (via ST register)
+ * - Bits 5-17 and 19-29 of ST1 come from the frame, the others and ST2 from the copy ENTT kept
  *
  * Trap Conditions:
  * - Addressing traps: Invalid address, page fault, protection violation
- * - Instruction Sequence Error (ISE): Not inside trap handler
- * - Instruction Sequence Error (ISE): No saved context available
+ * - No test that a trap handler is active: it loads from B, whatever B is
  *
  * Performance:
  * - Execution: ~40-50 cycles
@@ -101,7 +95,6 @@
  * - Part of ND-500 trap system architecture
  * - Requires PCB (Process Control Block) infrastructure
  * - Requires domain support
- * - ISE trap if not inside trap handler
  *
  * Common Use Cases:
  * - Trap handler exit point (ALWAYS last instruction)
@@ -130,9 +123,8 @@
  *       RETT                     ; Restore context, return to caller
  *
  * Warning:
- * RETT MUST only be executed inside a trap handler! Executing it elsewhere will
- * cause ISE trap. RETT MUST be paired with ENTT - executing RETT without prior
- * ENTT will cause ISE trap due to missing saved context.
+ * RETT belongs at the end of a trap handler that began with ENTT. Elsewhere it gives no
+ * trap of its own: the registers are loaded from whatever lies at B.
  *
  * Notes:
  * - ENTT and RETT form a matched pair
@@ -142,38 +134,18 @@
  * - Context restore is atomic (cannot be interrupted)
  * - PCB structure varies by domain
  * - Cross-domain traps switch back to original domain
- * - Trap bit is cleared in ST register
- *
- * IMPLEMENTATION STATUS: STUB (Requires full trap system infrastructure)
- *
- * Current implementation:
- * - Validates operand count
- * - Logs trap handler return
- * - Full context restore REQUIRES:
- *   * PCB (Process Control Block) per domain
- *   * DomainContext structure
- *   * Trap enable registers (OTE1, OTE2, MTE1, MTE2)
- *   * Domain management infrastructure
- *   * Saved context tracking
- *   * InsideTrapHandler flag
- *
- * To implement RETT fully:
- * 1. Implement PCB structure and management
- * 2. Implement domain system (CAD, mother domain, etc.)
- * 3. Implement trap enable registers (OTE1, OTE2, MTE1, MTE2)
- * 4. Implement DomainContext save/restore
- * 5. Implement InsideTrapHandler flag tracking
- * 6. Integrate with trap dispatch mechanism
- * 7. Implement trap bit clearing in ST register
+ * - The bit of the handled trap is cleared in the status ENTT writes in the frame; when the
+ *   handler sets one there, that trap comes after the return
  *
  * Related Instructions:
  * - ENTT: Enter trap handler (saves context)
- * - TRAP: Explicit software trap
- * - WAIT: Wait for interrupt
+ * - LREGBL: loads registers from a block (NDIX leaves its trap handlers with it)
  *
  * Reference: ND-500 Reference Manual, Chapter 6.4
  * Ported from (not authoritative): RetroCore/Emulated.HW/ND/CPU/ND500/Instructions/CALL/Rett.cs
  */
+#define RETT_ST1_FROM_FRAME  0x3FFBFFE0u   /* 07776777740B: bits 5-17 and 19-29 */
+
 void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* ========================================================================
      * STEP 1: VALIDATE OPERAND COUNT
@@ -209,21 +181,10 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      *   B+144  arg32    OTE2
      * ======================================================================== */
 
-    /* Verify we're in trap handler context */
-    if (!nd500_is_in_trap_handler(cpu)) {
-        /* WHOSE CONTEXT, AND WHAT THE DIT SAYS. lregbl is ruled out as the
-         * thief - zero clears logged in a run that did reach this refusal - so
-         * the remaining question is whether the C field was cleared or whether
-         * this RETT is executing in a DIFFERENT context from the one that was
-         * restored with the flag set. The DIT's own ITH byte (offset 187) is
-         * the independent reading. */
-        printf("[ERROR] RETT at PC=0x%08X: Not in trap handler "
-               "(CED=%u PS=0x%X B=0x%08X THA=0x%08X DIT=0x%X dit_ITH=%d)\n",
-               fi->address, cpu->CED, cpu->PS, cpu->B, cpu->THA,
-               cpu->DITBASE, nd500_dit_read_ith(cpu, cpu->CED) ? 1 : 0);
-        trap_instruction_sequence_error(cpu, fi->address);
-        return;
-    }
+    /* RETT does not ask whether a handler is active: no test for it in either microprogram
+     * (ND-500 011737B-012024B, ND-5000 014347B-014516B). It loads from B, whatever B is. It gave
+     * an instruction sequence error here until 2027-01-01. */
+    const bool was_in_handler = nd500_is_in_trap_handler(cpu);
 
     /* B currently points to trap frame (THA + 256) */
     uint32_t trap_frame_base = cpu->B;
@@ -258,7 +219,7 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* ST1, ST2 */
     uint32_t saved_ST1 = nd500_read_memory_32(cpu, trap_frame_base + 88);
-    uint32_t saved_ST2 = nd500_read_memory_32(cpu, trap_frame_base + 92);
+    uint32_t saved_ST2;   /* not from the frame, see step 4 */
 
     /* PS */
     uint32_t saved_PS = nd500_read_memory_32(cpu, trap_frame_base + 96);
@@ -276,8 +237,8 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* OTE1, OTE2 - Per ND-500 manual, OTE should be loaded from DIT, not register block.
      * For now we use the OTE saved by invoke_trap_handler() before ENTT cleared them.
      * This preserves the pre-trap OTE which is the correct behavior. */
-    uint32_t saved_OTE1 = cpu->trap_saved_OTE1;
-    uint32_t saved_OTE2 = cpu->trap_saved_OTE2;
+    uint32_t saved_OTE1 = was_in_handler ? cpu->trap_saved_OTE1 : cpu->OTE1;
+    uint32_t saved_OTE2 = was_in_handler ? cpu->trap_saved_OTE2 : cpu->OTE2;
 
     /* CTE1, CTE2 */
     uint32_t saved_CTE1 = nd500_read_memory_32(cpu, trap_frame_base + 148);
@@ -292,15 +253,22 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     uint32_t saved_TEMM2 = nd500_read_memory_32(cpu, trap_frame_base + 168);
 
     /* ========================================================================
-     * Step 4: Clear the specific trap status bit before restoring
-     * (ENTT already cleared it but we ensure it stays cleared)
+     * Step 4: which status bits a handler may change
+     *
+     * Bits 5-17 and 19-29 come from the frame. The others (PIA, PSD, DT, DE and the rest below
+     * 5) and the whole of ST2 come from the copy that ENTT kept outside the frame, so that a
+     * handler cannot give its program privilege (ND-5000 014425B-014431B, constant
+     * 07776777740B; the ND-500 takes bit 18 from the frame too, 011770B constant 07773777740B
+     * with bit 20 from the copy).
+     *
+     * ENTT cleared the bit of the trap in the frame. A handler that sets it there again gets
+     * the trap again: "Setting a trap bit will cause a new trap immediately on return"
+     * (ND-05.009.4 6.4). It was cleared here a second time until 2027-01-01.
      * ======================================================================== */
-    uint64_t trapBit = 1ULL << cpu->trap_number;
-    if (cpu->trap_number < 32) {
-        saved_ST1 &= ~(uint32_t)(trapBit & 0xFFFFFFFF);
-    } else {
-        saved_ST2 &= ~(uint32_t)(trapBit >> 32);
-    }
+    uint32_t kept_ST1, kept_ST2;
+    nd500_kept_trapped_status(cpu, &kept_ST1, &kept_ST2);
+    saved_ST1 = (saved_ST1 & RETT_ST1_FROM_FRAME) | (kept_ST1 & ~RETT_ST1_FROM_FRAME);
+    saved_ST2 = kept_ST2;
 
     /* NOTHING IS RESTORED IF A FRAME READ FAULTED. RetroCore guards exactly
      * here (Rett.cs, AbortGuardSite.Rett) and reads the frame with its
@@ -338,7 +306,7 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     cpu->E[2] = saved_E3;
     cpu->E[3] = saved_E4;
 
-    /* Status registers (with trap bit cleared) */
+    /* Status registers, as put together in step 4 */
     if ((saved_ST1 & ND500_FLAG_PSD) != 0u && (cpu->ST1 & ND500_FLAG_PSD) == 0u) {
         cpu->solo_start_icount = cpu->instruction_count;   /* the SOLO region is open again */
     }
@@ -355,9 +323,16 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     cpu->LL = saved_LL;
     cpu->HL = saved_HL;
 
+    /* The handler is ended in ITS domain, before the change to the trapping one (014435B-014436B,
+     * the domain changes at 014462B). It was done after the change until 2027-01-01, and the
+     * mother's table then said for ever that she was in a handler. */
+    nd500_set_in_trap_handler(cpu, false);
+
     /* Domain registers */
+    const uint32_t handler_CED = cpu->CED;
     cpu->CED = saved_CED;
     cpu->CAD = saved_CAD;
+    if (cpu->CED != handler_CED) nd500_load_domain_tha(cpu);
 
     /* Trap enable registers */
     cpu->OTE1 = saved_OTE1;
@@ -381,11 +356,10 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     cpu->PC = saved_PC;
     nd500_trap_trace_return(cpu, fi->address, saved_PC);
 
-    /* Clear trap handler flag + cross-domain trap marker. For a cross-domain
+    /* Clear the cross-domain trap marker. For a cross-domain
      * (mother-domain) trap, CED/CAD were just restored from the register block
      * (arg25/26 = the trapping domain that ENTT recorded), so control returns to
      * the domain that faulted. */
-    nd500_set_in_trap_handler(cpu, false);
     cpu->trap_cross_domain = 0;
 
     /* Restore the pending CALL/ENT* sequence-interlock state saved when this trap was

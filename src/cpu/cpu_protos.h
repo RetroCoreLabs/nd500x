@@ -226,6 +226,8 @@ typedef struct Nd500Cpu {
                                      * for After-class traps (manual ND-05.009.4 Table 10 + page 79) */
     uint32_t trap_saved_OTE1;       /* Saved OTE1 for restoration by RETT */
     uint32_t trap_saved_OTE2;       /* Saved OTE2 for restoration by RETT */
+    uint32_t trap_saved_ST1;        /* The status ENTT keeps outside the frame, where a handler cannot */
+    uint32_t trap_saved_ST2;        /* change it. With a domain information table it is the table's. */
     int trap_number;                /* Current trap being handled (bit position) */
 
     /* Saved CALL/ENT* sequence-interlock state across a trap-and-restart.
@@ -418,6 +420,13 @@ typedef struct Nd500Cpu {
     int (*trap_sink)(void *ctx, uint16_t trap_number, uint32_t trapping_pc,
                      uint32_t trap_address);
     void *trap_sink_ctx;
+
+    /* Where the process goes on after the trap that was last offered to trap_sink: the next
+     * instruction for a trap handled after an instruction, the instruction itself (the CALL when
+     * inside a call) for the others. The trapping P is P1. Apart from trap_resume_PC, which
+     * belongs to a handler that is being entered and is still needed when its ENTT faults.
+     * ND-5000 012636B-012637B against 012643B-012651B; ND-500 011243B. */
+    uint32_t trap_report_restart_PC;
 
     /* Instruction counter for TIME MON call (MON 11B) */
     uint64_t instruction_count;  /* Total instructions executed since startup */
@@ -796,6 +805,12 @@ void nd500_trap_seq_pop_top(Nd500Cpu* cpu);
  * writes both. */
 bool nd500_is_in_trap_handler(Nd500Cpu* cpu);
 void nd500_set_in_trap_handler(Nd500Cpu* cpu, bool inside);
+
+/* The copy of the status that ENTT keeps outside the trap frame, in the table entry of the domain
+ * that handles the trap (Table 6, 216B and 222B). RETT takes the bits a handler may not change
+ * from it. */
+void nd500_keep_trapped_status(Nd500Cpu* cpu);
+void nd500_kept_trapped_status(Nd500Cpu* cpu, uint32_t* st1, uint32_t* st2);
 /* Fault loop (Nd500FaultLoop): start counting for a program, limit 0 = off. */
 void nd500_fault_loop_start(Nd500Cpu* cpu, uint32_t limit);
 /* The program made progress: the fatal traps so far no longer count. */
@@ -814,6 +829,9 @@ void nd500_dit_write_ith(Nd500Cpu* cpu, uint32_t domain, bool inside);
  * it from here. Returns 0 when no DIT has been configured. */
 uint32_t nd500_dit_read_tha(Nd500Cpu* cpu, uint32_t domain);
 void nd500_dit_write_tha(Nd500Cpu* cpu, uint32_t domain, uint32_t value);
+/* THA belongs to the domain: after a change of CED the live one is made that of the domain now
+ * executing. Nothing is done without a domain information table. */
+void nd500_load_domain_tha(Nd500Cpu* cpu);
 /* Apply a domain's PiA (privilege) to live ST1; privilege follows CED across
  * domain transitions (trap dispatch, RETT, domain return). No-op without a DIT. */
 void nd500_apply_domain_pia(Nd500Cpu* cpu, uint32_t domain);

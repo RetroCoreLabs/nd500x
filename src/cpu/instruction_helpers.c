@@ -2646,6 +2646,7 @@ void nd500_subroutine_return(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, c
         /* Privilege follows the domain being entered (e.g. /etc/init in domain 1
          * runs non-privileged, pcb_pia=0), independent of the kernel's live PiA. */
         nd500_apply_domain_pia(cpu, new_ced);
+        nd500_load_domain_tha(cpu);
 
         /* Zeroize return address (P) and B in the old DIT: marks the call as
          * completed so the domain may be called again (manual 4.2.5.2). */

@@ -1551,8 +1551,9 @@ bool ndbus_servicer_stop_was_monitor_call(NdbusServicer *sv, uint16_t x5cpu)
 }
 
 static bool answer_trap_stop_locked(NdbusServicer *sv, uint16_t x5cpu, uint16_t trap_number,
-                                    uint32_t trapping_pc, uint32_t trap_address,
-                                    uint32_t mms_status, uint16_t physical_segment);
+                                    uint32_t trapping_pc, uint32_t restart_pc,
+                                    uint32_t trap_address, uint32_t mms_status,
+                                    uint16_t physical_segment);
 
 /* THE ENGINE LOCK. The ND-5000 thread calls this while the ND-100 thread may be
  * inside ndbus_servicer_process_chain(). The reference holds _engineLock in
@@ -1564,19 +1565,21 @@ static bool answer_trap_stop_locked(NdbusServicer *sv, uint16_t x5cpu, uint16_t 
  * message for that process, so the fault was declined ("no message recorded
  * for X5CPU 1") and the domain never ran. */
 bool ndbus_servicer_answer_trap_stop(NdbusServicer *sv, uint16_t x5cpu, uint16_t trap_number,
-                                     uint32_t trapping_pc, uint32_t trap_address,
-                                     uint32_t mms_status, uint16_t physical_segment)
+                                     uint32_t trapping_pc, uint32_t restart_pc,
+                                     uint32_t trap_address, uint32_t mms_status,
+                                     uint16_t physical_segment)
 {
     ndbus_engine_lock();
-    bool answered = answer_trap_stop_locked(sv, x5cpu, trap_number, trapping_pc, trap_address,
-                                            mms_status, physical_segment);
+    bool answered = answer_trap_stop_locked(sv, x5cpu, trap_number, trapping_pc, restart_pc,
+                                            trap_address, mms_status, physical_segment);
     ndbus_engine_unlock();
     return answered;
 }
 
 static bool answer_trap_stop_locked(NdbusServicer *sv, uint16_t x5cpu, uint16_t trap_number,
-                                    uint32_t trapping_pc, uint32_t trap_address,
-                                    uint32_t mms_status, uint16_t physical_segment)
+                                    uint32_t trapping_pc, uint32_t restart_pc,
+                                    uint32_t trap_address, uint32_t mms_status,
+                                    uint16_t physical_segment)
 {
     if (sv == NULL || sv->pool == NULL)
     {
@@ -1639,11 +1642,15 @@ static bool answer_trap_stop_locked(NdbusServicer *sv, uint16_t x5cpu, uint16_t 
         sv->process_stop_kind[x5cpu] = NDBUS_STOPR_TRAPCODE;
     }
 
-    /* The saved P goes in TWICE - halfwords 0o12-0o13 and again 0o14-0o15. */
+    /* The trapping P in halfwords 0o12-0o13 and the restart P in 0o14-0o15. TRAP_GEN1C copies
+     * two different words (MICRO-5800-B30 013514B and 013516B, saved by 013237B and 013240B):
+     * after an instruction they are its own address and the next (012636B, 012637B), before one
+     * both are the same. A page fault writes one P twice (013572B, 013573B), which is the case
+     * this was first written from. */
     (void)write16(sv, msg_word(msg_byte, NDBUS_MSG_NUMPA), (uint16_t)(trapping_pc >> 16u));
     (void)write16(sv, msg_word(msg_byte, NDBUS_MSG_MCNO), (uint16_t)(trapping_pc & 0xFFFFu));
-    (void)write16(sv, msg_word(msg_byte, NDBUS_MSG_MSWMC), (uint16_t)(trapping_pc >> 16u));
-    (void)write16(sv, msg_word(msg_byte, NDBUS_MSG_MSWMC + 1u), (uint16_t)(trapping_pc & 0xFFFFu));
+    (void)write16(sv, msg_word(msg_byte, NDBUS_MSG_MSWMC), (uint16_t)(restart_pc >> 16u));
+    (void)write16(sv, msg_word(msg_byte, NDBUS_MSG_MSWMC + 1u), (uint16_t)(restart_pc & 0xFFFFu));
 
     (void)write16(sv, msg_word(msg_byte, NDBUS_MSG_TRAPN), trap_number);
 

@@ -826,7 +826,7 @@ bool ndbus_servicer_process_chain(NdbusServicer *sv, uint32_t head_byte);
  *
  * The record is the B30 one, which is NOT the ND-500 one - an earlier reading that
  * the two layouts were identical was wrong. Common header: STOPR := TRAPCODE, the
- * saved P in halfwords 0o12-0o13 and again 0o14-0o15, TRAPN := the trap number, and
+ * trapping P in halfwords 0o12-0o13, the restart P in 0o14-0o15, TRAPN := the trap number, and
  * the fault logical address at 0o17-0o20 for every stop trap. Then 46B puts the
  * physical segment at 0o21 and the MMS status at 0o22-0o23, while every other stop
  * trap puts the MMS status at 0o21-0o22 and the physical segment at 0o25.
@@ -834,8 +834,10 @@ bool ndbus_servicer_process_chain(NdbusServicer *sv, uint32_t head_byte);
  * @param sv               The servicer.
  * @param x5cpu            Which process trapped, zero-based, as X5CPU numbers them.
  * @param trap_number      The ND trap number, e.g. NDBUS_TRAP_PAGE_FAULT.
- * @param trapping_pc      The address to RESUME at - for a retryable fault that is
- *                         the faulting instruction, not the one after it.
+ * @param trapping_pc      The instruction that gave the trap, or the CALL when inside a call.
+ * @param restart_pc       The address to RESUME at - for a retryable fault that is
+ *                         the faulting instruction, not the one after it. For a trap handled
+ *                         after an instruction it is the next one.
  * @param trap_address     The logical address that faulted.
  * @param mms_status       The composed memory-management status word.
  * @param physical_segment The physical segment the fault resolved against.
@@ -844,8 +846,9 @@ bool ndbus_servicer_process_chain(NdbusServicer *sv, uint32_t head_byte);
  *         logged rather than passed over.
  */
 bool ndbus_servicer_answer_trap_stop(NdbusServicer *sv, uint16_t x5cpu, uint16_t trap_number,
-                                     uint32_t trapping_pc, uint32_t trap_address,
-                                     uint32_t mms_status, uint16_t physical_segment);
+                                     uint32_t trapping_pc, uint32_t restart_pc,
+                                     uint32_t trap_address, uint32_t mms_status,
+                                     uint16_t physical_segment);
 
 /**
  * @brief Send a process's MONITOR CALL back to SINTRAN, on that process's own

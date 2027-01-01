@@ -165,6 +165,7 @@ void nd500_instr_Lregbl(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (has[0] && cpu->DITBASE) {
         extern void nd500_apply_domain_pia(Nd500Cpu* cpu, uint32_t domain);
         nd500_apply_domain_pia(cpu, cpu->CED);
+        if (cpu->CED != handler_ced && !has[22]) nd500_load_domain_tha(cpu);   /* word 22: THA */
     }
 
     /* No status bits affected for this instruction */

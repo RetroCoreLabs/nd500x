@@ -1,0 +1,116 @@
+/*
+ * Which status a trap handler can give back with RETT (ND-05.009.4 6.4 and 13.11; ND-500
+ * microprogram 011737B-012024B, ND-5000 014347B-014516B).
+ *
+ *  - ENTT writes the status in the frame, where the handler may change it, and once more outside
+ *    the frame. Bits 5-17 and 19-29 come from the frame, the others and ST2 from the copy.
+ *  - A trap bit that the handler sets in the frame is on after the return.
+ *  - RETT does not ask whether a handler is active.
+ *
+ * The program runs through nd500_cpu_step(): a word addition that overflows, a handler that is
+ * ENTT and RETT, and a change to the frame in between.
+ */
+#include <stdio.h>
+#include <string.h>
+#include "../src/cpu/cpu_protos.h"
+#include "../src/cpu/instruction_helpers.h"
+#include "../src/machine/machine_protos.h"
+
+static int tests_passed = 0;
+static int tests_failed = 0;
+#define CHECK(cond, name) do { \
+    if (cond) { printf("  PASS: %s\n", name); tests_passed++; } \
+    else      { printf("  FAIL: %s\n", name); tests_failed++; } \
+} while (0)
+
+#define MEMORY_SIZE   (1024 * 1024)
+#define PROGRAM       0x2000u
+#define THA_BASE      0x6000u
+#define FRAME         (THA_BASE + 256u)
+#define HANDLER_AT    0x7000u
+#define TABLE         0x40000u
+#define NEG_W1        0x90u          /* one byte, no operands */
+#define ENTT          0xBCu
+#define RETT          0x83u
+#define BIT(n)        (1u << (n))
+#define ST1_IN_FRAME  (FRAME + 88u)
+#define ST2_IN_FRAME  (FRAME + 92u)
+
+static Nd500Machine m;
+static Nd500Cpu cpu;
+
+/* The program has just trapped (overflow, enabled) and the handler's ENTT has run. */
+static bool enter_handler(uint32_t status, bool with_table)
+{
+    memset(&m, 0, sizeof m);
+    nd500_machine_init(&m, MEMORY_SIZE);
+    nd500_cpu_init(&cpu, &m);
+    nd500_trap_clear();
+    nd500_bus_write8(&m, PROGRAM, NEG_W1);
+    nd500_bus_write8(&m, PROGRAM + 1u, NEG_W1);
+    nd500_bus_write32(&m, THA_BASE + 9u * 4u, HANDLER_AT);
+    const uint8_t handler[] = { ENTT, 0xCD, 0x7F, 0xCD, 0x7F, RETT };
+    for (uint32_t i = 0; i < sizeof handler; i++) nd500_bus_write8(&m, HANDLER_AT + i, handler[i]);
+    cpu.PC = PROGRAM;
+    cpu.THA = THA_BASE;
+    cpu.OTE1 = BIT(9);
+    cpu.TOS = 0x9000u;
+    cpu.ST1 = status;
+    cpu.ST2 = 0x40u;
+    cpu.I[0] = 0x80000000u;          /* its negation overflows */
+    if (with_table) { cpu.DITBASE = TABLE; cpu.dit_configured = true; }
+    m.run_flag = 1;
+    return nd500_cpu_step(&cpu) && cpu.PC == HANDLER_AT && nd500_cpu_step(&cpu) && cpu.B == FRAME;
+}
+
+static void change_the_frame(void)
+{
+    /* The handler takes privilege, turns PSD on, adds K, takes floating underflow away. */
+    uint32_t st = nd500_bus_read32(&m, ST1_IN_FRAME);
+    nd500_bus_write32(&m, ST1_IN_FRAME, (st | BIT(1) | BIT(4) | BIT(8)) & ~BIT(13));
+    nd500_bus_write32(&m, ST2_IN_FRAME, 0x3Fu);
+}
+
+int main(void)
+{
+    for (int table = 0; table < 2; table++) {
+        printf("=== %s ===\n", table ? "with a domain information table" : "without a table");
+        CHECK(enter_handler(BIT(13), table != 0), "the handler is entered");
+        change_the_frame();
+        cpu.trap_saved_OTE1 = BIT(9);
+        bool on = nd500_cpu_step(&cpu);
+        printf("  after RETT: PC=0x%X ST1=0x%08X ST2=0x%X\n", cpu.PC, cpu.ST1, cpu.ST2);
+        CHECK(on && cpu.PC == PROGRAM + 1u, "RETT goes on after the instruction that trapped");
+        CHECK((cpu.ST1 & BIT(1)) == 0u, "privilege written in the frame is not taken");
+        CHECK((cpu.ST1 & BIT(4)) == 0u, "process switch disabled written in the frame is not taken");
+        CHECK((cpu.ST1 & BIT(8)) != 0u, "K written in the frame is taken");
+        CHECK((cpu.ST1 & BIT(13)) == 0u, "a status bit taken away in the frame is away");
+        CHECK(cpu.ST2 == 0x40u, "ST2 in the frame is not taken");
+        nd500_machine_free(&m);
+    }
+
+    printf("=== a trap bit set in the frame, its trap not enabled ===\n");
+    CHECK(enter_handler(0u, false), "the handler is entered");
+    nd500_bus_write32(&m, ST1_IN_FRAME, nd500_bus_read32(&m, ST1_IN_FRAME) | BIT(9));
+    cpu.trap_saved_OTE1 = 0u;
+    CHECK(nd500_cpu_step(&cpu) && (cpu.ST1 & BIT(9)) != 0u, "the bit is on after the return");
+    nd500_machine_free(&m);
+
+    printf("=== the same, its trap enabled ===\n");
+    CHECK(enter_handler(0u, false), "the handler is entered");
+    nd500_bus_write32(&m, ST1_IN_FRAME, nd500_bus_read32(&m, ST1_IN_FRAME) | BIT(9));
+    CHECK(nd500_cpu_step(&cpu) && cpu.PC == HANDLER_AT, "the trap comes again at once");
+    nd500_machine_free(&m);
+
+    printf("=== RETT with no handler active ===\n");
+    CHECK(enter_handler(0u, false), "a frame is made");
+    nd500_set_in_trap_handler(&cpu, false);
+    cpu.OTE1 = 0x1000u;
+    CHECK(nd500_cpu_step(&cpu) && cpu.PC == PROGRAM + 1u && (cpu.ST2 & 8u) == 0u,
+          "the registers are loaded, no trap");
+    CHECK(cpu.OTE1 == 0x1000u, "the trap enables stay");
+    nd500_machine_free(&m);
+
+    printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
+    return tests_failed == 0 ? 0 : 1;
+}

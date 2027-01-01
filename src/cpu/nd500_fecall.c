@@ -833,6 +833,7 @@ static void fe_deliver(Nd500Cpu* cpu, uint32_t iplrec, uint16_t ip_cur, uint32_t
          * cannot be mistaken for a domain return (Ret.c gates on CAD != CED). */
         cpu->CAD = 0;
         nd500_apply_domain_pia(cpu, 0);
+        nd500_load_domain_tha(cpu);
     }
     uint32_t idp_kva  = K_SHAREBASE + INTDESC_OFF;
     uint32_t term_kva = K_SHAREBASE + INTDESC_OFF + 0x40u;   /* terminator descriptor */

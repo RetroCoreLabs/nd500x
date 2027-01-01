@@ -526,6 +526,16 @@ add_executable(test_local_trap_gate
 )
 target_link_libraries(test_local_trap_gate PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
 
+add_executable(test_rett_status
+    test_rett_status.c
+)
+target_link_libraries(test_rett_status PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
+add_executable(test_mother_domain
+    test_mother_domain.c
+)
+target_link_libraries(test_mother_domain PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
 # A page fault on ENTT's own trap frame must be reported as a data WRITE in the
 # frame's physical segment, not with the previous fault's segment and class.
 add_executable(test_entt_frame_fault
@@ -774,6 +784,8 @@ add_test(NAME wext_clock COMMAND test_wext_clock)
 add_test(NAME plccn_entier COMMAND test_plccn_entier)
 add_test(NAME abort_guard COMMAND test_abort_guard)
 add_test(NAME local_trap_gate COMMAND test_local_trap_gate)
+add_test(NAME rett_status COMMAND test_rett_status)
+add_test(NAME mother_domain COMMAND test_mother_domain)
 add_test(NAME entt_frame_fault COMMAND test_entt_frame_fault)
 add_test(NAME fault_record COMMAND test_fault_record)
 add_test(NAME listing_decode COMMAND test_listing_decode)

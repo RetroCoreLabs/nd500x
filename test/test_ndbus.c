@@ -4120,7 +4120,7 @@ static void *engine_trap_worker(void *arg)
 {
     NdbusNd5000 *nd = (NdbusNd5000 *)arg;
     s_engine_trap_answered =
-        ndbus_servicer_answer_trap_stop(&nd->servicer, 1u, NDBUS_TRAP_PAGE_FAULT, 0x0800065Cu,
+        ndbus_servicer_answer_trap_stop(&nd->servicer, 1u, NDBUS_TRAP_PAGE_FAULT, 0x0800065Cu, 0x0800065Cu,
                                         0x0800065Cu, 0x8000000Du, 11u);
     return NULL;
 }
@@ -4177,7 +4177,7 @@ static void test_engine_lock(void)
 
     /* The lock is recursive: a host may hold it around the answer. */
     ndbus_engine_lock();
-    CHECK(ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, NDBUS_TRAP_PAGE_FAULT, 0x0800065Du,
+    CHECK(ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, NDBUS_TRAP_PAGE_FAULT, 0x0800065Du, 0x0800065Du,
                                          0x0800065Du, 0x8000000Du, 11u),
           "an answer made while the caller already holds the engine lock goes through");
     ndbus_engine_unlock();
@@ -4208,7 +4208,7 @@ static void test_trap_stop_record(void)
 
     /* --- with no process started, a trap stop is refused and says so --------- */
     CHECK(!ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, NDBUS_TRAP_PAGE_FAULT,
-                                          0x08000016u, 0x08012818u, 0x8000000Du, 2u),
+                                          0x08000016u, 0x08000016u, 0x08012818u, 0x8000000Du, 2u),
           "a trap stop with no message recorded for that process is refused");
     CHECK(nd.servicer.trap_stops_attempted == 1u, "the attempt is counted before the refusal");
     CHECK(nd.servicer.trap_stops_declined == 1u, "and the refusal is counted, not silent");
@@ -4238,7 +4238,7 @@ static void test_trap_stop_record(void)
     const uint32_t mms  = 0xA000000Du;   /* write access, MMWHERE = PFZPST           */
     const uint16_t psn  = 2u;
 
-    CHECK(ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, NDBUS_TRAP_PAGE_FAULT, pc, la, mms,
+    CHECK(ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, NDBUS_TRAP_PAGE_FAULT, pc, pc, la, mms,
                                          psn),
           "a 46B page fault is posted on the started process's message");
     CHECK(nd.servicer.trap_stops_posted == 1u, "and counted as posted");
@@ -4249,7 +4249,7 @@ static void test_trap_stop_record(void)
     CHECK(mbx_read(&pool, MBX_MSG + NDBUS_MSG_TRAPN * 2u) == NDBUS_TRAP_PAGE_FAULT,
           "TRAPN carries 46B");
 
-    /* The saved P goes in TWICE: 0o12-0o13 and again 0o14-0o15. A record that
+    /* For a page fault the saved P goes in TWICE: 0o12-0o13 and again 0o14-0o15. A record that
      * wrote it once leaves SINTRAN reading zero from whichever pair it uses. */
     CHECK(mbx_read(&pool, MBX_MSG + NDBUS_MSG_NUMPA * 2u) == (uint16_t)(pc >> 16),
           "the saved P high half is at 0o12");
@@ -4284,7 +4284,7 @@ static void test_trap_stop_record(void)
      * apart, the first taken and the second REFUSED, and the refusal crashed the
      * CPU because a page fault is classified fatal. The message is remembered per
      * process and never cleared, so the second post lands. */
-    CHECK(ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, NDBUS_TRAP_PAGE_FAULT, pc + 1u,
+    CHECK(ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, NDBUS_TRAP_PAGE_FAULT, pc + 1u, pc + 1u,
                                          la + 1u, mms, psn),
           "a second fault on the same process is posted, not refused");
     CHECK(nd.servicer.trap_stops_posted == 2u, "both posts are counted");
@@ -4303,7 +4303,7 @@ static void test_trap_stop_record(void)
     (void)ndbus_pool_write16(&pool, MBX_MSG + 0x13u * 2u, 0u);
     (void)ndbus_pool_write16(&pool, MBX_MSG + 0x15u * 2u, 0u);
 
-    CHECK(ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, protect_violation, pc, la, mms, psn),
+    CHECK(ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, protect_violation, pc, pc, la, mms, psn),
           "a 44B protect violation is posted too");
     CHECK(nd.servicer.page_faults_posted == 2u,
           "but it is NOT counted as a page fault - only 46B is");
@@ -4320,6 +4320,17 @@ static void test_trap_stop_record(void)
     CHECK(mbx_read(&pool, MBX_MSG + 0x0Fu * 2u) == (uint16_t)(la >> 16),
           "and 0o17-0o20 still carries the fault address, as it does for every stop trap");
 
+    /* A trap handled after its instruction has two addresses: the instruction at 0o12-0o13 and
+     * where the process goes on at 0o14-0o15 (MICRO-5800-B30 013514B, 013516B). */
+    CHECK(ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, 9u, pc, 0x08010018u, 0u, 0u, 0u),
+          "an 11B integer overflow is posted");
+    CHECK(mbx_read(&pool, MBX_MSG + NDBUS_MSG_NUMPA * 2u) == (uint16_t)(pc >> 16) &&
+              mbx_read(&pool, MBX_MSG + NDBUS_MSG_MCNO * 2u) == (uint16_t)(pc & 0xFFFF),
+          "the trapping P is at 0o12-0o13");
+    CHECK(mbx_read(&pool, MBX_MSG + NDBUS_MSG_MSWMC * 2u) == 0x0801u &&
+              mbx_read(&pool, MBX_MSG + (NDBUS_MSG_MSWMC + 1u) * 2u) == 0x0018u,
+          "and the restart P at 0o14-0o15");
+
     /* An X5CPU past the mailbox's own process count is refused rather than
      * indexing off the end of the array - and the refusal is counted, where it
      * used to return before even the attempt was counted. */
@@ -4328,7 +4339,7 @@ static void test_trap_stop_record(void)
         unsigned long declined_before  = nd.servicer.trap_stops_declined;
         uint32_t      range_before     = nd.servicer.x5cpu_out_of_range;
         CHECK(!ndbus_servicer_answer_trap_stop(&nd.servicer, NDBUS_SERVICER_MAX_PROCESSES,
-                                              NDBUS_TRAP_PAGE_FAULT, pc, la, mms, psn),
+                                              NDBUS_TRAP_PAGE_FAULT, pc, pc, la, mms, psn),
               "an X5CPU outside the process array is refused");
         CHECK(nd.servicer.trap_stops_attempted == attempted_before + 1u &&
                   nd.servicer.trap_stops_declined == declined_before + 1u,
@@ -4936,7 +4947,7 @@ static void test_stop_kind_selects_the_arm(void)
     /* A TRAP stop over the SAME message takes the arm away again. This is the
      * ordering that bites: the trap record goes into the very halfwords the
      * answer uses, so a reader that does not ask the kind decodes the record. */
-    CHECK(ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, 0x26u, 0x0800467Fu, 0x00000004u, 0xA000000Du, 13u),
+    CHECK(ndbus_servicer_answer_trap_stop(&nd.servicer, 1u, 0x26u, 0x0800467Fu, 0x0800467Fu, 0x00000004u, 0xA000000Du, 13u),
           "a trap stop is recorded on the same process");
     CHECK(!ndbus_servicer_stop_was_monitor_call(&nd.servicer, 1u),
           "and the monitor-call arm NO LONGER applies - reading it here would take "
@@ -5974,7 +5985,7 @@ static bool test_start_process_traps(void *ctx, uint32_t msg_byte, uint16_t micf
      * stops are answered. */
     s_trap_take_nd->servicer.process_msg[1] = msg_byte;
     CHECK(ndbus_servicer_answer_trap_stop(&s_trap_take_nd->servicer, 1u, NDBUS_TRAP_PAGE_FAULT,
-                                          0x0800A123u, 0x0805F39Cu, 0xA000000Fu, 11u),
+                                          0x0800A123u, 0x0800A123u, 0x0805F39Cu, 0xA000000Fu, 11u),
           "the trap stop is accepted on the restart's own message");
     return true;
 }
@@ -6193,7 +6204,7 @@ static void test_port_process_slots(void)
     CHECK(nd.servicer.x5cpu_out_of_range == 1u && s_port_log_x5cpu_lines == 1,
           "the message that could not be remembered is counted and logged");
 
-    CHECK(!ndbus_servicer_answer_trap_stop(&nd.servicer, 64u, NDBUS_TRAP_PAGE_FAULT, 0x08000004u,
+    CHECK(!ndbus_servicer_answer_trap_stop(&nd.servicer, 64u, NDBUS_TRAP_PAGE_FAULT, 0x08000004u, 0x08000004u,
                                           0x08001800u, 0u, 0u),
           "a trap stop for X5CPU 64 is refused");
     CHECK(!ndbus_servicer_answer_monitor_call(&nd.servicer, 64u, 0x08008255u, 0x28u, 0u, NULL,

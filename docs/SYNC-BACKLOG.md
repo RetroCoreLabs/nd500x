@@ -65,6 +65,8 @@ Format: `| date | nd500x commit | what changed | detail doc / shared-file item |
 | 2027-01-01 | `f9a5c60` | Descriptor addressing: element, count of the index register, K, bit 25 and its trap; operands addressed at their own type; illegal prefixes give 34 | commit message | **done in C#** - RetroCore `3c361986` |
 | 2027-01-01 | `12d5a3b` | Traps after the manual and the microprogram: which instruction a trap names, the end of an instruction, AZ, 37 for a missing handler, ENTT, the return instructions | commit message | **done in C#** - RetroCore `3c361986` |
 | 2027-01-01 | the commit of this row | ALT operands; an operand the addressing does not permit gives 34; LREGBL without privilege; SETE and CLTE of a bit that does not change; MOVE has its status before the store; 119,640 test cases | commit message | **done in C#** - RetroCore `3c361986` |
+| 2027-01-01 | `37f7455` | A fault in the entry instruction of a call restarts the process at the CALL; a run flag left at 0 does not stop the processor in front of a trap handler | commit message | **done in C#** - RetroCore `3c361986`, `55e5f03b` |
+| 2027-01-01 | the commit of this row | RETT takes only some status bits from the frame; a trap report carries the trapping address and the restart address; the walk to the mother domain asks her CTE and her own in-handler flag and loads her THA; RETT clears the in-handler flag in the domain of the handler; 119,643 test cases. nd500x acts as an ND-5000 here: the other RETT mask and the second SOLO of the ND-500 are only in the C# processor | commit message; `test_rett_status`, `test_mother_domain` | **done in C#** - RetroCore `55e5f03b` |
 
 ## Backlog state as of 2026-08-09 - AUDITED
 

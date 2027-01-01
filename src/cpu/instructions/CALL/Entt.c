@@ -25,7 +25,7 @@
  *
  * Mnemonic: entt
  * Operands: 0
- * Opcode: 0xFD3A (hex) / 0176472 (octal) / 64826 (decimal)
+ * Opcode: 0xBC (hex) / 0274 (octal) / 188 (decimal)
  *
  * Operation: Enter Trap Handler (Set up trap handler context)
  *
@@ -583,6 +583,10 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * B.RETA, and one word writes both: ND-500 011703B, ND-5000 014053B. L used to be set
      * to B.SP here, from reading the figure one row too low. */
     cpu->L = 0;
+
+    /* The status as it is in the frame, kept once more where the handler cannot change it
+     * (ND-500 011711B-011714B; ND-5000: the domain information table). */
+    nd500_keep_trapped_status(cpu);
 
     /* The handler runs without the process switch bits: DT, DE and PSD are off in it, and only
      * the saved status keeps them (ND-500 011700B, 011736B; ND-5000 014134B, 014135B). */

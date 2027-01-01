@@ -299,8 +299,9 @@ void nd500_cpu_reset(Nd500Cpu* cpu) {
      * handler that no longer existed (corpus: rett_NoTrapContext_ISE run after a
      * TrapDelivery case). */
     cpu->in_trap_handler = false;
-    cpu->trap_saved_PC = cpu->trap_resume_PC = 0;
+    cpu->trap_saved_PC = cpu->trap_resume_PC = cpu->trap_report_restart_PC = 0;
     cpu->trap_saved_OTE1 = cpu->trap_saved_OTE2 = 0;
+    cpu->trap_saved_ST1 = cpu->trap_saved_ST2 = 0;
     cpu->trap_number = 0;
     cpu->trap_cross_domain = 0;
     cpu->trap_saved_CED = cpu->trap_saved_CAD = 0;
@@ -1261,6 +1262,8 @@ int nd500_embedded = 0;
 #define DIT_OFF_TRAP_ST2  146u
 #define DIT_OFF_OTE1      150u
 #define DIT_OFF_OTE2      154u
+#define DIT_OFF_CTE1      158u
+#define DIT_OFF_CTE2      162u
 #define DIT_OFF_MTE1      166u
 #define DIT_OFF_MTE2      170u
 #define DIT_OFF_THA       182u
@@ -1449,6 +1452,25 @@ void nd500_set_in_trap_handler(Nd500Cpu* cpu, bool inside) {
     nd500_dit_write_ith(cpu, cpu->CED, inside);
 }
 
+void nd500_load_domain_tha(Nd500Cpu* cpu) {
+    if (!cpu || !cpu->machine || !cpu->dit_configured) return;
+    cpu->THA = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_THA);
+}
+
+void nd500_keep_trapped_status(Nd500Cpu* cpu) {
+    cpu->trap_saved_ST1 = cpu->ST1;
+    cpu->trap_saved_ST2 = cpu->ST2;
+    if (!cpu->machine || !cpu->dit_configured) return;
+    ndix_dit_w32(cpu, cpu->CED, DIT_OFF_TRAP_ST1, cpu->ST1);
+    ndix_dit_w32(cpu, cpu->CED, DIT_OFF_TRAP_ST2, cpu->ST2);
+}
+
+void nd500_kept_trapped_status(Nd500Cpu* cpu, uint32_t* st1, uint32_t* st2) {
+    const bool table = cpu->machine && cpu->dit_configured;
+    *st1 = table ? ndix_dit_r32(cpu, cpu->CED, DIT_OFF_TRAP_ST1) : cpu->trap_saved_ST1;
+    *st2 = table ? ndix_dit_r32(cpu, cpu->CED, DIT_OFF_TRAP_ST2) : cpu->trap_saved_ST2;
+}
+
 /* Privilege (PIA, ST1 bit 1) is a DOMAIN attribute on the ND-500 (domain status
  * PiA @ DIT 310B=200), so it must follow the executing domain across every domain
  * transition. Apply the given domain's PiA to the live ST1. Called on trap
@@ -1473,8 +1495,12 @@ _Atomic unsigned long g_ptdbg_target = 0, g_ptdbg_count = 0;
  * produced, from user domain 3:
  *     [MMU] TRAP: No data capability! domain=3 segment=29 vaddr=0xE80007B0
  *     [TRAP] No trap handler at THA[29] (THA=0xE800073C, ptr=0xE80007B0)
+ *
+ * Returns false when no domain up the chain handles it (MICRO-5800-B30 013737B, 013741B): then
+ * it is a report to the ND-100. True without a domain table, where there is nobody else to ask.
  */
-static void nd500_trap_maybe_cross_domain(Nd500Cpu* cpu, uint64_t trapBit) {
+static bool nd500_trap_maybe_cross_domain(Nd500Cpu* cpu, uint64_t trapBit) {
+    bool handled = true;
     cpu->trap_cross_domain = 0;
     /* Env-gated PRT dispatch probe (ND500X_PRTDBG). */
     {   static int prtdbg = -1; static unsigned n = 0;
@@ -1487,38 +1513,36 @@ static void nd500_trap_maybe_cross_domain(Nd500Cpu* cpu, uint64_t trapBit) {
     if (cpu->DITBASE && !cpu->trap_dispatch_pending) {
         int tn2 = 0; for (int i = 0; i < 64; i++) { if ((trapBit >> i) & 1) { tn2 = i; break; } }
         uint32_t d = cpu->CED, handler = 0xFFFFFFFFu;
-        for (int hops = 0; hops < 64; hops++) {
-            uint64_t ote = (uint64_t)ndix_dit_r32(cpu, d, DIT_OFF_OTE1)
-                         | ((uint64_t)ndix_dit_r32(cpu, d, DIT_OFF_OTE2) << 32);
-            uint8_t ith = ndix_dit_r8(cpu, d, DIT_OFF_ITH);
-            if (((ote >> tn2) & 1) && !ith) { handler = d; break; }
-            uint64_t mte = (uint64_t)ndix_dit_r32(cpu, d, DIT_OFF_MTE1)
-                         | ((uint64_t)ndix_dit_r32(cpu, d, DIT_OFF_MTE2) << 32);
-            if ((mte >> tn2) & 1) {
-                uint32_t mother = ndix_dit_r8(cpu, d, DIT_OFF_MD);
-                if (mother == d) break;      /* reached the top of the tree */
-                /* MTE means "MY MOTHER HANDLES THIS" - the mother does NOT have
-                 * to own-enable it as well. Requiring an OTE match somewhere up
-                 * the chain made three traps undispatchable under NDIX, because
-                 * user PCBs own-enable NOTHING (machine/vm_machdep.c:53 sets
-                 * pcb_ote1 = pcb_ote2 = 0) and the kernel's own mask
-                 * T_KOTE1 = 0xD601D800 lacks exactly SIT, BPT and PRT while the
-                 * child's T_CMTE1 = 0xF413D800 delegates all three.
-                 *
-                 * PRT is the load-bearing one: it is how NDIX delivers every
-                 * pending signal, profiling tick and reschedule, so with it
-                 * undispatchable a process that should die from SIGSEGV instead
-                 * refaulted forever and halted the machine.
-                 *
-                 * Traps the kernel DOES own-enable (page fault 38 via
-                 * T_KOTE2 = 0x5F, etc.) still match on OTE at the top of this
-                 * loop and are completely unaffected. */
-                d = mother;
-                handler = d;
-                continue;
-            }
-            break;                            /* not enabled anywhere up the chain */
+        /* The walk of the ND-5000 microprogram (MICRO-5800-B30 013730B-014007B):
+         *  - the domain itself handles it when its OWN enable is on and it is not in a handler;
+         *  - else its mother, when she is not in a handler and her CHILD enable (CTE) has the bit;
+         *  - else her mother in turn. A domain that is its own mother is the top: nobody handles
+         *    it, and it is reported to the ND-100.
+         * It asks the mother's CTE and not the child's MTE, which was used here until 2027-01-01.
+         * The manual has it the same way: "A bit set in the CTE indicates that this domain has a
+         * trap handler routine to be used when the corresponding trap condition occurs in child
+         * domains" (ND-05.009.4 6.3). The mother does not have to own-enable it as well. NDIX:
+         * the kernel's CTE is T_CMTE1 = 0xF413D800 and "should correspond with the MTE in all
+         * other domains" (machine/vm_machdep.c); its own mask T_KOTE1 = 0xD601D800 lacks exactly
+         * SIT, BPT and PRT, and PRT is how NDIX delivers every pending signal, profiling tick
+         * and reschedule.
+         * The enables of the running domain are the live registers too: they are 0 in a handler. */
+        uint64_t ote = (uint64_t)ndix_dit_r32(cpu, d, DIT_OFF_OTE1)
+                     | ((uint64_t)ndix_dit_r32(cpu, d, DIT_OFF_OTE2) << 32);
+        ote |= ((uint64_t)cpu->OTE2 << 32) | cpu->OTE1;
+        if (((ote >> tn2) & 1) && ndix_dit_r8(cpu, d, DIT_OFF_ITH) == 0u) {
+            handler = d;
         }
+        for (int hops = 0; hops < 256 && handler == 0xFFFFFFFFu; hops++) {
+            uint32_t mother = ndix_dit_r8(cpu, d, DIT_OFF_MD);
+            if (mother == d) break;      /* reached the top of the tree */
+            d = mother;
+            if (ndix_dit_r8(cpu, d, DIT_OFF_ITH) != 0u) continue;
+            uint64_t cte = (uint64_t)ndix_dit_r32(cpu, d, DIT_OFF_CTE1)
+                         | ((uint64_t)ndix_dit_r32(cpu, d, DIT_OFF_CTE2) << 32);
+            if ((cte >> tn2) & 1) handler = d;
+        }
+        handled = handler != 0xFFFFFFFFu;
         if (handler != 0xFFFFFFFFu && handler != cpu->CED) {
             /* Save the trapping context into the handler domain's DIT trap area */
             ndix_dit_w8 (cpu, handler, DIT_OFF_TRAPPED,  (uint8_t)cpu->CED);
@@ -1538,15 +1562,13 @@ static void nd500_trap_maybe_cross_domain(Nd500Cpu* cpu, uint64_t trapBit) {
              * RETT restores - carries the trapping domain's stack registers, not
              * the handler's. (If the kernel handler proves to need its own TOS,
              * add DIT save/restore of TOS/LL/HL across the switch here + in RETT.) */
-            /* Do NOT load THA from the mother's DIT pcb_tha here. In NDIX the
-             * trap-handler vector is per-process/per-nesting-level and is set up
-             * LIVE by the kernel's __resume (THA = _u + U_CXB0 + traplev*496),
-             * pointing into the current process's u-area; the static pcb_tha in
-             * the DIT (kpcbinit's &Ktrap) is 6 bytes off (U_CXB0 vs _Ktrap) and
-             * yields a misaligned garbage vector. Only the kernel ever sets THA,
-             * and a user domain never overwrites it, so the live THA is already
-             * the correct kernel handler vector at trap time - keep it. */
-            uint32_t old_tha = cpu->THA;  /* == live/kept THA (for debug below) */
+            /* THA is the one in the handling domain's table (014011B, 014012B: word 266B). NDIX
+             * sets it for each process and nesting level with THA:= in the kernel's __resume
+             * (_u + U_CXB0 + traplev*496), and THA:= writes the table. Only before the first
+             * __resume is the table's value the static &Ktrap of kpcbinit, which is 6 bytes off
+             * (U_CXB0 vs _Ktrap) and misaligned; the kernel then still runs with the live THA. */
+            uint32_t old_tha = cpu->THA;  /* the trapping domain's (for debug below) */
+            nd500_load_domain_tha(cpu);
             /* Privilege follows the handler domain (kernel pcb_pia=1) so its
              * handler can run privileged instructions (e.g. entrap's dcc/pctsb). */
             nd500_apply_domain_pia(cpu, handler);
@@ -1572,6 +1594,7 @@ static void nd500_trap_maybe_cross_domain(Nd500Cpu* cpu, uint64_t trapBit) {
             }
         }
     }
+    return handled;
 }
 
 /* CALL/ENT* sequence-interlock save stack. See the long note in cpu_protos.h for
@@ -1694,8 +1717,13 @@ static void nd500_stop_on_trap(Nd500Cpu* cpu, uint64_t trapBit,
     }
 }
 
+/* Where the program goes on after this trap: see trap_resume_PC. */
+static uint32_t restart_address(const Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP) {
+    return (trapBit & (TRAP_AFTER_MASK | TRAP_PRT)) ? cpu->PC : trappingP;
+}
+
 static int nd500_offer_trap_to_sink(Nd500Cpu* cpu, uint64_t trapBit,
-                                    uint32_t trapPC, uint32_t dataAddr) {
+                                    uint32_t trapPC, uint32_t restartPC, uint32_t dataAddr) {
     if (!cpu || cpu->trap_sink == NULL) {
         return 0;
     }
@@ -1703,6 +1731,7 @@ static int nd500_offer_trap_to_sink(Nd500Cpu* cpu, uint64_t trapBit,
     if (trap_number == 0xFFFFu) {
         return 0;
     }
+    cpu->trap_report_restart_PC = restartPC;
     nd500_trap_set_state(trapBit, trapPC, dataAddr, NULL);
     if (cpu->trap_sink(cpu->trap_sink_ctx, trap_number, trapPC, dataAddr) != 0) {
         return 1;
@@ -1896,6 +1925,7 @@ static void leave_handling_domain(Nd500Cpu* cpu) {
     cpu->CED = cpu->trap_saved_CED;
     cpu->CAD = cpu->trap_saved_CAD;
     nd500_apply_domain_pia(cpu, cpu->CED);
+    nd500_load_domain_tha(cpu);
     cpu->trap_cross_domain = 0;
 }
 
@@ -1903,10 +1933,11 @@ static void leave_handling_domain(Nd500Cpu* cpu) {
  * 013421B). The trap is enabled, but its place in the handler table is zero or does not point
  * to an ENTT. Always reported, never handled by the program, with the P of the first trap; the
  * program does not go on. */
-static void report_missing_handler(Nd500Cpu* cpu, uint32_t trappingP) {
+static void report_missing_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP) {
     leave_handling_domain(cpu);
     cpu->ST2 |= (uint32_t)(TRAP_THM >> 32);
-    if (nd500_offer_trap_to_sink(cpu, TRAP_THM, trappingP, 0u)) return;
+    if (nd500_offer_trap_to_sink(cpu, TRAP_THM, trappingP,
+                                 restart_address(cpu, trapBit, trappingP), 0u)) return;
     nd500_stop_on_trap(cpu, TRAP_THM, trappingP, 0u);
 }
 
@@ -1939,7 +1970,8 @@ static void deliver_ignorable_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t tra
     bool second_level = (cpu->DITBASE == 0u && cpu->in_trap_handler);
     if (no_table || second_level) {
         cpu->ST1 &= ~(uint32_t)trapBit;
-        if (nd500_offer_trap_to_sink(cpu, trapBit, trapPC, dataAddr)) return;
+        if (nd500_offer_trap_to_sink(cpu, trapBit, trapPC,
+                                     restart_address(cpu, trapBit, trapPC), dataAddr)) return;
         /* An ENABLED trap with no handler table anywhere is not a status bit:
          * the program asked to be told and there is nothing to tell it with.
          * Stop, exactly as the non-ignorable path does for a missing handler,
@@ -1952,9 +1984,15 @@ static void deliver_ignorable_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t tra
     /* An MTE-delegated trap is handled by the MOTHER domain, so switch there
      * before invoke_trap_handler reads the vector: THA points into the kernel
      * u-area (segment 29), which a user domain has no capability for. */
-    nd500_trap_maybe_cross_domain(cpu, trapBit);
+    if (!nd500_trap_maybe_cross_domain(cpu, trapBit) && cpu->trap_sink != NULL) {
+        cpu->ST1 &= ~(uint32_t)trapBit;
+        if (nd500_offer_trap_to_sink(cpu, trapBit, trapPC,
+                                     restart_address(cpu, trapBit, trapPC), dataAddr)) return;
+        nd500_stop_on_trap(cpu, trapBit, trapPC, dataAddr);
+        return;
+    }
     if (invoke_trap_handler(cpu, trapBit, trapPC) == 0) {
-        report_missing_handler(cpu, trapPC);
+        report_missing_handler(cpu, trapBit, trapPC);
     }
 }
 
@@ -2269,7 +2307,7 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
          * keeps its existing live-THA dispatch untouched (trap_cross_domain stays 0).
          * Search follows the pcb_md chain: own-enabled (OTE & !inside-handler) wins
          * locally; else mother-enabled (MTE) propagates up; else stop. */
-        nd500_trap_maybe_cross_domain(cpu, trapBit);
+        const bool somebody_handles_it = nd500_trap_maybe_cross_domain(cpu, trapBit);
         /* Non-ignorable traps (bits 32-41: PV, ISE, THM, PGF, ...) are still delivered to the
          * PROGRAM via its THA vector on the ND-500 - a program installs handlers precisely to
          * receive them (NC sets THA[36]=PV handler 0x0802D817, and handlers for 32-41). The
@@ -2308,7 +2346,8 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
                         | (((uint64_t)cpu->MTE2 << 32u) | cpu->MTE1);
             te |= 0xC0000000ULL;      /* 011035: bits 31,30 always enabled */
             te &= ~0x1FFULL;          /* 011036: bits 8..0 never local */
-            locally_enabled = ((te & trapBit) != 0u) ? 1 : 0;
+            /* On the way to the mother the registers are still those of the trapping domain. */
+            locally_enabled = ((te & trapBit) != 0u && somebody_handles_it) ? 1 : 0;
         }
         /* A TRAP INSIDE A TRAP HANDLER IS NOT THE DOMAIN'S OWN. ND-05.009.4
          * chapter 6 (the trap handler data area): "The trap handler data area
@@ -2366,7 +2405,7 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
                 nd500_trap_set_state(trapBit, trapPC, dataAddr, NULL);
                 if (invoke_trap_handler(cpu, trapBit, trapPC) == 0) {
                     nd500_trap_clear();
-                    report_missing_handler(cpu, trapPC);
+                    report_missing_handler(cpu, trapBit, trapPC);
                 }
                 return;
             }
@@ -2374,7 +2413,7 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
              * trap is not enabled, or the page of the table is not in memory, it is reported
              * with its own number below. */
             if (hp != 0xFFFFFFFFu && enabled_here) {
-                report_missing_handler(cpu, trapPC);
+                report_missing_handler(cpu, trapBit, trapPC);
                 return;
             }
         }
@@ -2385,7 +2424,8 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
          * InvokeTrapHandler - keep first) and the legacy throw". A machine with an
          * ND-100 beside it reports the trap and parks; a free-running one has no
          * sink and halts exactly as before. */
-        if (nd500_offer_trap_to_sink(cpu, trapBit, trapPC, dataAddr)) {
+        if (nd500_offer_trap_to_sink(cpu, trapBit, trapPC,
+                                     restart_address(cpu, trapBit, trapPC), dataAddr)) {
             return;
         }
         /* Set trap state - this WILL stop execution */
@@ -2732,7 +2772,7 @@ int invoke_trap_handler(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trappingP) {
      * re-restore the same context and re-fire PRT forever. Treat it as
      * after-class regardless of TRAP_AFTER_MASK, which lists only
      * instruction-caused traps (manual ND-05.009.4 Table 10). */
-    cpu->trap_resume_PC = (trapBit & (TRAP_AFTER_MASK | TRAP_PRT)) ? cpu->PC : trappingP;
+    cpu->trap_resume_PC = restart_address(cpu, trapBit, trappingP);
     cpu->trap_saved_OTE1 = cpu->OTE1;    /* Save trap enable state */
     cpu->trap_saved_OTE2 = cpu->OTE2;
     cpu->trap_number = trapNumber;

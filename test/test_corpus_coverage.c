@@ -51,7 +51,7 @@
 #include "nd500_instructions.h"
 
 // clang-format off
-/* Baselines, measured on the 119,640-case corpus of 1-JAN-2027 (flag-preset
+/* Baselines, measured on the 119,643-case corpus of 1-JAN-2027 (flag-preset
  * twins and the cases by class of input included). See the file header for when and how to change them. */
 enum
 {

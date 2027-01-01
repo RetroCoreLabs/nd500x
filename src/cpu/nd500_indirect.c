@@ -172,6 +172,7 @@ int nd500_check_indirect_call(
             cpu->CAD = caller_ced;
             cpu->CED = target_domain;
             nd500_apply_domain_pia(cpu, target_domain);
+            nd500_load_domain_tha(cpu);
 
             /* Mark the domain boundary: a cross-domain call starts a FRESH frame
              * chain in the entered domain, so the entry's ENTM (entm _Kstack) must

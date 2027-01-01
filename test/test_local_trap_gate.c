@@ -211,6 +211,39 @@ int main(void)
     printf("  run flag 0, stack overflow on, not enabled: went on=%d PC=0x%X\n", went_on, cpu.PC);
     CHECK(went_on && cpu.PC == START_PC + 1u, "run flag 0: a pending trap that is not taken does not stop");
 
+    /* --- Where the process goes on after a reported trap. After a trap that is handled when the
+     * instruction has ended it is the next instruction: the first is done, and doing it again
+     * would count, add or send twice (ND-5000 012636B-012637B; ND-500 011243B). --- */
+    reset_case(&m, &cpu);
+    cpu.ST1 = 0;
+    cpu.THA = 0;
+    cpu.OTE1 = ND500_FLAG_O;
+    cpu.I[0] = 0x80000000u;                       /* its negation overflows */
+    (void)nd500_cpu_step(&cpu);
+    printf("  overflow: reported P=0x%X, goes on at 0x%X\n", sink_last_pc, cpu.trap_report_restart_PC);
+    CHECK(sink_calls == 1 && sink_last_trap == 9u && sink_last_pc == START_PC,
+          "overflow: reported against its instruction");
+    CHECK(cpu.trap_report_restart_PC == START_PC + 1u, "overflow: the process goes on after it");
+
+    /* --- The same when the handler is missing (37): the instruction is done all the same. --- */
+    reset_case(&m, &cpu);
+    cpu.ST1 = 0;
+    cpu.ST2 = 0;
+    cpu.OTE1 = ND500_FLAG_O;
+    cpu.I[0] = 0x80000000u;
+    (void)nd500_cpu_step(&cpu);
+    CHECK(sink_last_trap == 37u && sink_last_pc == START_PC, "missing handler: 37 is reported");
+    CHECK(cpu.trap_report_restart_PC == START_PC + 1u, "missing handler: the process goes on after it");
+
+    /* --- A page fault: the instruction itself, it is not done. --- */
+    reset_case(&m, &cpu);
+    cpu.ST1 = 0;
+    cpu.cur_instr_pc = START_PC;
+    cpu.PC = START_PC + 1u;
+    raise_trap(&cpu, TRAP_PGF, START_PC, FAULT_ADDR);
+    CHECK(sink_calls == 1 && cpu.trap_report_restart_PC == START_PC,
+          "page fault: the process does the instruction again");
+
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
     nd500_machine_free(&m);
     return tests_failed == 0 ? 0 : 1;
