@@ -733,7 +733,7 @@ body {
 
 .dis-addr { color: #6c757d; text-align: right; width: 8ch; }
 
-.dis-bytes { color: #b58900; white-space: pre; width: 24ch; }
+.dis-bytes { color: #b58900; white-space: pre; min-width: 28ch; }
 
 .dis-text { color: #2c3e50; white-space: pre; flex: 1 1 auto; }
 .dis-mnemonic { color: #268bd2; font-weight: 600; } /* blue */

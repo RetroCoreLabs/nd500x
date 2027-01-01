@@ -641,13 +641,13 @@ size_t nd500_disasm_format_range_json(struct Nd500Machine* m,
             int dreg = nd500_instr_dest_reg(fi.opcode);
             if (dreg >= 0 && dreg < 4) {
                 const char* dts = nd500_instr_dtype_prefix(fi.opcode);
-                snprintf(regprefix, sizeof(regprefix), "%s%d", dts, dreg + 1);
+                snprintf(regprefix, sizeof(regprefix), "%s%d ", dts, dreg + 1);
             }
         } else {
             uint8_t dtype_mask = (uint8_t)(nd500_instr_prefixes_mask(fi.opcode) & 0x3F);
             if (dtype_mask != 0) {
                 const char* dts = nd500_instr_dtype_prefix(fi.opcode);
-                snprintf(regprefix, sizeof(regprefix), "%s", dts);
+                snprintf(regprefix, sizeof(regprefix), "%s ", dts);
             }
         }
 

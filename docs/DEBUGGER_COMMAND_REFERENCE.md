@@ -588,7 +588,7 @@ mmu off data     # Disable data MMU only
 Create identity mapping (virtual = physical) for an address range.
 
 ```
-mmu identity 0x00000000 0x00FFFFFF rwx
+mmu identity 0x00000800 0x000FFFFF rwx
 ```
 
 Flags: `r` (read), `w` (write), `x` (execute)
@@ -598,8 +598,12 @@ Flags: `r` (read), `w` (write), `x` (execute)
 Create custom virtual-to-physical mapping.
 
 ```
-mmu map 0xE8000000 0xE8FFFFFF 0x00000000 rw
+mmu map 0xE8000000 0xE800FFFF 0x00080000 rw
 ```
+
+Physical page 0 cannot be mapped, by this command or by `mmu identity`: in an ND-500 page table a zero entry means page fault. The command
+says so when the range holds that page. Both commands reach the first 1 MB of each segment. A new mapping of a segment
+takes the place of its old one. The page tables are at physical 0x100000-0x10FFFF.
 
 ### `showmmu` - Detailed MMU Status
 

@@ -1236,6 +1236,43 @@ static int cmd_load_dseg(Nd500Machine* m, CmdContext* ctx, char* args) {
     return 0;
 }
 
+/* Page tables are index tables of page numbers, and "pointers in index tables will have zero value
+ * to indicate a page fault" (ND-05.009.4, Physical Segment Table). Physical page 0 can therefore
+ * not be mapped through one: say so, instead of a mapping that faults on its first page. */
+/* mmu identity and mmu map use one index table per segment (PS_ASI): 512 entries, one for each page
+ * from the START OF THE SEGMENT, so 1 MB. Entries outside the range are written as zero, no mapping. */
+#define MAP_TABLE_PAGES 512u
+/* Each of the 32 segments has its own table (2 KB, from 1 MB in physical memory) and its own physical
+ * segment number, so a mapping of one segment never writes over the mapping of another. A new mapping
+ * of the same segment takes the place of the old one. PSN 0 means "no capability". */
+#define MAP_TABLES_AT   0x00100000u
+#define MAP_FIRST_PSN   1u
+
+static void write_segment_table(Nd500Machine* m, uint32_t table_addr, uint32_t first_vpage,
+                                uint32_t pages, uint32_t first_ppage, int writable) {
+    const uint32_t first = first_vpage & ((1u << (SGSHIFT - PGSHIFT)) - 1u);
+    for (uint32_t i = 0; i < MAP_TABLE_PAGES; i++) {
+        uint32_t pte = 0;
+        if (i >= first && i - first < pages) {
+            /* PTE hardware format (pte.h): pg_prot@31 (0=writable, 1=read-only), pg_pfnum@[29:0] */
+            pte = (writable ? 0u : 0x80000000u) | ((first_ppage + (i - first)) & 0x3FFFFFFFu);
+        }
+        nd500_bus_write32(m, table_addr + i * 4u, pte);
+    }
+}
+
+static void warn_past_table(CmdContext* ctx, uint32_t seg, uint32_t first_vpage, uint32_t pages) {
+    const uint32_t first = first_vpage & ((1u << (SGSHIFT - PGSHIFT)) - 1u);
+    if (first + pages > MAP_TABLE_PAGES) {
+        output(ctx, "  Warning: only the first 1 MB of segment %u can be mapped, the rest of the range is not.", seg);
+    }
+}
+
+static void warn_physical_page_0(CmdContext* ctx, uint32_t first_vaddr) {
+    output(ctx, "  Warning: physical page 0 cannot be mapped, a zero entry means page fault.");
+    output(ctx, "  The page at %s will give a page fault.", rx(first_vaddr));
+}
+
 static int cmd_loadmap(Nd500Machine* m, CmdContext* ctx, char* args) {
     (void)m;  /* shared handler signature; not used here */
     /* Parse file path argument */
@@ -2308,9 +2345,7 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
         uint32_t start_seg = start_addr >> SGSHIFT;
         uint32_t end_seg = end_addr >> SGSHIFT;
 
-        /* Page table allocation base (1MB physical address, well past kernel) */
-        uint32_t page_table_base = 0x00100000;  /* 1MB */
-        uint32_t next_psn = 1;  /* Next available PSN (start from 1, PSN 0 reserved for "no capability") */
+        uint32_t tables = 0;
 
         /* Create one PST entry per segment using PS_ASI (single-level paging) */
         for (uint32_t seg = start_seg; seg <= end_seg && seg < MAXSEG; seg++) {
@@ -2327,21 +2362,12 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
             uint32_t seg_num_pages = seg_end_page - seg_start_page + 1;
 
             /* Allocate page table for this segment */
-            uint32_t page_table_addr = page_table_base;
-            page_table_base += seg_num_pages * 4;  /* 4 bytes per PTE */
+            const uint32_t next_psn = MAP_FIRST_PSN + seg;
+            uint32_t page_table_addr = MAP_TABLES_AT + seg * MAP_TABLE_PAGES * 4u;  /* 4 bytes per PTE */
 
-            /* Create PTEs in the page table (identity mapping: page i -> PFN i) */
-            for (uint32_t i = 0; i < seg_num_pages; i++) {
-                uint32_t page_num = seg_start_page + i;
-                uint32_t pte_addr = page_table_addr + (i * 4);
-
-                /* PTE hardware format (pte.h): pg_prot@31, pg_pfnum@[29:0] */
-                uint8_t protection = (has_write) ? 0 : 1;  /* 0=writable, 1=read-only */
-                uint32_t pte_value = ((uint32_t)protection << 31) | (page_num & 0x3FFFFFFF);
-
-                /* Write PTE to physical memory (big-endian via bus_write32) */
-                nd500_bus_write32(m, pte_addr, pte_value);
-            }
+            /* Page i of the segment -> physical page i */
+            write_segment_table(m, page_table_addr, seg_start_page, seg_num_pages, seg_start_page, has_write != 0);
+            warn_past_table(ctx, seg, seg_start_page, seg_num_pages);
 
             /* Create PST entry pointing to page table (PS_ASI mode) */
             uint32_t page_table_pfn = page_table_addr >> PGSHIFT;
@@ -2367,11 +2393,12 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
                     has_write ? "(writable)" : "(read-only)");
             }
 
-            next_psn++;
+            tables++;
         }
 
+        if ((start_addr >> PGSHIFT) == 0) warn_physical_page_0(ctx, 0);
         output(ctx, "  Identity mapping complete: segments %u-%u, %u PST entries used",
-            start_seg, end_seg, next_psn);
+            start_seg, end_seg, tables);
 
     } else if (strcasecmp(subcmd, "map") == 0) {
         /* mmu map <vstart> <vend> <pstart> <flags> */
@@ -2415,9 +2442,7 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
         uint32_t start_vseg = vstart_addr >> SGSHIFT;
         uint32_t end_vseg = vend_addr >> SGSHIFT;
 
-        /* Page table allocation base (start after identity mapping tables) */
-        uint32_t page_table_base = 0x00200000;  /* 2MB physical address */
-        uint32_t next_psn = 10;  /* Start at PSN 10 to avoid conflict with identity mapping */
+        uint32_t tables = 0;
 
         /* Create one PST entry per segment using PS_ASI (single-level paging) */
         for (uint32_t seg = start_vseg; seg <= end_vseg && seg < MAXSEG; seg++) {
@@ -2438,21 +2463,11 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
             uint32_t seg_start_ppage = (pstart_addr + offset_in_mapping) >> PGSHIFT;
 
             /* Allocate page table for this segment */
-            uint32_t page_table_addr = page_table_base;
-            page_table_base += seg_num_pages * 4;  /* 4 bytes per PTE */
+            const uint32_t next_psn = MAP_FIRST_PSN + seg;
+            uint32_t page_table_addr = MAP_TABLES_AT + seg * MAP_TABLE_PAGES * 4u;  /* 4 bytes per PTE */
 
-            /* Create PTEs in the page table */
-            for (uint32_t i = 0; i < seg_num_pages; i++) {
-                uint32_t phys_page_num = seg_start_ppage + i;
-                uint32_t pte_addr = page_table_addr + (i * 4);
-
-                /* PTE hardware format (pte.h): pg_prot@31, pg_pfnum@[29:0] */
-                uint8_t protection = (has_write) ? 0 : 1;  /* 0=writable, 1=read-only */
-                uint32_t pte_value = ((uint32_t)protection << 31) | (phys_page_num & 0x3FFFFFFF);
-
-                /* Write PTE to physical memory (big-endian via bus_write32) */
-                nd500_bus_write32(m, pte_addr, pte_value);
-            }
+            write_segment_table(m, page_table_addr, seg_start_vpage, seg_num_pages, seg_start_ppage, has_write != 0);
+            warn_past_table(ctx, seg, seg_start_vpage, seg_num_pages);
 
             /* Create PST entry pointing to page table (PS_ASI mode) */
             uint32_t page_table_pfn = page_table_addr >> PGSHIFT;
@@ -2478,11 +2493,12 @@ static int cmd_mmu(Nd500Machine* m, CmdContext* ctx, char* args) {
                     has_write ? "(writable)" : "(read-only)");
             }
 
-            next_psn++;
+            tables++;
         }
 
+        if ((pstart_addr >> PGSHIFT) == 0) warn_physical_page_0(ctx, vstart_addr);
         output(ctx, "  Mapping complete: segments %u-%u, %u PST entries used",
-            start_vseg, end_vseg, next_psn - 10);
+            start_vseg, end_vseg, tables);
 
     } else if (strcmp(subcmd, "acronyms") == 0 || strcmp(subcmd, "help") == 0) {
         output(ctx, "=== MMU Acronyms and Abbreviations ===");

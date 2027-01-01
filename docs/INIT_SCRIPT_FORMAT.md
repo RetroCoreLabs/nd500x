@@ -43,19 +43,22 @@ state before executing a program. They use the existing debugger command languag
 # Enable MMU address translation
 mmu enable
 
+# Both map commands reach the first 1 MB of each segment (0x08000000-0x080FFFFF, and so on)
+
 # Disable MMU address translation
 mmu disable
 
 # Map virtual address range to physical address range
 # Format: mmu map <virt_start> <virt_end> <phys_start> [flags]
 # Flags: r (read), w (write), x (execute)
-mmu map 0x00000000 0x00FFFFFF 0x00000000 rwx
+mmu map 0x08000000 0x0800FFFF 0x00100800 rwx
 
-# Identity map (virtual == physical)
-mmu identity 0x00000000 0x00FFFFFF rwx
+# Identity map (virtual == physical). Start above physical page 0 (0x000-0x7FF): a zero
+# entry in an ND-500 page table means page fault, so that page cannot be mapped.
+mmu identity 0x00000800 0x000FFFFF rwx
 
-# Map high virtual addresses to low physical addresses
-mmu map 0xE8000000 0xE8FFFFFF 0x00000000 rw
+# Map high virtual addresses to free memory
+mmu map 0xE8000000 0xE800FFFF 0x00080000 rw
 ```
 
 ### Register Initialization
@@ -91,28 +94,24 @@ sys trace off           # Disable instruction tracing
 ## Example: Kernel Initialization
 
 ```init
-# kernel.init - ND-500 Kernel Bootstrap Configuration
-# This script configures MMU and system state for kernel boot
+# kernel.init - set-up for the example kernel, run when "kernel" is loaded
 
-# ===== MMU Setup =====
-# Enable MMU address translation
+set radix hex
+
+# Address translation on
 mmu enable
 
-# Identity map low memory (0-16MB) for kernel code/data
-# Virtual 0x00000000-0x00FFFFFF → Physical 0x00000000-0x00FFFFFF
-mmu identity 0x00000000 0x00FFFFFF rwx
+# Segment 0 (the kernel's code and data) gets no mapping here. The kernel file is
+# loaded from physical address 0, and the emulator finds the code and the data of a
+# loaded file by itself. It cannot be mapped with "mmu identity": in an ND-500 page
+# table a zero entry means "page fault", so physical page 0 cannot be mapped.
 
-# Map U-area/kernel stack (high virtual) to physical memory
-# Virtual 0xE8000000-0xE8FFFFFF → Physical 0x00000000-0x00FFFFFF (wraparound)
-mmu map 0xE8000000 0xE8FFFFFF 0x00000000 rw
+# The U-area and the kernel stack, virtual 0xE8000000, in free memory above the
+# kernel and its data
+mmu map 0xE8000000 0xE800FFFF 0x00080000 rw
 
-# ===== CPU Initialization =====
-# CPU starts in privileged mode (PIA bit set)
+# Privileged mode
 reg ST1 0x00000002
-
-# ===== Ready to Execute =====
-# Kernel will now boot with MMU enabled
-# Entry point: 0x00000004 (from a.out header)
 ```
 
 ## Implementation Notes

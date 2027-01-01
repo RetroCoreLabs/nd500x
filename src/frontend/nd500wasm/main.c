@@ -212,8 +212,28 @@ const char* nd500_dbg_regs_json(void) {
     return dup_json_string(root);
 }
 
-void nd500_dbg_step_js(uint32_t n) { nd500_dbg_step(&g_machine, n ? n : 1); }
-void nd500_dbg_run_js(void) { nd500_dbg_run(&g_machine); }
+void nd500_dbg_step_js(uint32_t n) {
+    g_machine.stop_reason = STOP_NONE;
+    nd500_dbg_step(&g_machine, n ? n : 1);
+}
+void nd500_dbg_run_js(void) {
+    g_machine.stop_reason = STOP_NONE;
+    nd500_dbg_run(&g_machine);
+}
+
+/* There is no thread here: the page calls this again and again after nd500_dbg_run_js.
+ * Runs at most n instructions and returns 1 while the program is still running, 0 when it
+ * stopped (breakpoint, trap, end). nd500_dbg_step cannot be used for this: it steps past a
+ * breakpoint at the address where it is called. */
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+int nd500_dbg_run_slice_js(uint32_t n) {
+    for (uint32_t i = 0; i < n && g_machine.run_flag; ++i) {
+        nd500_cpu_step(&g_cpu);
+    }
+    return g_machine.run_flag ? 1 : 0;
+}
 void nd500_dbg_stop_js(void) { nd500_dbg_stop(&g_machine); }
 int nd500_dbg_load_aout_js(const uint8_t* data, uint32_t size) {
     uint32_t entry = 0;
@@ -307,7 +327,7 @@ const char* nd500_dbg_status_json(void) {
     if (g_machine.cpu) {
         cJSON_AddNumberToObject(root, "pc", g_machine.cpu->PC);
     }
-    cJSON_AddBoolToObject(root, "breakpoint_hit", 0); // TODO: implement breakpoint hit detection
+    cJSON_AddBoolToObject(root, "breakpoint_hit", g_machine.stop_reason == STOP_BREAKPOINT);
     cJSON_AddStringToObject(root, "last_error", ""); // TODO: implement error tracking
     return dup_json_string(root);
 }
@@ -728,6 +748,18 @@ const char* nd500_dbg_source_info_json_js(uint32_t addr) {
     return dup_json_string(root);
 }
 
+/* The source line that holds addr: the nearest line entry at or below it, within the same function.
+ * Most program addresses are not the first instruction of a line. Function names start with '_';
+ * the compiler's own labels (L40) do not and are passed. */
+static int source_line_holding(uint32_t addr, int (*exact)(uint32_t, const char**, int*),
+                               const char** file, int* line) {
+    for (uint32_t a = addr; ; --a) {
+        if (exact(a, file, line)) return 1;
+        const char* name = ndlib_symbols_name_for_addr(a);
+        if (a == 0 || (name && name[0] == '_')) return 0;
+    }
+}
+
 /* Get C source mapping for address as JSON: {file, line, found} */
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
@@ -737,7 +769,7 @@ const char* nd500_dbg_source_c_mapping_json_js(uint32_t addr) {
 
     const char* file = NULL;
     int line = -1;
-    int found = ndlib_symbols_get_c_mapping(addr, &file, &line);
+    int found = source_line_holding(addr, ndlib_symbols_get_c_mapping, &file, &line);
 
     if (found) {
         cJSON_AddStringToObject(root, "file", file);
@@ -761,7 +793,7 @@ const char* nd500_dbg_source_s_mapping_json_js(uint32_t addr) {
 
     const char* file = NULL;
     int line = -1;
-    int found = ndlib_symbols_get_s_mapping(addr, &file, &line);
+    int found = source_line_holding(addr, ndlib_symbols_get_s_mapping, &file, &line);
 
     if (found) {
         cJSON_AddStringToObject(root, "file", file);

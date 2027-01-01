@@ -566,6 +566,18 @@ target_link_libraries(test_fault_record PRIVATE nd500_machine nd500_cpu nd500_de
 # A listing (disassembler, debugger, DAP) decodes through the trap-free MMU
 # peek: an IND(b.x) operand whose pointer cannot be read raises no trap and the
 # listing goes on decoding the bytes after it.
+# "mmu identity" and "mmu map"
+add_executable(test_mmu_map_command
+    test_mmu_map_command.c
+)
+target_link_libraries(test_mmu_map_command PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib nd500_disasm)
+
+# The example kernel of the web debugger, loaded and set up as the page does it
+add_executable(test_web_example
+    test_web_example.c
+)
+target_link_libraries(test_web_example PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib nd500_disasm)
+
 add_executable(test_listing_decode
     test_listing_decode.c
 )
@@ -803,6 +815,10 @@ add_test(NAME domain_call COMMAND test_domain_call)
 add_test(NAME entt_frame_fault COMMAND test_entt_frame_fault)
 add_test(NAME fault_record COMMAND test_fault_record)
 add_test(NAME listing_decode COMMAND test_listing_decode)
+add_test(NAME mmu_map_command COMMAND test_mmu_map_command)
+add_test(NAME web_example COMMAND test_web_example
+    ${CMAKE_SOURCE_DIR}/src/frontend/nd500wasm/web/demo/kernel
+    ${CMAKE_SOURCE_DIR}/examples/05-c-kernel/kernel.init)
 add_test(NAME string_abort COMMAND test_string_abort)
 add_test(NAME ndbus_station COMMAND test_ndbus_station)
 set_tests_properties(ndbus_station PROPERTIES FAIL_REGULAR_EXPRESSION "FAIL")

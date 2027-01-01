@@ -1799,6 +1799,7 @@ class ND500Debugger {
 
     async loadAoutViaMemfs(file, startPcValue) {
         console.log('=== loadAoutViaMemfs START ===');
+        this.mapPath = null;
         console.log('File:', file.name, 'Size:', file.size);
 
         // Clear memory and symbols before loading
@@ -1824,11 +1825,18 @@ class ND500Debugger {
             console.log('Load result:', rc);
             if (rc !== 0) throw new Error('a.out load rc=' + rc);
 
-            if (startPcValue && startPcValue.trim()) {
-                const pc = this.parseHexOrDec(startPcValue.trim());
-                console.log('Setting custom PC to:', '0x' + pc.toString(16));
-                this.module.ccall('nd500_dbg_set_pc_js', 'number', ['number'], [pc >>> 0]);
-            }
+            const setStartPc = () => {
+                if (startPcValue && startPcValue.trim()) {
+                    const pc = this.parseHexOrDec(startPcValue.trim());
+                    console.log('Setting custom PC to:', '0x' + pc.toString(16));
+                    this.module.ccall('nd500_dbg_set_pc_js', 'number', ['number'], [pc >>> 0]);
+                }
+            };
+            setStartPc();
+            this.reload = () => {
+                this.module.ccall('nd500_dbg_load_aout_path_js', 'number', ['string'], [fname]);
+                setStartPc();
+            };
 
             this.updateStatus('a.out loaded: ' + file.name);
             console.log('Refreshing UI...');
@@ -1852,6 +1860,7 @@ class ND500Debugger {
 
     async loadSplitViaMemfs(psegFile, psegBase, dsegFile, dsegBase, startPcValue, domain = 0) {
         console.log('=== loadSplitViaMemfs START ===');
+        this.mapPath = null;
         console.log('PSEG file:', psegFile ? psegFile.name : 'none', 'size:', psegFile ? psegFile.size : 0);
         console.log('PSEG base:', '0x' + psegBase.toString(16));
         console.log('DSEG file:', dsegFile ? dsegFile.name : 'none', 'size:', dsegFile ? dsegFile.size : 0);
@@ -1889,9 +1898,10 @@ class ND500Debugger {
         console.log('  dsegPath:', dsegPath, 'dsegBase:', '0x' + (dsegBase>>>0).toString(16));
         console.log('  setPc:', setPc, 'pc:', '0x' + pc.toString(16));
 
-        const rc = this.module.ccall('nd500_dbg_load_segments_path_js', 'number',
+        const loadSegments = () => this.module.ccall('nd500_dbg_load_segments_path_js', 'number',
             ['string','number','string','number','number','number'],
             [psegPath, psegBase>>>0, dsegPath, dsegBase>>>0, setPc?1:0, pc]);
+        const rc = loadSegments();
 
         console.log('Load segments result:', rc);
 
@@ -1914,6 +1924,13 @@ class ND500Debugger {
         this.module.ccall('nd500_dbg_set_reg_js', 'number', ['string', 'number'], ['CED', domain]);
         console.log('Setting CAD register to domain:', domain);
         this.module.ccall('nd500_dbg_set_reg_js', 'number', ['string', 'number'], ['CAD', domain]);
+
+        this.reload = () => {
+            loadSegments();
+            this.module.ccall('nd500_dbg_set_pc_js', 'number', ['number'], [pc]);
+            this.module.ccall('nd500_dbg_set_reg_js', 'number', ['string', 'number'], ['CED', domain]);
+            this.module.ccall('nd500_dbg_set_reg_js', 'number', ['string', 'number'], ['CAD', domain]);
+        };
 
         const segNames = [];
         if (psegFile) segNames.push(`PSEG@0x${psegBase.toString(16).toUpperCase()}`);
@@ -2079,16 +2096,26 @@ class ND500Debugger {
         document.getElementById('stopBtn').disabled = false;
         document.getElementById('stepBtn').disabled = true;
         
+        this.module.ccall('nd500_dbg_run_js', null, [], []);
+        let lastDraw = 0;
         this.runInterval = setInterval(() => {
-            this.module.ccall('nd500_dbg_step_js', null, ['number'], [100]);
-            this.updateUI();
-            
-            // Check for breakpoints or manual stop
-            const status = this.getStatus();
-            if (!this.isRunning || status.breakpoint_hit) {
-                this.stop();
+            // Run for about 30 ms, then give the page time to answer clicks
+            const until = performance.now() + 30;
+            let running = 1;
+            while (running && performance.now() < until) {
+                running = this.module.ccall('nd500_dbg_run_slice_js', 'number', ['number'], [5000]);
             }
-        }, 100);
+            if (!running) {
+                const atBreakpoint = this.getStatus().breakpoint_hit;
+                this.stop();
+                this.updateStatus(atBreakpoint
+                    ? `Stopped at the breakpoint at 0x${this.currentPC.toString(16).toUpperCase()}`
+                    : `The program stopped at 0x${this.currentPC.toString(16).toUpperCase()}`);
+            } else if (performance.now() - lastDraw > 250) {
+                lastDraw = performance.now();
+                this.updateUI();
+            }
+        }, 40);
     }
 
     stop() {
@@ -2114,9 +2141,17 @@ class ND500Debugger {
         if (!this.module) return;
         
         this.stop();
-        // Reset CPU state (implementation depends on available WASM functions)
+        if (!this.reload) {
+            this.updateStatus('Nothing to reset: load a program first');
+            return;
+        }
+        // Clear the memory and the processor, and load the same file again. Breakpoints stay.
+        this.module.ccall('nd500_dbg_reset_memory_js', null, [], []);
+        this.reload();
+        // Loading a file clears the source lines, so the map is read again too
+        if (this.mapPath) this.module.ccall('nd500_dbg_load_map_js', 'number', ['string'], [this.mapPath]);
         this.updateUI();
-        this.updateStatus('CPU reset');
+        this.updateStatus('Reset: the program is loaded again');
     }
 
     updateUI() {
@@ -3279,6 +3314,7 @@ class ND500Debugger {
             console.error(`[handleMapUpload] WASM load_map failed with result: ${result}`);
             throw new Error('Failed to load map file');
         }
+        this.mapPath = `/${filename}`;
         console.log(`[handleMapUpload] Map file loaded successfully into WASM`);
 
         // Don't change PC - the executable already set it correctly
@@ -3395,6 +3431,7 @@ class ND500Debugger {
             console.warn(`Failed to load executable: ${filename}`);
             this.updateStatus(`Failed to load executable: ${filename}`);
         } else {
+            this.reload = () => this.module.ccall('nd500_dbg_load_aout_path_js', 'number', ['string'], [`/${filename}`]);
             console.log(`[loadAoutFromBuffer] Loaded executable: ${filename}, calling updateUI()`);
             this.updateStatus(`Loaded executable: ${filename}`);
             this.updateUI();
