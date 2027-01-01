@@ -559,11 +559,18 @@ typedef struct Nd500Cpu {
      * the CALL, and the CALL is done again (CONT-STORE-10611 011075B, 011076B, 012425B;
      * MICRO-5800-B30 012643B-012651B). call_return is the return address this CALL gave;
      * the record is valid while pending_call_return_address holds the same address and
-     * the call has not gone to another domain (see nd500_inside_call). */
+     * the domain is the one the CALL left the processor in (see nd500_inside_call). */
     uint32_t call_pc;
     uint32_t call_return;
     uint32_t call_ced;
     uint32_t call_old_L;     /* L before the CALL, put back when the CALL is to be done again */
+    /* The CALL has gone to another domain. The ND-5000 gives the process its new domain only at
+     * the end of the entry instruction (MICRO-5800-B30 004141B; before that only the memory
+     * unit looks at the called domain, 004034B), so until then a trap belongs to the caller. */
+    uint8_t  call_changed_domain;
+    uint32_t call_caller_CED;
+    uint32_t call_caller_CAD;
+    uint32_t call_caller_B;
 
     /* WHAT THE INSTRUCTION DID, for the traps that are looked at when it ends. */
     uint8_t jumped;            /* it was a branch or a return that was taken: BT */
@@ -966,6 +973,15 @@ void nd500_take_back_descriptor_counts(Nd500Cpu* cpu);
 /* A CALL or CALLG has given pending_call_return_address and now waits for its entry
  * instruction. Remembers the CALL, for a trap that comes before the entry is done. */
 void nd500_call_started(Nd500Cpu* cpu, uint32_t call_pc, uint32_t old_L);
+/* The CALL goes to another domain. To be called after nd500_call_started, before CED, CAD and B change. */
+void nd500_call_changes_domain(Nd500Cpu* cpu, uint32_t target_domain);
+/* The entry instruction of a call into another domain is done: TOS, LL and HL go to the table of
+ * the caller and those of this domain come from its table, and the calling domain, its alternative
+ * domain, P and B go to the save area of this domain. */
+void nd500_domain_entered(Nd500Cpu* cpu, uint32_t return_address);
+/* TOS, LL and HL of the executing domain to, or from, its table. */
+void nd500_store_domain_limits(Nd500Cpu* cpu);
+void nd500_load_domain_limits(Nd500Cpu* cpu);
 
 /* True from a CALL until its entry instruction is done, in the domain of the CALL. */
 bool nd500_inside_call(const Nd500Cpu* cpu);

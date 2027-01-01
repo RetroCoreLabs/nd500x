@@ -1618,12 +1618,9 @@ uint16_t nd500_mmu_get_program_capability(Nd500Cpu* cpu, uint8_t domain, int seg
 uint16_t nd500_mmu_get_active_program_capability(Nd500Cpu* cpu, uint8_t domain, int segment) {
     ensure_mmu_tables(cpu);
     if (segment < 0 || segment >= MAXSEG) return 0;
-    int use_guest = mmu_use_guest_tables() && cpu && cpu->machine && cpu->DITBASE
-                 && (domain != 0
-                     || segment == 2 || segment == 3 || segment == 4 || segment == 5
-                     || segment == 7 || segment == 26 || segment == 29
-                     || segment == 30 || segment == 31);
-    if (use_guest) {
+    /* The same rule as the walk itself. This had its own copy of the NDIX one, so without the NDIX
+     * boot a CALL asked the shadow table, where a domain the program made is not. */
+    if (mmu_use_guest_for(cpu, domain, segment)) {
         uint32_t cap_addr = cpu->DITBASE + (uint32_t)domain * 256u + (uint32_t)segment * 2u;
         return (uint16_t)(((uint32_t)nd500_bus_read8(cpu->machine, cap_addr) << 8)
                         |  (uint32_t)nd500_bus_read8(cpu->machine, cap_addr + 1));

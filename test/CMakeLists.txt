@@ -536,6 +536,12 @@ add_executable(test_mother_domain
 )
 target_link_libraries(test_mother_domain PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
 
+# A call into another domain, its return, and the traps that stop it.
+add_executable(test_domain_call
+    test_domain_call.c
+)
+target_link_libraries(test_domain_call PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
 # A page fault on ENTT's own trap frame must be reported as a data WRITE in the
 # frame's physical segment, not with the previous fault's segment and class.
 add_executable(test_entt_frame_fault
@@ -786,6 +792,7 @@ add_test(NAME abort_guard COMMAND test_abort_guard)
 add_test(NAME local_trap_gate COMMAND test_local_trap_gate)
 add_test(NAME rett_status COMMAND test_rett_status)
 add_test(NAME mother_domain COMMAND test_mother_domain)
+add_test(NAME domain_call COMMAND test_domain_call)
 add_test(NAME entt_frame_fault COMMAND test_entt_frame_fault)
 add_test(NAME fault_record COMMAND test_fault_record)
 add_test(NAME listing_decode COMMAND test_listing_decode)

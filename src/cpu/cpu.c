@@ -1457,6 +1457,20 @@ void nd500_load_domain_tha(Nd500Cpu* cpu) {
     cpu->THA = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_THA);
 }
 
+void nd500_store_domain_limits(Nd500Cpu* cpu) {
+    if (!cpu || !cpu->machine || !cpu->DITBASE) return;
+    ndix_dit_w32(cpu, cpu->CED, DIT_OFF_TOS, cpu->TOS);
+    ndix_dit_w32(cpu, cpu->CED, DIT_OFF_LL, cpu->LL);
+    ndix_dit_w32(cpu, cpu->CED, DIT_OFF_HL, cpu->HL);
+}
+
+void nd500_load_domain_limits(Nd500Cpu* cpu) {
+    if (!cpu || !cpu->machine || !cpu->DITBASE) return;
+    cpu->TOS = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_TOS);
+    cpu->LL = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_LL);
+    cpu->HL = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_HL);
+}
+
 void nd500_keep_trapped_status(Nd500Cpu* cpu) {
     cpu->trap_saved_ST1 = cpu->ST1;
     cpu->trap_saved_ST2 = cpu->ST2;
@@ -1751,9 +1765,12 @@ static int nd500_offer_trap_to_sink(Nd500Cpu* cpu, uint64_t trapBit,
 int nd500_ignorable_trap_enabled(Nd500Cpu* cpu, uint64_t trapBit) {
     uint64_t ote = ((uint64_t)cpu->OTE2 << 32) | cpu->OTE1;
     uint64_t mte = ((uint64_t)cpu->MTE2 << 32) | cpu->MTE1;
+    /* Until the entry instruction of a call into another domain is done the enables are still those
+     * of the caller (MICRO-5800-B30: TRAPSET0 is called at 004131B, after the overflow check). */
+    const uint32_t domain = (cpu->call_changed_domain && nd500_inside_call(cpu)) ? cpu->call_caller_CED : cpu->CED;
     if ((trapBit & TRAP_IGNORABLE_MASK) && cpu->DITBASE) {
-        mte |= (uint64_t)ndix_dit_r32(cpu, cpu->CED, DIT_OFF_MTE1)
-             | ((uint64_t)ndix_dit_r32(cpu, cpu->CED, DIT_OFF_MTE2) << 32);
+        mte |= (uint64_t)ndix_dit_r32(cpu, domain, DIT_OFF_MTE1)
+             | ((uint64_t)ndix_dit_r32(cpu, domain, DIT_OFF_MTE2) << 32);
     }
     return (trapBit & (ote | mte) & TRAP_IGNORABLE_MASK) != 0;
 }
@@ -1848,6 +1865,44 @@ void nd500_call_started(Nd500Cpu* cpu, uint32_t call_pc, uint32_t old_L) {
     cpu->call_return = cpu->pending_call_return_address;
     cpu->call_ced = cpu->CED;
     cpu->call_old_L = old_L;
+    cpu->call_changed_domain = 0;
+}
+
+void nd500_call_changes_domain(Nd500Cpu* cpu, uint32_t target_domain) {
+    cpu->call_changed_domain = 1;
+    cpu->call_caller_CED = cpu->CED;
+    cpu->call_caller_CAD = cpu->CAD;
+    cpu->call_caller_B = cpu->B;
+    cpu->call_ced = target_domain;
+}
+
+void nd500_domain_entered(Nd500Cpu* cpu, uint32_t return_address) {
+    /* ND-05.009.4 4.2.3.3 c and 4.2.5.2; MICRO-5800-B30 004121B-004126B: the save area is written
+     * here and not at the CALL, so that a CALL that is done again finds it free. */
+    const uint32_t area = cpu->DITBASE + cpu->CED * NDIX_DIT_STRIDE;
+    nd500_bus_write8 (cpu->machine, area + 128u, (uint8_t)cpu->call_caller_CED);
+    nd500_bus_write8 (cpu->machine, area + 129u, (uint8_t)cpu->call_caller_CAD);
+    nd500_bus_write32(cpu->machine, area + 131u, return_address);
+    nd500_bus_write32(cpu->machine, area + 135u, cpu->call_caller_B);
+    const uint32_t called = cpu->CED;
+    cpu->CED = cpu->call_caller_CED;
+    nd500_store_domain_limits(cpu);
+    cpu->CED = called;
+    nd500_load_domain_limits(cpu);
+    cpu->call_changed_domain = 0;
+}
+
+/* A trap stops the entry instruction of a call into another domain: the process is still in
+ * the domain of the caller, and the CALL is done again from there. */
+static void back_to_calling_domain(Nd500Cpu* cpu) {
+    if (!cpu->call_changed_domain || !nd500_inside_call(cpu)) return;
+    cpu->CED = cpu->call_caller_CED;
+    cpu->CAD = cpu->call_caller_CAD;
+    cpu->B = cpu->call_caller_B;
+    cpu->call_ced = cpu->CED;
+    cpu->call_changed_domain = 0;
+    nd500_apply_domain_pia(cpu, cpu->CED);
+    nd500_load_domain_tha(cpu);
 }
 
 bool nd500_inside_call(const Nd500Cpu* cpu) {
@@ -2096,9 +2151,12 @@ void raise_trap(Nd500Cpu* cpu, uint64_t trapBit, uint32_t trapPC, uint32_t dataA
      * NEXT page, not the instruction start).
      *
      * INSIDE A CALL the trap names the CALL, not the entry instruction, and the CALL is done
-     * again: ND-500 011075B, 011076B, 012425B; ND-5000 012643B-012651B. A call into another
-     * domain has already changed the domain here, and keeps the entry instruction. */
+     * again: ND-500 011075B, 011076B, 012425B; ND-5000 012643B-012651B. */
     if (trapBit & (TRAP_INTERRUPT_MASK | TRAP_BEFORE_IGNORABLE)) {
+        /* A stack overflow that is not enabled only sets its status bit, and the entry
+         * instruction goes on in the called domain (MICRO-5800-B30 003741B-003743B). */
+        if ((trapBit & TRAP_INTERRUPT_MASK) || nd500_ignorable_trap_enabled(cpu, trapBit))
+            back_to_calling_domain(cpu);
         if (nd500_inside_call(cpu)) {
             trapPC = cpu->call_pc;
             /* P1 as well: an embedding with an ND-100 starts the process again at P1, and the

@@ -2602,8 +2602,8 @@ void nd500_subroutine_return(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, c
          *   call_b  (B of caller)               @ 135 (207B) 4 bytes
          * DITBASE is a physical address, so use the physical bus accessors.
          *
-         * TOS/THA/LL/HL loads from the NEW domain's DIT (also mandated by the
-         * manual) are intentionally deferred until proven necessary by a fault.
+         * TOS, THA, LL and HL come from the table of the NEW domain (the same
+         * section; MICRO-5800-B30 RET_DOM02 to TRAPSET0 015060B-015071B).
          */
         uint32_t old_base = cpu->DITBASE + (uint32_t)cpu->CED * 256u;
         uint8_t  new_ced = nd500_bus_read8(cpu->machine, old_base + 128);
@@ -2636,8 +2636,10 @@ void nd500_subroutine_return(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, c
               nd500_dump_pc_ring("domret-bogus"); }
         }
 
+        nd500_store_domain_limits(cpu);
         cpu->CED = new_ced;
         cpu->CAD = new_cad;
+        nd500_load_domain_limits(cpu);
         cpu->PC  = new_p;
         cpu->jumped = 1;
         cpu->L   = new_p;

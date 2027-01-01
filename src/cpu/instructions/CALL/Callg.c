@@ -372,6 +372,9 @@ void nd500_instr_Callg(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             break;
     }
 
+    /* "ENTM is the only entry point that may be called from another domain" (13.10). */
+    if (cpu->call_changed_domain && entry_opcode != 0xDF) is_valid_entry = 0;
+
     if (!is_valid_entry) {
         ND500X_TRAPLOG("[TRAP] CALLG at PC=0x%08X: Target 0x%08X opcode=0x%02X is not an entry point (PROGRAM SPACE)\n",
                fi->address, resolved_addr, entry_opcode);

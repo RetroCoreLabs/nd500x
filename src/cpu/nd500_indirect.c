@@ -142,22 +142,43 @@ int nd500_check_indirect_call(
      * ======================================================================= */
     if ((pc & PC_IND) && !(pc & PC_OMC) && cpu->DITBASE &&
         target_segment != SINTRAN_SEGMENT) {
+        /* "The memory management system will zeroize the return address and B register value in
+         * the domain information table at a domain call return to indicate that a call to the
+         * domain may be done" (ND-05.009.4 4.2.5.2). When one of them is not zero the call is an
+         * instruction sequence error (MICRO-5800-B30 004041B-004043B, CALL_DOM_ER 004066B). */
+        uint32_t save_area = cpu->DITBASE + (uint32_t)target_domain * 256u;
+        if (nd500_bus_read32(cpu->machine, save_area + 131u) != 0u ||
+            nd500_bus_read32(cpu->machine, save_area + 135u) != 0u) {
+            trap_instruction_sequence_error(cpu, instruction_addr);
+            *out_resolved = cpu->PC;    /* the handler, when there is one */
+            return INDIRECT_ERROR;
+        }
+
         uint32_t sav_base = (uint32_t)target_segment << 27;   /* addr 0 of target seg */
         uint32_t sav_len  = nd500_read_memory_32_domain(cpu, sav_base, (uint8_t)target_domain);
-        uint32_t entry    = nd500_read_memory_32_domain(cpu, sav_base + (offset + 1) * 4, (uint8_t)target_domain);
+        uint32_t entry    = (nd500_trap_occurred() || cpu->instr_aborted) ? 0u
+                          : nd500_read_memory_32_domain(cpu, sav_base + (offset + 1) * 4, (uint8_t)target_domain);
 
-        /* Sanity: a valid SAV has a non-zero length and a plausible entry. If not,
-         * fall through to the SINTRAN MON path (keeps prior behaviour on garbage). */
-        if (sav_len != 0 && offset < sav_len && entry != 0) {
-            /* Save the CALLER's context into the TARGET domain's DIT call-area so a
-             * later RET domain-return (Ret.c) returns to the caller; the kernel's
-             * _domain_call also reads the caller P/B from here (_pcbtab+ALT_P/ALT_B =
-             * call_p@131/call_b@135). Physical DIT accessors (DITBASE is physical). */
-            uint32_t db = cpu->DITBASE + (uint32_t)target_domain * 256u;
-            nd500_bus_write8 (cpu->machine, db + 128, (uint8_t)cpu->CED);              /* call_ce */
-            nd500_bus_write8 (cpu->machine, db + 129, (uint8_t)cpu->CAD);              /* call_ca */
-            nd500_bus_write32(cpu->machine, db + 131, cpu->pending_call_return_address);/* call_p */
-            nd500_bus_write32(cpu->machine, db + 135, cpu->B);                          /* call_b */
+        /* A fault on those reads has left the trap to be handled, and the values garbage. */
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            *out_resolved = cpu->PC;
+            return INDIRECT_ERROR;
+        }
+
+        /* "If the index is less than this word, the indexed element in the vector contains the
+         * address of the routine entry point. Otherwise the call is illegal and causes an
+         * instruction sequence error trap condition" (4.2.5.2; MICRO-5800-B30 004052B-004053B). */
+        if (offset >= sav_len) {
+            trap_instruction_sequence_error(cpu, instruction_addr);
+            *out_resolved = cpu->PC;
+            return INDIRECT_ERROR;
+        }
+
+        {
+            /* The CALLER's context goes into the TARGET domain's DIT call-area, so that a later
+             * RET domain-return returns to the caller; the kernel's _domain_call also reads the
+             * caller P/B from there (_pcbtab+ALT_P/ALT_B = call_p@131/call_b@135). ENTM writes
+             * it at its end (nd500_domain_entered), as the microprogram does. */
 
             /* Switch domains: CED <- kernel (target), CAD <- caller domain. Privilege
              * follows the entered domain (kernel pcb_pia=1). Do NOT set PC/L or clear
@@ -166,22 +187,14 @@ int nd500_check_indirect_call(
              * ENTM which REQUIRES pending_call_return_address != 0 (else it raises ISE).
              * The entry is a seg-1 logical addr; the dom0 seg-1 alias maps it to the
              * kernel code; ENTM then sets B=_Kstack (above _Ktrap, so no stack
-             * underflow). The caller's return P/B are already saved in the DIT call
-             * area for the eventual domain-return (Ret.c). */
+             * underflow). B stays the caller's until ENTM has saved it; ENTM itself marks
+             * the domain boundary in its frame with zeros. */
             uint32_t caller_ced = cpu->CED;
+            nd500_call_changes_domain(cpu, target_domain);
             cpu->CAD = caller_ced;
             cpu->CED = target_domain;
             nd500_apply_domain_pia(cpu, target_domain);
             nd500_load_domain_tha(cpu);
-
-            /* Mark the domain boundary: a cross-domain call starts a FRESH frame
-             * chain in the entered domain, so the entry's ENTM (entm _Kstack) must
-             * record prev_b = 0 in the kernel's bottom frame. ENTM sets frame.prev_b
-             * to the OLD B, so clear B here; otherwise prev_b = the caller's B (non-
-             * zero) and the kernel's final `ret` is taken as a NORMAL return (to the
-             * frame RETA in the WRONG domain, PC=0x1E in CED=0) instead of the
-             * domain-return that Ret.c performs when prev_b==0 && CAD!=CED. [dom call] */
-            cpu->B = 0;
 
             if (nd500_settings()->inddbg)
                 fprintf(stderr, "[SYSCALL] cross-domain CALL caller_dom=%u -> dom%u entry=0x%08X (retP=0x%08X B=0x%08X)\n",

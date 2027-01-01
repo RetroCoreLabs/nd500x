@@ -171,14 +171,14 @@
  * - Return via standard RET* instructions
  * - Cross-domain ENTM marks PREVB=0, RETA=0 (domain boundary marker)
  *
- * IMPLEMENTATION STATUS: FUNCTIONAL (Same-domain only)
+ * IMPLEMENTATION STATUS: FUNCTIONAL
  *
  * Current implementation:
  * - Same-domain ENTM fully implemented
  * - Saves old TOS on old stack
  * - Initializes new stack frame
  * - Updates TOS register to new stack limit
- * - Cross-domain ENTM marked TODO (requires DIT implementation)
+ * - Cross-domain ENTM: see nd500_domain_entered in cpu.c and the notes at the end
  *
  * Related Instructions:
  * - CALL: Call subroutine with direct address
@@ -301,19 +301,24 @@ void nd500_instr_Entm(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     uint32_t old_b = cpu->B;
     uint32_t old_tos = cpu->TOS;
 
-    /* Read old B.SP to know where to save old TOS */
-    uint32_t old_sp = nd500_read_memory_32(cpu, old_b + OFFSET_SP);
+    /* "If ENTM is entered from another domain, TOS is not saved on the old stack, but is stored
+     * in the domain information table" (13.10 ENTM): nd500_domain_entered below does it. */
+    const bool from_other_domain = cpu->call_changed_domain != 0u;
+    if (!from_other_domain) {
+        /* Read old B.SP to know where to save old TOS */
+        uint32_t old_sp = nd500_read_memory_32(cpu, old_b + OFFSET_SP);
 
-    /* A fault on that read leaves the value garbage; abort before it is used. */
-    if (nd500_trap_occurred() || cpu->instr_aborted) {
-        return;
-    }
+        /* A fault on that read leaves the value garbage; abort before it is used. */
+        if (nd500_trap_occurred() || cpu->instr_aborted) {
+            return;
+        }
 
-    /* Save old TOS at old SP location */
-    nd500_write_memory_32(cpu, old_sp, old_tos);
+        /* Save old TOS at old SP location */
+        nd500_write_memory_32(cpu, old_sp, old_tos);
 
-    if (do_trace) {
-        printf("  ENTM saved old TOS=0x%08X at old SP=0x%08X\n", old_tos, old_sp);
+        if (do_trace) {
+            printf("  ENTM saved old TOS=0x%08X at old SP=0x%08X\n", old_tos, old_sp);
+        }
     }
 
     /* ========================================================================
@@ -321,17 +326,23 @@ void nd500_instr_Entm(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * ======================================================================== */
     uint32_t new_b = bottom_of_stack;
 
-    /* B.PREVB = old B (link back to old stack) */
-    nd500_write_memory_32(cpu, new_b + OFFSET_PREVB, old_b);
+    /* The first write that faults ends the instruction. In a call from another domain the process
+     * is then back in the domain of the caller, and a further write would go there. */
 
-    /* B.RETA = return address */
+    /* B.PREVB = old B (link back to old stack), 0 after a change of domain */
+    nd500_write_memory_32(cpu, new_b + OFFSET_PREVB, from_other_domain ? 0u : old_b);
+    if (nd500_trap_occurred() || cpu->instr_aborted) return;
+
+    /* B.RETA = return address; 0 after a change of domain, and so is L (MICRO-5800-B30 004130B) */
     uint32_t return_addr = cpu->pending_call_return_address;
-    nd500_write_memory_32(cpu, new_b + OFFSET_RETA, return_addr);
+    nd500_write_memory_32(cpu, new_b + OFFSET_RETA, from_other_domain ? 0u : return_addr);
+    if (nd500_trap_occurred() || cpu->instr_aborted) return;
 
     /* Update L register with return address (standard calling convention) */
 
     /* B.SP = bottom of stack + stack demand main */
     nd500_write_memory_32(cpu, new_b + OFFSET_SP, bottom_of_stack + stack_demand_main);
+    if (nd500_trap_occurred() || cpu->instr_aborted) return;
 
     /* B.AUX = 0 (not used for ENTM) */
     /* B.AUX (offset 12) is NOT written by the entry instruction: ND-05.009.4 lists PREVB, RETA/L,
@@ -359,11 +370,13 @@ void nd500_instr_Entm(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* B.N = argument count */
     uint32_t arg_count = cpu->pending_call_arg_count;
     nd500_write_memory_32(cpu, new_b + OFFSET_N, arg_count);
+    if (nd500_trap_occurred() || cpu->instr_aborted) return;
 
     /* Copy argument addresses */
     for (uint32_t i = 0; i < arg_count && i < TRAP_SEQ_MAXARG; i++) {
         nd500_write_memory_32(cpu, new_b + OFFSET_ARG1 + (i * 4),
                              cpu->pending_call_arg_addresses[i]);
+        if (nd500_trap_occurred() || cpu->instr_aborted) return;
     }
 
     /* ========================================================================
@@ -382,6 +395,10 @@ void nd500_instr_Entm(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         return;
     }
 
+    if (from_other_domain) {
+        nd500_domain_entered(cpu, return_addr);
+        return_addr = 0;
+    }
     cpu->B = new_b;
 
     /* STEP 10: TOS := bottom of stack + total demand - the new independent
@@ -415,23 +432,18 @@ void nd500_instr_Entm(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
 
     /* ========================================================================
-     * NOTES ON CROSS-DOMAIN ENTM (not implemented)
+     * NOTES ON CROSS-DOMAIN ENTM
      * ========================================================================
      *
-     * For cross-domain calls, ENTM would:
-     * 1. Detect domain change (compare calling domain with target domain)
-     * 2. Mark domain boundary: B.PREVB = 0, B.RETA = 0
-     * 3. Save old TOS, LL, HL, THA in domain information table (DIT)
-     * 4. Load new TOS, LL, HL, THA from new domain's DIT
-     * 5. Initialize new stack in new domain
+     * For cross-domain calls, ENTM:
+     * 1. Detects the domain change (call_changed_domain, set by the CALL)
+     * 2. Marks the domain boundary: B.PREVB = 0, B.RETA = 0
+     * 3. Saves old TOS, LL, HL in the domain information table (DIT); THA:= writes it at once
+     * 4. Loads LL, HL from the new domain's DIT (THA at the CALL); TOS is the new one
+     * 5. Initializes the new stack in the new domain
      *
      * Domain boundary markers (PREVB=0, RETA=0) prevent stack unwinding
      * across domain boundaries during exceptions.
-     *
-     * To implement cross-domain ENTM:
-     *   1. Add domain detection logic
-     *   2. Implement DIT save/restore
-     *   3. Mark boundary with zero PREVB/RETA
      * ======================================================================== */
 
     /* No status bits affected */
