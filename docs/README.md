@@ -28,10 +28,8 @@ Two rules keep this folder from silting up again:
 | [DEBUGGER_COMMAND_REFERENCE.md](DEBUGGER_COMMAND_REFERENCE.md) | Every interactive debugger command, the `.map` source-map format, debugging recipes, and manual verification procedures. The main reference. |
 | [DAP_INTEGRATION.md](DAP_INTEGRATION.md) | Running the DAP server on port 4500 and attaching VS Code or another DAP client. |
 | [DAP_COMMAND_TEST_MATRIX.md](DAP_COMMAND_TEST_MATRIX.md) | Every DAP command the adapter supports, with live test results. |
-| [DAP_BUG_REPORTS.md](DAP_BUG_REPORTS.md) | Known DAP behaviour defects, with reproductions. |
 | [INIT_SCRIPT_FORMAT.md](INIT_SCRIPT_FORMAT.md) | The debugger-command script format used to set up state before a run. |
 | [SINTRAN-SHELL-SPEC.md](SINTRAN-SHELL-SPEC.md) | The `--monitor` SINTRAN shell: command set, and the C compile+link+run workflow. |
-| [RUN_500_SH_CONFIG_RECONSTRUCTION.md](RUN_500_SH_CONFIG_RECONSTRUCTION.md) | How the launcher's ini config is put together and where the SINTRAN root points. |
 | [PATH_CONVENTIONS.md](PATH_CONVENTIONS.md) | Why no tracked file names a path on a particular machine, and the two forms that are allowed. |
 
 ## The CPU
@@ -60,11 +58,8 @@ The primary sources. Everything else defers to these.
 
 | Document | Covers |
 |---|---|
-| [MON_TO_BINARY_PLAN.md](MON_TO_BINARY_PLAN.md) | The route from MON-call coverage to a linked ND-500 binary, and what still gates it. |
 | [mon_tests_SCHEMA.md](mon_tests_SCHEMA.md) | The shared MON test spec that `test/mon_tests.json` follows. Marked DRAFT. |
-| [NC_TOOLCHAIN_MON_PLAN.md](NC_TOOLCHAIN_MON_PLAN.md) | Running the real NC compiler and ND Linker under emulation: the MON workstream, a full C link that works, the `diag_linkdrive` recipe and the CAT-500 prompt experiment. |
 | [NC_INTERACTIVE_COMMANDS.md](NC_INTERACTIVE_COMMANDS.md) | How NC (A06) talks to the terminal, probed live. |
-| [HELP-CRASH-ADVANCED-CMD-REGISTRATION.md](HELP-CRASH-ADVANCED-CMD-REGISTRATION.md) | The HELP crash, plus the two earlier theories that direct measurement disproved. |
 | [CONVERT_DOMAIN_FORMAT_AND_USAGE.md](CONVERT_DOMAIN_FORMAT_AND_USAGE.md) | Old vs new domain format, and converting PSEG/DSEG to `:DOM`. |
 | [CONVERT_DOMAIN_MON_ANALYSIS.md](CONVERT_DOMAIN_MON_ANALYSIS.md) | Which MON calls CONVERT-DOMAIN makes, observed under nd500x. |
 | [VTM-FILE-FORMAT.md](VTM-FILE-FORMAT.md) | Byte-level format of the SINTRAN VTM terminal-table file. |
@@ -83,7 +78,6 @@ than inferred from behaviour.
 | Document | Covers |
 |---|---|
 | [NDIX_FECALL_MON600_SPEC.md](NDIX_FECALL_MON600_SPEC.md) | The front-end call interface implemented as MON 600, which backs the kernel's disk, console and init I/O. |
-| [NDIX_SEG30_MICROCODE_ANSWER.md](NDIX_SEG30_MICROCODE_ANSWER.md) | Microcode-side answers on the seg-30 `_Udata` boot blocker. |
 
 ## Cross-emulator sync (`SYNC-*`)
 
@@ -92,4 +86,3 @@ emulator. Each states its ground truth and what changed.
 
 | Document | Covers |
 |---|---|
-| [SYNC-STRING-WRONG-INSTRUCTION-FIXES.md](SYNC-STRING-WRONG-INSTRUCTION-FIXES.md) | The STRING wrong-instruction cluster. |

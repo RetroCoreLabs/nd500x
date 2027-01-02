@@ -127,8 +127,6 @@ Documentation:
   spaces, dataId contract, scopes, build notes
 * [DAP_COMMAND_TEST_MATRIX.md](DAP_COMMAND_TEST_MATRIX.md) - every
   supported command with usage variants and live test results
-* [DAP_BUG_REPORTS.md](DAP_BUG_REPORTS.md) - behaviour reports
-  from client sessions
 
 Unit tests for the adapter run as part of `ctest` (test name `dap_adapter`).
 Building without DAP: `make without-dap`.

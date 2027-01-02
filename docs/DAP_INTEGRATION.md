@@ -156,9 +156,7 @@ compiler crash at PC=0x08023EA4 (protection violation, wild pointer in a
 heap linked list) as a live `stopped` event with reason `exception`.
 
 The complete per-command test matrix (usage variants and results) is in
-`docs/DAP_COMMAND_TEST_MATRIX.md`. Behaviour bug
-reports from client-side sessions go to
-`docs/DAP_BUG_REPORTS.md`.
+`docs/DAP_COMMAND_TEST_MATRIX.md`.
 
 ## DAP on a domain started from the shell (`--monitor --dap`)
 

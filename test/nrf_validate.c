@@ -10,9 +10,8 @@
  * format. So there was no tool to answer "did NC actually emit a valid object?".
  * This standalone tool walks the NRF control-group stream and reports whether
  * the object is well-formed and COMPLETE (see the IHB check below), which is the
- * validation gate for Phase 1 of
- *   docs/MON_TO_BINARY_PLAN.md
- * ("NC compiles C to a valid NRF object").
+ * validation gate for the step
+ * "NC compiles C to a valid NRF object".
  *
  * The format tables below are transcribed byte-for-byte from the reference
  * manual so this file can later be lifted into nd500-dis / nd500-dump as the

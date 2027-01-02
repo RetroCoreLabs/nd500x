@@ -1110,8 +1110,7 @@ invalid00_done: ;
      * later dereferences a wild pointer -> PV at 0x080241FC.
      *
      * The type-confusion is upstream and NOT resolvable by tracing without a
-     * hardware/manual oracle (see docs/cpu_implementation_changes.md section 26
-     * and docs/SYNC-BACKLOG.md, the float sections at the end). This guard does not FIX it - it validates the record's
+     * hardware/manual oracle (see docs/cpu_implementation_changes.md section 26). This guard does not FIX it - it validates the record's
      * type tag at the count read and, when the source is a type-3 object,
      * substitutes a 0 count contribution so execution proceeds past this
      * crash and exposes the NEXT blocker. Disabled unless the env var is set.

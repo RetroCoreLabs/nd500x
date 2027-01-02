@@ -1019,8 +1019,7 @@ uint32_t nd500_mmu_translate_domain(Nd500Cpu* cpu, uint32_t virtual_addr, int is
          * that domain has AZ disabled (OTE bit 24 clear) so real hardware
          * continues. raise_trap() with an ignorable, OTE-disabled bit only sets
          * the status bit and returns without stopping. We map the access to
-         * physical 0 (the unused low page: reads as 0, writes are discarded). See
-         * docs/HELP-CRASH-ADVANCED-CMD-REGISTRATION.md.
+         * physical 0 (the unused low page: reads as 0, writes are discarded).
          *
          * NOTE: an absent capability for a NON-zero address remains handled as a
          * protect violation below (unchanged); the manual-correct trap there is a

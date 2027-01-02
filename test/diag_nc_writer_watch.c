@@ -16,7 +16,7 @@
  * the writer) is already the wild pattern before the store executes.
  *
  * Build: standalone against the built static libs (see the gcc line in
- * docs/DAP_BUG_REPORTS.md / this file's header). Not wired into ctest.
+ * this file's header). Not wired into ctest.
  *
  * Run from the NC sandbox dir (build/nc_sandbox) so the SINTRAN source files
  * A:C etc. resolve.

@@ -101,7 +101,6 @@ SECTIONS = [
         "docs/SINTRAN-SHELL-SPEC.md",
         "docs/RUN-PROGRAM-LIBRARY.md",
         "docs/NC_INTERACTIVE_COMMANDS.md",
-        "docs/RUN_500_SH_CONFIG_RECONSTRUCTION.md",
         "docs/PATH_CONVENTIONS.md",
         "docs/EXTERNAL-ARTIFACTS.md",
         "src/frontend/nd500wasm/web/demo/README.md",
@@ -120,15 +119,12 @@ SECTIONS = [
         "docs/DEBUGGER_COMMAND_REFERENCE.md",
         "docs/DAP_INTEGRATION.md",
         "docs/DAP_COMMAND_TEST_MATRIX.md",
-        "docs/DAP_BUG_REPORTS.md",
     ]),
     ("ND-500 reference", [
         "docs/INSTRUCTION-SET-OVERVIEW.md",
         "docs/instructions/OPCODE-MATRIX.md",
         ("ND-5000 '87 extension", [
             "docs/ND5000-87-EXTENSION-INSTRUCTIONS.md",
-            "docs/ND5000-87-EXTENSION-PLAN.md",
-            "docs/ND5000-87-EXTENSION-OPEN-QUESTIONS.md",
         ]),
         ("All instructions", "@all-instructions"),
         ("Instructions by class", ["@instructions"]),
@@ -166,17 +162,9 @@ SECTIONS = [
     ]),
     ("Working notes", [
         "docs/CURRENT-PLAN.md",
-        "docs/BUGS.md",
-        "docs/SYNC-BACKLOG.md",
         "docs/INVESTIGATION-TRAPS.md",
-        "docs/PLAN-THREE-EMULATOR-ALIGNMENT.md",
-        "docs/SYNC-*.md",
         "docs/CONVERT_DOMAIN_MON_ANALYSIS.md",
-        "docs/HELP-CRASH-*.md",
-        "docs/NC_TOOLCHAIN_MON_PLAN.md",
-        "docs/MON_TO_BINARY_PLAN.md",
         "docs/TEST-PLAN-NDIX-NETWORKING.md",
-        "docs/NDIX_SEG30_MICROCODE_ANSWER.md",
     ]),
 ]
 

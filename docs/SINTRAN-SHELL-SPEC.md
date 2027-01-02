@@ -205,8 +205,7 @@ abbreviation - in the current user's `DESCRIPTION-FILE:DESC`, then in
 `SYSTEM/DESCRIPTION-FILE.DESC`; the entry supplies the start address, THA, trap
 enable and segment number, and the two files are loaded whole as the segment
 images. The segment files are looked for at the `(directory:user)` the DESC
-names, then in the DESC's own directory, then under SYSTEM. Detail and the
-byte-level evidence: `docs/SYNC-BACKLOG.md`, section "Row 35: old-format domains".
+names, then in the DESC's own directory, then under SYSTEM.
 
 Worked example (LED editor): the pair `LED-B03.PSEG`/`LED-B03.DSEG` sits under
 `SYSTEM`; copy the LED description file (`$ND500_TESTDATA/LED/x/description-file.desc`)
