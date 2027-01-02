@@ -74,6 +74,12 @@ void nd500_instr_St1Set(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     const uint32_t kept_bits = ND500_FLAG_PIA | ND500_FLAG_PSD | (uint32_t)TRAP_DT | (uint32_t)TRAP_DE;
     const uint64_t while_disabled[] = {TRAP_DR, TRAP_STO, TRAP_STU};
     uint32_t loaded = value & loaded_bits;
+    /* In the ND-5000 ATR, ATW and AZ are off in the next ST1 =: also when nothing was read or
+     * written in between: the tables of Norsk Data's test program have 3E01FFE0 where the ND-500
+     * has 3FC1FFE0 (N500-VERIFY, module LOADWORD). */
+    if (cpu->generation == ND500_GENERATION_ND5000) {
+        loaded &= ~(uint32_t)(TRAP_ATR | TRAP_ATW | TRAP_AZ);
+    }
     for (size_t i = 0; i < sizeof while_disabled / sizeof while_disabled[0]; i++) {
         if (nd500_ignorable_trap_enabled(cpu, while_disabled[i])) {
             loaded &= ~(uint32_t)while_disabled[i];

@@ -131,10 +131,9 @@ int main(void)
             }
         }
 
-        /* CES=: R2 (FE 56 D1) and CAS=: R2 (FE 57 D1): the ND-500 stores bits 27 to 31 of P, the
-         * number of the segment the program runs in, and saves Z and S (microprogram 10611,
-         * 000511B and 000512B, then 012560B and 012561B). The ND-5000 setting answers illegal
-         * instruction code and leaves the register. The machine runs without page tables here,
+        /* CES=: R2 (FE 56 D1) and CAS=: R2 (FE 57 D1): both machines store bits 27 to 31 of P, the
+         * number of the segment the program runs in, and save Z and S (microprogram 10611,
+         * 000511B and 000512B, then 012560B and 012561B; MICRO-5800-A30, 001146B and 001150B). The machine runs without page tables here,
          * so an address is its own place in memory and segment 1 needs memory up to 08001003. */
         for (unsigned r = 0u; r < 4u; r++) {
             const uint8_t second = (r & 1u) == 0u ? 0x56 : 0x57;
@@ -154,36 +153,31 @@ int main(void)
             nd500_trap_clear();
             step();
             const uint32_t segment = address >> 27;
-            if (nd500) {
-                snprintf(name, sizeof name, "ND-500: FE%02X at %08X stores segment %u", second, address, segment);
-                check(name, cpu.I[1] == segment && cpu.PC == address + 3u && !nd500_trap_occurred() &&
-                                (cpu.ST1 & 0xA0u) == (segment == 0u ? 0x20u : 0u));
-            } else {
-                snprintf(name, sizeof name, "ND-5000: FE%02X at %08X is an illegal instruction code", second, address);
-                check(name, cpu.I[1] == 0x12345678u && nd500_trap_occurred());
-            }
+            snprintf(name, sizeof name, "%s: FE%02X at %08X stores segment %u", kind(gen), second, address, segment);
+            check(name, cpu.I[1] == segment && cpu.PC == address + 3u && !nd500_trap_occurred() &&
+                            (cpu.ST1 & 0xA0u) == (segment == 0u ? 0x20u : 0u));
             done();
         }
 
-        /* BI TEST R2 with the bit on: C is on in the ND-500 (as the manual says), off in the ND-5000. */
+        /* BI TEST R2 with the bit on: C is on in both, as the manual says (Norsk Data test program, SIARITH). */
         {
             static const uint8_t code[] = {0x41, 0xD1};
             build(gen, code, sizeof code);
             cpu.I[1] = 1u;
             step();
-            snprintf(name, sizeof name, "%s: BI TEST, C is %s", kind(gen), nd500 ? "on" : "off");
-            check(name, ((cpu.ST1 & ND500_FLAG_C) != 0) == nd500);
+            snprintf(name, sizeof name, "%s: BI TEST, C is on", kind(gen));
+            check(name, (cpu.ST1 & ND500_FLAG_C) != 0);
             done();
         }
 
-        /* F BICONV A2 (1.0) to BI1: the bit is 1; S is the bit in the ND-5000 only. */
+        /* F BICONV A2 (1.0) to BI1: the bit is 1; S is off in both (N500-VERIFY). */
         {
             static const uint8_t code[] = {0xFD, 0x58, 0xD1, 0xD0};
             build(gen, code, sizeof code);
             cpu.A[1] = 0x40400000u;
             step();
-            snprintf(name, sizeof name, "%s: F BICONV of 1.0, S is %s", kind(gen), nd500 ? "off" : "on");
-            check(name, cpu.I[0] == 1u && ((cpu.ST1 & ND500_FLAG_S) != 0) == !nd500 &&
+            snprintf(name, sizeof name, "%s: F BICONV of 1.0, S is off", kind(gen));
+            check(name, cpu.I[0] == 1u && (cpu.ST1 & ND500_FLAG_S) == 0 &&
                         (cpu.ST1 & ND500_FLAG_Z) == 0);
             done();
         }
@@ -240,28 +234,39 @@ int main(void)
             done();
         }
 
-        /* A number exactly halfway made whole, F WCONR F2 to W1 and F1 INTR F2: away from zero in the
-         * ND-500, to the even neighbour in the ND-5000. 1.5 gives 2 in both. */
+        /* ST1 := R2, then ST1 =: R1. ATR, ATW and AZ (22 to 24) stay in the ND-500 until the next
+         * read or write of data; in the ND-5000 they are off (N500-VERIFY, module LOADWORD). */
+        {
+            static const uint8_t code[] = {0xFD, 0xB9, 0xD1, 0xFD, 0xC3, 0xD0};
+            build(gen, code, sizeof code);
+            cpu.I[1] = 0x7FFFFFFFu;
+            step();
+            step();
+            snprintf(name, sizeof name, "%s: ST1 loaded with ones and stored again", kind(gen));
+            check(name, cpu.I[0] == (nd500 ? 0x3FC1FFE0u : 0x3E01FFE0u));
+            done();
+        }
+
+        /* A number exactly halfway made whole. F WCONR F2 to W1 and F1 INTR F2 go away from zero in both
+         * (N500-VERIFY, modules FLOAT-CONR and FLOAT-FUNC). */
         {
             static const uint8_t wconr[] = {0xFE, 0x74, 0xD1, 0xD0};
             static const uint8_t intr[] = {0xFE, 0x68, 0xD1};
             static const uint32_t in[4] = {0x40000000u, 0x40900000u, 0xC0900000u, 0x40600000u};   /* 0.5 2.5 -2.5 1.5 */
-            static const int32_t whole500[4] = {1, 3, -3, 2};
-            static const int32_t whole5000[4] = {0, 2, -2, 2};
-            static const uint32_t float500[4] = {0x40400000u, 0x40A00000u, 0xC0A00000u, 0x40800000u};
-            static const uint32_t float5000[4] = {0u, 0x40800000u, 0xC0800000u, 0x40800000u};
+            static const int32_t whole[4] = {1, 3, -3, 2};
+            static const uint32_t rounded[4] = {0x40400000u, 0x40A00000u, 0xC0A00000u, 0x40800000u};
             for (int i = 0; i < 4; i++) {
                 build(gen, wconr, sizeof wconr);
                 cpu.A[1] = in[i];
                 step();
                 snprintf(name, sizeof name, "%s: F WCONR of %08X", kind(gen), in[i]);
-                check(name, (int32_t)cpu.I[0] == (nd500 ? whole500[i] : whole5000[i]));
+                check(name, (int32_t)cpu.I[0] == whole[i]);
                 done();
                 build(gen, intr, sizeof intr);
                 cpu.A[1] = in[i];
                 step();
                 snprintf(name, sizeof name, "%s: F INTR of %08X", kind(gen), in[i]);
-                check(name, cpu.A[0] == (nd500 ? float500[i] : float5000[i]));
+                check(name, cpu.A[0] == rounded[i]);
                 done();
             }
         }

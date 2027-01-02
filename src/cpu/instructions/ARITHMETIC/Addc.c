@@ -82,12 +82,10 @@ void nd500_instr_Addc(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     bool carryOut = (result64 > 0xFFFFFFFF);
 
     /* Detect overflow for signed addition (like C# line 68) */
-    /* Overflow occurs when two same-sign operands produce opposite-sign result */
-    int32_t signedReg = (int32_t)regValue;
-    int32_t signedAddend = (int32_t)(addend + carryIn);
-    int32_t signedResult = (int32_t)result;
-    bool overflow = ((signedReg > 0 && signedAddend > 0 && signedResult < 0) ||
-                     (signedReg < 0 && signedAddend < 0 && signedResult > 0));
+    /* Overflow occurs when the sign bits of the two addends are equal and the sign bit of the
+     * result is different (6.5.1, O). The carry is not part of an addend: 7FFFFFFF + C would
+     * change its sign. 80000000 + 80000000 gives 0 with Z, C and O (N500-VERIFY, SIARITH). */
+    bool overflow = ((~(regValue ^ addend) & (regValue ^ result)) >> 31) != 0;
 
     /* Update status flags (like C# lines 70-74) */
     nd500_set_flags_zsco(cpu, result, ND500_DTYPE_WORD, carryOut, overflow);

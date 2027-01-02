@@ -109,7 +109,7 @@ void nd500_instr_Hconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
         bool fits = true;
-        source_value = nd500_real_to_integer(f_bits, false, false, false, 16, &fits);
+        source_value = nd500_real_to_integer(f_bits, false, false, 16, &fits);
         overflow = !fits;
     } else if (fi->opcode == 0xFD5F) {
         /* D HCONV: Double to halfword (truncate toward zero) */
@@ -122,7 +122,7 @@ void nd500_instr_Hconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
         bool fits = true;
-        source_value = nd500_real_to_integer(double_bits, true, false, false, 16, &fits);
+        source_value = nd500_real_to_integer(double_bits, true, false, 16, &fits);
         overflow = !fits;
     } else {
         printf("[ERROR] HCONV at PC=0x%08X: Unknown opcode 0x%04X\n",

@@ -224,6 +224,9 @@ void nd500_instr_Putbf(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             break;
     }
 
+    // A constant destination comes first, also when the field is wrong.
+    if (nd500_destination_refused(cpu, &fi->operands[0])) return;
+
     // A field that is not inside the operand is an illegal operand value. The operand
     // stays, Z and S are from the register in the data type, C and O are off, and IOV is
     // set after that (ND-500 001525B and 001526B with 005224B, ND-5000 003473B and

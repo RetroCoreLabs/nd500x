@@ -88,22 +88,11 @@ void nd500_instr_Test(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         }
     } else {
         nd500_set_flags_zs(cpu, value, fi->data_type);
-        /* C flag for integer test-against-zero.
-         *
-         * EXCEPTION - BIT (BI) test sets NO carry (C=0), NOT 1. The real ND-5000 B30
-         * microcode is ground truth: the TEST_BI tail at CS 003243 is
-         *   ALU,B-A CRY,ONE A,BM10(=256) B,SC5 ST,SAVC
-         * i.e. it computes SC5(0 or 1) - 256, which ALWAYS borrows, so C=0. The manual
-         * 10.11 generic "1 -> C (integer)" does NOT hold for the BI width - the microcode
-         * wins (Ronny-adjudicated over manual 10.11, LIND-style verify-vs-microcode).
-         * Scoped to BI ONLY: BY/H/W keep the integer "1 -> C". COMP-BI is UNCHANGED - its
-         * microcode (CS 003234 SC6-SC5) keeps the data-dependent reg>=operand carry. */
-        /* That is the ND-5000 only. The microcode of the ND-500 sets C for BI too, as the manual says. */
-        if (fi->data_type == ND500_DTYPE_BIT && cpu->generation == ND500_GENERATION_ND5000) {
-            nd500_clear_flag(cpu, ND500_FLAG_C);
-        } else {
-            nd500_set_flag(cpu, ND500_FLAG_C);
-        }
+        /* C is on for every integer type, BI too: "1 -> C (integer)" (10.11). The ND-5000 tests BI with
+         * the word 003243B, SC5 - 400B at byte width; the low byte of 400B is zero, so nothing is
+         * borrowed. Norsk Data's test program (SIARITH) wants C after BI TEST on all three machines.
+         * Until 2027-01-02 C was off here on the ND-5000, from reading that word without its width. */
+        nd500_set_flag(cpu, ND500_FLAG_C);
     }
     nd500_clear_flag(cpu, ND500_FLAG_O);
 }

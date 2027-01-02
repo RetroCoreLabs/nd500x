@@ -54,6 +54,7 @@ void nd500_instr_Ote1Get(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     uint32_t value = *nd500_own_trap_enable_word(cpu, 1);
     nd500_write_operand_word(cpu, &fi->operands[0], value);
+    if (nd500_trap_occurred() || cpu->instr_aborted) return;   /* not stored: the status stays */
 
     /* Z and S from the value; C and O are reset (manual 6.5.1; the microcode's
      * ST,SAVA status save, e.g. READ_RFEND @012243, STOREA1 @001170). */

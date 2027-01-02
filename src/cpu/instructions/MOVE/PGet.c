@@ -59,6 +59,7 @@ void nd500_instr_PGet(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * cpu->PC has already moved past this instruction. */
     uint32_t value = fi->address;
     nd500_write_operand_word(cpu, &fi->operands[0], value);
+    if (nd500_trap_occurred() || cpu->instr_aborted) return;   /* not stored: the status stays */
 
     /* Z and S from the value; C and O are reset (manual 6.5.1; the microcode's
      * ST,SAVA status save, e.g. READ_RFEND @012243, STOREA1 @001170). */

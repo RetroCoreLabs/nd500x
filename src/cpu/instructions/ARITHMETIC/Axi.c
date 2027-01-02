@@ -192,6 +192,9 @@ void nd500_instr_Axi(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Z and S from the result; FO and FU set and trapped as for every float
      * operation (6.5.1); C and O are not named, so they are reset. */
     nd500_float_status(cpu, fi->address, result_bits, exc, is_double);
+    if (exc & ND500_FX_FU) {
+        nd500_set_flag(cpu, ND500_FLAG_Z);   /* AXI keeps Z on an underflow, see nd500_float_status */
+    }
     if (invalid_op) {
         raise_trap(cpu, TRAP_IOV, fi->address, 0);   /* illegal operand value (bit 16) */
     }

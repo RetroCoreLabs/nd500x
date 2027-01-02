@@ -31,7 +31,7 @@ called it.
 count. The same mnemonic exists once per data type (BI, BY, H, W, F, D), which
 is how 241 becomes 1,078 opcodes. The class split is the one the emulator uses
 (`src/cpu/instructions/<CLASS>/`), not the manual's chapter order. Every
-mnemonic links to its own page from the [instruction index](instructions/ALL-INSTRUCTIONS.md).
+mnemonic links to its own page from the [instruction index](https://retrocorelabs.github.io/nd500x/docs/instructions/ALL-INSTRUCTIONS/).
 
 ## 2. Anatomy of one instruction
 

@@ -850,7 +850,23 @@ uint32_t nd500_load_own_trap_enable(Nd500Cpu* cpu, uint32_t pc, int half, uint32
     return value;
 }
 
+bool nd500_destination_refused(Nd500Cpu* cpu, const Nd500OperandDecoded* operand) {
+    if (operand->mode != ND500_ADDR_CONSTANT && operand->mode != ND500_ADDR_CONSTANT_SHORT) return false;
+    trap_illegal_operand(cpu, cpu->cur_instr_pc);
+    return true;
+}
+
+bool nd500_quotient_refused(Nd500Cpu* cpu, const Nd500OperandDecoded* operand, bool divisor_is_zero) {
+    bool constant = operand->mode == ND500_ADDR_CONSTANT || operand->mode == ND500_ADDR_CONSTANT_SHORT;
+    if (constant && divisor_is_zero && cpu->generation == ND500_GENERATION_ND5000) {
+        cpu->ST1 |= ND500_FLAG_DZ;
+    }
+    return nd500_destination_refused(cpu, operand);
+}
+
 void nd500_write_operand_word(Nd500Cpu* cpu, const Nd500OperandDecoded* operand, uint32_t value) {
+    if (nd500_destination_refused(cpu, operand)) return;
+
     // Handle register direct
     if (operand->mode == ND500_ADDR_REGISTER) {
         nd500_write_integer_register(cpu, operand->reg, value);
@@ -897,15 +913,18 @@ uint64_t nd500_read_register_by_type(Nd500Cpu* cpu, uint8_t reg_num, Nd500DataTy
 /* The integer part of an ND-500 float (mb = 22) or double (mb = 54): value =
  * sig/2**(mb+1) * 2**e with sig = the mantissa plus its implicit bit, so the
  * low (mb+1-e) bits of sig are the fraction. Rounding (INTR, 10.35 "The result
- * is rounded") is the 7.2.7 rule applied at the integer position: L the units
- * bit, G the first fraction bit, St the OR of the fraction bits below G; "if
- * G=1 and (St=1 or L=1) then add one". So 0.5 gives 0, 1.5 gives 2, 2.5 gives
- * 2. The format is sign and magnitude, so the rule works on the magnitude:
- * -1.5 gives -2, -0.5 gives 0. That is the ND-5000.
- * The ND-500 (half_up) adds one at the bit below the last one and cuts off (ND-500 binder
- * with drawings, pages 121 and 137 to 141), so a number exactly halfway goes away from zero:
- * 0.5 gives 1, 2.5 gives 3, -2.5 gives -3. Owner decision 2027-01-01. */
-static uint64_t nd500_nd_integer_part(uint64_t bits, int mb, bool round, bool half_up) {
+ * is rounded") adds the first fraction bit, so a number exactly halfway goes away
+ * from zero: 0.5 gives 1, 2.5 gives 3. The format is sign and magnitude, so the
+ * rule works on the magnitude: -0.5 gives -1, -2.5 gives -3.
+ * The ND-500 adds one at the bit below the last one and cuts off (ND-500 binder with
+ * drawings, pages 121 and 137 to 141). The ND-5000 does the same in its microprogram: INTR
+ * adds the bit below the integer part (017363B, 017364B; D 017404B, 017405B), the
+ * conversions make the number with one bit too many and add that bit (026141B, 026164B,
+ * 026205B). The tables of Norsk Data's test program for both machines have 0.5 -> 1,
+ * -0.5 -> -1 and 12.5 -> 13 (N500-VERIFY, modules FLOAT-CONR and FLOAT-FUNC). Until
+ * 2027-01-02 the ND-5000 went to the even neighbour here, the rule that 7.2.7 has for the
+ * last bit of a float. */
+static uint64_t nd500_nd_integer_part(uint64_t bits, int mb, bool round) {
     uint64_t sign = bits >> (mb + 9) & 1;
     int efield = (int)((bits >> mb) & 0x1FF);
     uint64_t mant_mask = ((uint64_t)1 << mb) - 1;
@@ -918,23 +937,22 @@ static uint64_t nd500_nd_integer_part(uint64_t bits, int mb, bool round, bool ha
     uint64_t frac_mask = (((uint64_t)1) << frac) - 1;
     uint64_t low = sig & frac_mask;                     /* the fraction bits */
     uint64_t half = (uint64_t)1 << (frac - 1);          /* G alone */
-    bool l = frac <= mb && ((sig >> frac) & 1);         /* units bit (0 when there is no integer bit) */
     sig &= ~frac_mask;
-    if (round && (low > half || (low == half && (l || half_up)))) sig += (uint64_t)1 << frac;
+    if (round && low >= half) sig += (uint64_t)1 << frac;
     if (sig == 0) return 0;
     if (sig >> (mb + 1)) { sig >>= 1; efield++; }       /* rounded up a binade */
     return (sign << (mb + 9)) | ((uint64_t)efield << mb) | (sig & mant_mask);
 }
 
 /* WCONR, HCONR, BYCONR (15.3 "The result is rounded"): the float or double
- * rounded to a whole number by the same rule as INTR above (a half to the even
- * neighbour in the ND-5000, away from zero in the ND-500, on the magnitude). Worked on the exact bits, no host float.
+ * rounded to a whole number by the same rule as INTR above (a half away from
+ * zero, on the magnitude). Worked on the exact bits, no host float.
  * *too_big is set when the magnitude is 2**62 or more (then 0 is returned);
  * every destination range is far below that. */
-int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool half_up, bool* too_big) {
+int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool* too_big) {
     int mb = is_double ? 54 : 22;
     *too_big = false;
-    uint64_t r = nd500_nd_integer_part(bits, mb, true, half_up);
+    uint64_t r = nd500_nd_integer_part(bits, mb, true);
     int efield = (int)((r >> mb) & 0x1FF);
     if (efield == 0) return 0;
     int e = efield - 256;                               /* value = sig * 2**(e - mb - 1) */
@@ -951,7 +969,7 @@ int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool half_up, bool
  * two's complement, and set O when the number does not fit: ND-500 EX,CTI and
  * EX,CTIR with 002726B, 002732B, 002736B; ND-5000 FL_INT 023636B-023674B,
  * DFL_INT 023675B-023736B, and CTBY, CTHW, CTW 027542B-027616B. */
-uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded, bool half_up,
+uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded,
                                unsigned width, bool* fits)
 {
     bool negative = false;
@@ -971,7 +989,7 @@ uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded, bool
     {
         /* The significand has at most 55 bits, so this one always fits. */
         bool too_big = false;
-        int64_t whole = nd500_round_to_integer(bits, is_double, half_up, &too_big);
+        int64_t whole = nd500_round_to_integer(bits, is_double, &too_big);
         magnitude = (whole < 0) ? (0u - (uint64_t)whole) : (uint64_t)whole;
     }
     else
@@ -1083,8 +1101,7 @@ void nd500_execute_integer_part(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
-    uint64_t r = nd500_nd_integer_part(x, is_double ? 54 : 22, round,
-                                       cpu->generation == ND500_GENERATION_ND500);
+    uint64_t r = nd500_nd_integer_part(x, is_double ? 54 : 22, round);
     if (is_double) {
         nd500_write_double_register(cpu, fi->target_register, r);
     } else {
@@ -1266,7 +1283,7 @@ void nd500_float_status(Nd500Cpu* cpu, uint32_t pc, uint64_t bits, unsigned exc,
         cpu->ST1 |= ND500_FLAG_FO;
     }
     if (exc & ND500_FX_FU) {
-        cpu->ST1 |= ND500_FLAG_FU | ND500_FLAG_Z;
+        cpu->ST1 = (cpu->ST1 & ~ND500_FLAG_Z) | ND500_FLAG_FU;   /* 6.5.1, see the header */
     }
     if (exc & ND500_FX_FO) {
         trap_floating_overflow(cpu, pc);
@@ -1917,10 +1934,7 @@ uint64_t nd500_read_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, 
 
 void nd500_write_operand_value(Nd500Cpu* cpu, const Nd500OperandDecoded* op, uint64_t value, Nd500DataType dtype) {
     /* A constant cannot be written: "illegal operand specifier" (ND-05.009.4 6.5.3.2) */
-    if (op->mode == ND500_ADDR_CONSTANT || op->mode == ND500_ADDR_CONSTANT_SHORT) {
-        trap_illegal_operand(cpu, cpu->cur_instr_pc);
-        return;
-    }
+    if (nd500_destination_refused(cpu, op)) return;
 
     /* Handle registers - dispatch to correct register bank based on data type
      * Per ND-500 Reference Manual (page 901):

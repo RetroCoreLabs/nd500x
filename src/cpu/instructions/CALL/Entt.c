@@ -492,7 +492,8 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     cpu->ST1 &= ~cpu->trap_cleared_ST1;
 
     /* arg18-19 (B+88..B+92): ST1, ST2 */
-    nd500_write_memory_32(cpu, trap_frame_base + 88, cpu->ST1);
+    /* PSD is off in the frame (ND-500 011620B, 011621B; ND-5000 013131B-013133B). */
+    nd500_write_memory_32(cpu, trap_frame_base + 88, cpu->ST1 & ~ND500_FLAG_PSD);
     nd500_write_memory_32(cpu, trap_frame_base + 92, cpu->ST2);
 
     /* arg20 (B+96): PS */
@@ -591,10 +592,11 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* The status as it is in the frame, kept once more where the handler cannot change it
      * (ND-500 011711B-011714B; ND-5000: the domain information table). */
+    /* Only the ND-5000 keeps PSD there (013143B), so the SOLO region is open again after RETT. */
+    if (cpu->generation == ND500_GENERATION_ND500) cpu->ST1 &= ~ND500_FLAG_PSD;
     nd500_keep_trapped_status(cpu);
 
-    /* The handler runs without the process switch bits: DT, DE and PSD are off in it, and only
-     * the saved status keeps them (ND-500 011700B, 011736B; ND-5000 014134B, 014135B). */
+    /* The handler runs without the process switch bits: DT, DE and PSD are off in it (ND-500 011700B, 011736B; ND-5000 014134B, 014135B). */
     cpu->ST1 &= ~((uint32_t)(TRAP_DT | TRAP_DE) | ND500_FLAG_PSD);
 
     /* The trap context is now entirely in the guest-memory frame at THA, so the

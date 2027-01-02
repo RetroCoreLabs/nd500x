@@ -374,6 +374,13 @@ void nd500_instr_Loop(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
+    if (step_zero) {
+        /* A constant index is an illegal operand specifier. On the ND-500 IOV is noted first, and the
+         * handler finds its bit on; the ND-5000 refuses the constant first. (Norsk Data's test
+         * program, TRAP-N-4 case 37, has both machines.) */
+        if (cpu->generation == ND500_GENERATION_ND500) cpu->ST1 |= (uint32_t)TRAP_IOV;
+        if (nd500_destination_refused(cpu, &fi->operands[0])) return;
+    }
     if (should_loop) {
         // Jump back to start of loop (PC + displacement -> PC)
         const Nd500OperandDecoded* disp_op = &fi->operands[3];

@@ -129,7 +129,12 @@ void nd500_instr_Shr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     uint32_t masked_result = nd500_mask_to_datatype(result, fi->data_type);
 
     /* Write back to operand */
+    /* On the ND-500 the bit of IOV is on before the store, so the handler of an illegal operand
+     * specifier (a constant to be shifted) finds it in the saved status. The ND-5000 refuses the
+     * constant first. (Norsk Data's test program, TRAP-N-4, has both machines.) */
+    if (outside && cpu->generation == ND500_GENERATION_ND500) cpu->ST1 |= (uint32_t)TRAP_IOV;
     nd500_write_operand_value(cpu, &fi->operands[0], masked_result, fi->data_type);
+    if (nd500_trap_occurred() || cpu->instr_aborted) return;   /* not stored: the status stays */
 
     /* Status: Z and S from the result; C and O cleared by the helper (manual
      * 6.5.1 - only Z and S are named for SHR). K is kept: it is not a data
@@ -138,7 +143,7 @@ void nd500_instr_Shr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     nd500_set_flags_zs(cpu, masked_result, fi->data_type);
 
     /* IOV is an After trap: the handler runs when the instruction is finished. */
-    if (outside && !nd500_trap_occurred() && !cpu->instr_aborted) {
+    if (outside) {
         raise_trap(cpu, TRAP_IOV, fi->address, 0);
     }
 }

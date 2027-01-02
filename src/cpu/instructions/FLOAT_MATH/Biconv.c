@@ -112,9 +112,10 @@ void nd500_instr_Biconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * addressed byte changes, the decoder gives its byte and bit position. */
     nd500_write_operand_value(cpu, &fi->operands[1], bit_result ? 1 : 0, ND500_DTYPE_BIT);
 
-    /* Z: the result is 0. S: the ND-5000 saves the status at the width of one bit (003172B, TYP,BI
-     * with ST,SAVA), so the bit itself is the sign; in the ND-500 the result is the number 1, which
-     * has no sign. */
+    /* Z: the result is 0. S is off: the result is the number 1, which has no sign. The tables of
+     * Norsk Data's test program (N500-VERIFY, modules FLOAT-CONV-W and FLOAT-CONV-F) have that on the
+     * ND-500 and on the ND-5000. Until 2027-01-02 S was the bit here on the ND-5000, worked out from
+     * 003172B (TYP,BI with ST,SAVA). */
     bool zero = !bit_result;
     if (fi->opcode == 0xFD58 && fi->operands[1].mode != ND500_ADDR_REGISTER &&
         cpu->generation == ND500_GENERATION_ND500) {
@@ -130,11 +131,7 @@ void nd500_instr_Biconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     } else {
         nd500_clear_flag(cpu, ND500_FLAG_Z);
     }
-    if (bit_result && cpu->generation == ND500_GENERATION_ND5000) {
-        nd500_set_flag(cpu, ND500_FLAG_S);
-    } else {
-        nd500_clear_flag(cpu, ND500_FLAG_S);
-    }
+    nd500_clear_flag(cpu, ND500_FLAG_S);
 
     /* O and C flags cleared */
     nd500_clear_flag(cpu, ND500_FLAG_O);

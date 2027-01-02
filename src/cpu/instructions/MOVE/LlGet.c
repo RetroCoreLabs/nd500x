@@ -53,6 +53,7 @@ void nd500_instr_LlGet(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     uint32_t value = cpu->LL;
     nd500_write_operand_word(cpu, &fi->operands[0], value);
+    if (nd500_trap_occurred() || cpu->instr_aborted) return;   /* not stored: the status stays */
 
     // Set Z and S flags based on the value
     if (value == 0) {

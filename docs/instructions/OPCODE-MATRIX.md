@@ -24,4 +24,4 @@ The matrix is built from [instructions.json](instructions.json) by
 built, so it exists on the site only; this page on github.com has no matrix.
 The foot of the matrix states how many labels were checked against the
 conformance corpus. See also the [instruction set overview](../INSTRUCTION-SET-OVERVIEW.md)
-and the [list of all instructions](ALL-INSTRUCTIONS.md).
+and the [list of all instructions](https://retrocorelabs.github.io/nd500x/docs/instructions/ALL-INSTRUCTIONS/).

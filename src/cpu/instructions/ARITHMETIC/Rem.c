@@ -109,6 +109,7 @@ void nd500_instr_Rem(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     // <y> = 0 -> DZ (manual 10.33); an exponent field of 0 is exactly zero (7.2.5 / 7.2.6)
     int mb = is_double ? 54 : 22;
+    if (nd500_quotient_refused(cpu, &fi->operands[2], ((y >> mb) & 0x1FF) == 0)) return;
     if (((y >> mb) & 0x1FF) == 0) {
         /* The quotient is stored as 6.5.1 has it for every division with zero:
          * "A division with zero will leave the largest possible value in the

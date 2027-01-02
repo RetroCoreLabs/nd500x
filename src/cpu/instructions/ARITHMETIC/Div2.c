@@ -76,6 +76,8 @@ void nd500_instr_Div2(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
+        /* A constant destination is refused before the division: DZ and O stay off. */
+        if (nd500_destination_refused(cpu, &fi->operands[0])) return;
         /* Exact result, rounded by the manual's rule (float_exact.h). */
         unsigned exc = 0;
         uint64_t r = nd500_fx_div(a, b, is_double, &exc);
@@ -107,6 +109,8 @@ void nd500_instr_Div2(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
+    /* A constant destination is refused before the division: DZ and O stay off. */
+    if (nd500_destination_refused(cpu, &fi->operands[0])) return;
 
     /* Check for divide by zero (like C# lines 67-73) */
     if (registerValue == 0) {

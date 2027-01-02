@@ -2054,8 +2054,8 @@ InstrExecFunc g_instr_exec_table[65536] = {
     [0xFE53] = nd500_instr_Temm2Get,  /* temm2=: */
     [0xFE54] = nd500_instr_CedGet,  /* ced=: */
     [0xFE55] = nd500_instr_CadGet,  /* cad=: */
-    [0xFE56] = nd500_instr_CesGet,  /* ces=:, ND-500 only (microprogram 10611, 000511B) */
-    [0xFE57] = nd500_instr_CasGet,  /* cas=:, ND-500 only (microprogram 10611, 000512B) */
+    [0xFE56] = nd500_instr_CesGet,  /* ces=: (microprogram 10611, 000511B) */
+    [0xFE57] = nd500_instr_CasGet,  /* cas=: (microprogram 10611, 000512B) */
     [0xFE7C] = nd500_instr_PsGet,  /* ps=: */
     [0xFDC9] = nd500_instr_TosGet,  /* tos=: */
     [0xFDCB] = nd500_instr_ThaGet,  /* tha=: */

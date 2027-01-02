@@ -30,8 +30,9 @@
  *     27 places to the right, zeros coming in. What is left is bits 27 to 31 of P;
  *   - 012561B stores that as a word in the operand and saves its status (Z and S).
  *
- * Only the ND-500 has this routine. On the ND-5000 setting the code is not decoded
- * (nd500_instr_in_machine) and gives the illegal instruction code trap.
+ * The ND-5000 has it too (MICRO-5800-A30, 001150B): P is turned until its top five bits are lowest
+ * and masked with 31 (011260B to 011262B), and the word is stored with its status (011257B).
+ * Norsk Data's test program uses FE56 with the machine set to ND-5000 (N500-VERIFY, LOADADDR-1).
  */
 void nd500_instr_CasGet(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (fi->operand_count != 1) {
@@ -43,5 +44,6 @@ void nd500_instr_CasGet(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     uint32_t value = fi->address >> 27;
     nd500_write_operand_word(cpu, &fi->operands[0], value);
+    if (nd500_trap_occurred() || cpu->instr_aborted) return;   /* not stored: the status stays */
     nd500_set_flags_zs(cpu, value, ND500_DTYPE_WORD);
 }

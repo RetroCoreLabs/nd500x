@@ -255,6 +255,11 @@ add_executable(test_generation
 )
 target_link_libraries(test_generation PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
 
+add_executable(test_trap_frame_status
+    test_trap_frame_status.c
+)
+target_link_libraries(test_trap_frame_status PRIVATE nd500_machine nd500_cpu nd500_debugger nd500_ndlib)
+
 # F (32-bit) elements in SMOVE, SMOVN and BMOVE (ND-05.009.4)
 add_executable(test_string_float
     test_string_float.c
@@ -793,6 +798,7 @@ add_test(NAME poly_degree_constant COMMAND test_poly_degree_constant)
 add_test(NAME float_math_true_value COMMAND test_float_math_true_value)
 add_test(NAME table13_integer COMMAND test_table13_integer)
 add_test(NAME generation COMMAND test_generation)
+add_test(NAME trap_frame_status COMMAND test_trap_frame_status)
 add_test(NAME float_swap COMMAND test_float_swap)
 add_test(NAME alt_prefix COMMAND test_alt_prefix)
 add_test(NAME page_straddle COMMAND test_page_straddle)

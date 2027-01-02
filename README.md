@@ -57,7 +57,7 @@ kernel that comes with it:
 - **Several users:** let others log in [over telnet](docs/user-guide.md#telnet).
 - **Your own programs:** load [a.out](docs/reference.md#the-aout-format), `:DOM` or `:PSEG`/`:DSEG` files.
 - **Every step on paper:** write [each instruction with its registers](docs/reference.md#the-trace-file) to a file.
-- **The instruction set:** [every opcode on one page](docs/instructions/OPCODE-MATRIX.md), with filters, and [a page for each instruction](docs/instructions/ALL-INSTRUCTIONS.md).
+- **The instruction set:** [every opcode on one page](docs/instructions/OPCODE-MATRIX.md), with filters, and [a page for each instruction](https://retrocorelabs.github.io/nd500x/docs/instructions/ALL-INSTRUCTIONS/).
 
 ## Get started
 
@@ -100,7 +100,7 @@ A SINTRAN program asks its operating system for help through monitor calls; the 
 
 Version 1.0.8. The source code is ahead of it.
 
-- **Instructions:** 1,078 instruction variants, tested with 119,733 cases in every build on GitHub.
+- **Instructions:** 1,078 instruction variants, tested with 119,740 cases in every build on GitHub.
 - **NDIX:** starts, compiles and runs C programs, and has a network on Linux.
 - **SINTRAN programs:** the C compiler, the PLANC compiler and the linker work in a build of today's source code. In version 1.0.8 the C
   compiler works and **the linker does not**.
@@ -139,8 +139,8 @@ terminals, and the ND-500 did the heavy computing. NDIX was Norsk Data's Unix fo
 
 ## Contributing and licence
 
-Contributions are welcome: see [Working on nd500x](docs/development.md#contributing). Faults and wishes go to
-[GitHub Issues](https://github.com/RetroCoreLabs/nd500x/issues), questions to [GitHub Discussions](https://github.com/RetroCoreLabs/nd500x/discussions).
+Contributions are welcome: see [Working on nd500x](docs/development.md#contributing). Faults, wishes and questions go to
+[GitHub Issues](https://github.com/RetroCoreLabs/nd500x/issues).
 
 Most of the code up to spring 2026 was written by hand. Since then AI tools have helped with code, tests and
 documentation, and for the last two years with reading scanned manuals, ROMs and chips. [How it is made](https://retrocorelabs.github.io/about/#how-it-is-made).

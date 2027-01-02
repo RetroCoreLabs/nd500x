@@ -188,8 +188,12 @@ void nd500_instr_Bp(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     if (nd500_trap_is_enabled(cpu, TRAP_BPT))
         raise_trap(cpu, TRAP_BPT, fi->address, 0);
-    else
+    else {
+        /* The breakpoint bit comes on in this case too, and the handler of IIC finds it in the saved
+         * status (ND-5000 011540B-011552B; Norsk Data's test program, TRAP-N-3). */
+        cpu->ST1 |= (uint32_t)TRAP_BPT;
         trap_illegal_instruction(cpu, fi->address, fi->opcode);
+    }
 
-    /* No status flags are modified by the BP instruction itself. */
+    /* No other status flags are modified by the BP instruction itself. */
 }

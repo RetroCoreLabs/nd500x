@@ -65,6 +65,8 @@ void nd500_instr_Udiv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if (nd500_trap_occurred() || cpu->instr_aborted) {
         return;
     }
+    /* A constant cannot take the quotient. */
+    if (nd500_quotient_refused(cpu, &fi->operands[2], divisor == 0)) return;
 
     /* Check for divide by zero (like C# lines 58-63) */
     if (divisor == 0) {

@@ -1986,14 +1986,17 @@ static void abandon_instruction(Nd500Cpu* cpu) {
     }
 }
 
-/* Which other status bits the entry to the handler clears in the status it saves.
+/* Which other status bits the entry to the handler clears in the status it saves. DE is never one of
+ * them: the handler of the trap that came inside a SOLO region finds it on, and DE itself traps when
+ * that handler returns (ND-500 011354B, constant 17777777777B; both tables of TRAP-N-7 in Norsk Data's
+ * test program).
  *  - Trap handled before the instruction: every other pending bit that is enabled.
  *  - After it: only the enabled BPT, DR, STO and STU; the others trap at the return.
- * MICRO-5800-B30 constant 34573775000B; ND-500 011350B-011362B, which besides leaves DE on
- * in the first case and clears PRT in the second. */
+ * MICRO-5800-B30 constant 34573775000B; ND-500 011350B-011362B, which besides clears PRT in the
+ * second. */
 static void choose_cleared_status(Nd500Cpu* cpu, uint64_t trapBit) {
-    uint32_t enabled = enabled_traps_1(cpu) | (uint32_t)(TRAP_DT | TRAP_DE);
-    uint32_t traps = (uint32_t)(TRAP_IGNORABLE_MASK | TRAP_DT | TRAP_DE);
+    uint32_t enabled = enabled_traps_1(cpu) | (uint32_t)TRAP_DT;
+    uint32_t traps = (uint32_t)(TRAP_IGNORABLE_MASK | TRAP_DT);
     if (trapBit & (TRAP_AFTER_MASK | TRAP_PRT)) traps = (uint32_t)TRAP_BEFORE_IGNORABLE;
     cpu->trap_cleared_ST1 = enabled & traps;
 }
@@ -2890,6 +2893,9 @@ void trap_illegal_instruction(Nd500Cpu* cpu, uint32_t pc, uint32_t opcode) {
 }
 
 void trap_illegal_operand(Nd500Cpu* cpu, uint32_t pc) {
+    /* An instruction that is stopped does nothing more, so a second illegal operand of it gives
+     * no second trap (INIT with two D constants in Norsk Data's test program, TRAP-N-4). */
+    if (cpu->instr_aborted) return;
     raise_trap(cpu, TRAP_IOS, pc, 0);
 }
 

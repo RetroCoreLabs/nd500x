@@ -53,9 +53,9 @@ void nd500_instr_Wconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
-        /* 15.3 "The result is rounded": 7.2.7 at the integer position, a half to the even neighbour. */
+        /* 15.3 "The result is rounded": a half goes away from zero. */
         bool fits = true;
-        source_value = nd500_real_to_integer(double_bits, true, true, cpu->generation == ND500_GENERATION_ND500, 32, &fits);
+        source_value = nd500_real_to_integer(double_bits, true, true, 32, &fits);
         overflow = !fits;
     } else {
         /* F WCONR: Float to word (rounded, 15.3 and 7.2.7).
@@ -69,7 +69,7 @@ void nd500_instr_Wconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
         bool fits = true;
-        source_value = nd500_real_to_integer(float_bits, false, true, cpu->generation == ND500_GENERATION_ND500, 32, &fits);
+        source_value = nd500_real_to_integer(float_bits, false, true, 32, &fits);
         overflow = !fits;
     }
 

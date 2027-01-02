@@ -272,6 +272,29 @@ uint32_t nd500_load_own_trap_enable(Nd500Cpu* cpu, uint32_t pc, int half, uint32
 uint64_t nd500_read_operand_doubleword(Nd500Cpu* cpu, const Nd500OperandDecoded* operand);
 
 /**
+ * A constant as destination is an illegal operand specifier (ND-05.009.4 6.5.3.2): gives that trap.
+ * An instruction calls it before the store when it must come ahead of another condition.
+ *
+ * @param cpu     The processor.
+ * @param operand The operand that is to be written.
+ * @return true when the operand is a constant and the trap is given.
+ */
+bool nd500_destination_refused(Nd500Cpu* cpu, const Nd500OperandDecoded* operand);
+
+/**
+ * The same for the quotient of DIV3, DIV4, UDIV and REM, which is only written. The ND-500 refuses it
+ * before the division. The ND-5000 finds it at the store, when a zero divisor has set DZ. (Norsk Data's
+ * test program, TRAP-N-4, has both machines.) The destination of DIV2 is read first, and both machines
+ * refuse it then.
+ *
+ * @param cpu             The processor.
+ * @param operand         The quotient operand.
+ * @param divisor_is_zero The divisor is zero.
+ * @return true when the operand is a constant and the trap is given.
+ */
+bool nd500_quotient_refused(Nd500Cpu* cpu, const Nd500OperandDecoded* operand, bool divisor_is_zero);
+
+/**
  * Write word (32-bit) to operand
  * @param cpu CPU state
  * @param operand Decoded operand
@@ -431,16 +454,25 @@ uint64_t nd500_float_finish(Nd500Cpu* cpu, uint32_t pc, double result, bool is_d
 /*
  * Status and traps for a floating point result from float_exact.h: Z and S
  * from the result bits, C and O cleared (manual 6.5.1), FO and FU set or
- * cleared from exc, and the FO or FU trap raised. Floating underflow sets Z
- * "in all cases" (manual 6.5.1, Z bit). The caller stores the result first,
+ * cleared from exc, and the FO or FU trap raised. The caller stores the result first,
  * because the manual stores the largest value or a signed zero on FO and FU.
+ *
+ * Z is off after a floating underflow. ND-05.009.4, 6.5.1: "The Zero bit is set if the
+ * operand/result of the last instruction was exactly zero. Otherwise it is cleared. Floating
+ * underflow is an exception; then the Z-bit in all cases, except in the POLY and IXI
+ * instructions." The verb is missing in print (also in edition 3; edition 1 does not have the
+ * sentence). It is "is reset", because setting it would be no exception, and Norsk Data's test
+ * program says so for all three machines: a product that is too small leaves FU alone
+ * (N500-VERIFY, FLOAT-ARIT, 80555555 times 80555555 gives 2000 hex). "IXI" stands for AXI: IXI
+ * works on whole numbers and has no underflow, and AXI leaves FU and Z there (FLOAT-FUNC, 2020
+ * hex); AXI puts Z on itself.
  */
 void nd500_float_status(Nd500Cpu* cpu, uint32_t pc, uint64_t bits, unsigned exc, bool is_double);
 
 /*
  * The same for MULAD and PSUM, a product and then a sum. On the ND-500 a product that is too small
  * sets FU and leaves Z to the sum (002133B and 002153B save the status of the sum, 005222B adds FU).
- * The ND-5000 collects both with ST,ACCF; whether Z is on there is not known, it is set here.
+ * The ND-5000 collects both with ST,ACCF; whether Z is on there is not known, it is off here.
  */
 void nd500_float_status_after_product(Nd500Cpu* cpu, uint32_t pc, uint64_t bits, unsigned product_exc,
                                       unsigned sum_exc, bool is_double);
@@ -1143,23 +1175,20 @@ void nd500_subroutine_return(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi, c
 
 // Single precision conversions
 uint32_t nd500_float_from_int32(int32_t value);
-/* 15.3 rounding to a whole number (instruction_helpers.c). half_up: the ND-500, where a number
- * exactly halfway goes away from zero; else the 7.2.7 rule of the ND-5000, to the even neighbour. */
-int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool half_up, bool* too_big);
+/* 15.3 rounding to a whole number (instruction_helpers.c). A number exactly halfway goes away from zero. */
+int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool* too_big);
 
 /**
  * The whole number in a float or double, for BYCONV, HCONV, WCONV (15.2) and
  * BYCONR, HCONR, WCONR (15.3).
  * @param bits      The float (low 32 bits) or double
  * @param is_double The type of bits
- * @param rounded   true: rounded, false: the fraction is cut off
- * @param half_up   With rounded: true for the ND-500 (a half goes away from zero), false for
- *                  the ND-5000 (a half goes to the even neighbour)
+ * @param rounded   true: rounded, a half away from zero; false: the fraction is cut off
  * @param width     Bits of the destination: 8, 16 or 32
  * @param fits      Set to whether the number fits in a signed integer of that width
  * @return The low 32 bits of the number, a negative one in two's complement
  */
-uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded, bool half_up,
+uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded,
                                unsigned width, bool* fits);
 
 /**

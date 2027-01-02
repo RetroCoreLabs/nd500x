@@ -53,6 +53,7 @@ void nd500_instr_AssignToBaseReg(Nd500Cpu* cpu, const Nd500FetchedInstruction* f
 
     uint32_t value = cpu->B;
     nd500_write_operand_word(cpu, &fi->operands[0], value);
+    if (nd500_trap_occurred() || cpu->instr_aborted) return;   /* not stored: the status stays */
 
     // Set Z and S flags based on the value
     if (value == 0) {
