@@ -413,9 +413,3 @@ Before committing a new instruction file, verify:
 - [ ] File named correctly (lowercase, special chars replaced)
 - [ ] All required sections present (see template)
 - [ ] UTF-8 encoding (no BOM)
-
----
-
-**Version:** 1.0
-**Last Updated:** 2025-11-08
-**Status:** APPROVED

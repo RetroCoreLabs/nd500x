@@ -291,9 +291,8 @@ void nd500_instr_Loop(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         // <step> and <limit> below. ND-05.009.4 section 13.6: "The <index>,
         // <step> and <limit> operands are of the same data type, which may be
         // BY, H, W, F or D." Forcing WORD corrupts neighbouring bytes whenever
-        // the index is a memory operand - see the LOOPI fix and
-        // docs/HANDOFF_LOOPI_INDEX_DATATYPE.md, where exactly that desynchronised
-        // the ND linker's NRF record scanner.
+        // the index is a memory operand: in LOOPI exactly that desynchronised the ND
+        // linker's NRF record scanner.
         uint64_t index = nd500_read_operand_value(cpu, &fi->operands[0], data_type);
         uint64_t step = nd500_read_operand_value(cpu, &fi->operands[1], data_type);
         uint64_t limit = nd500_read_operand_value(cpu, &fi->operands[2], data_type);

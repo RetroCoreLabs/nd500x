@@ -6,7 +6,7 @@
  *   3. Which MON call NC sits on inside the loop and what it returns (MON tail).
  *   4. Does codegen ever terminate (NRF emitted)?
  *
- * Build (from repo root) - see NC_CRASH_HANDOFF.md link line:
+ * Build (from repo root):
  *   gcc -O2 -o build/bin/diag_cghist test/diag_cghist.c -Wl,--start-group \
  *     build/lib/libnd500_debugger.a build/lib/libnd500_cpu.a build/lib/libnd500_machine.a \
  *     build/lib/libmon.a build/lib/libnd500_ndlib.a build/lib/libnd500_disasm.a \

@@ -151,16 +151,13 @@ machine-side effects (BreakpointManager contents, memory, registers).
 End-to-end testing was done with the dap-debugger MCP client against
 `nc-a06.dom`: instruction breakpoints, stopped events, stepping, pause,
 register/memory inspection, virtual/physical reads, data breakpoints,
-register watchpoints and console I/O, including catching the known NC
-compiler crash at PC=0x08023EA4 (protection violation, wild pointer in a
-heap linked list) as a live `stopped` event with reason `exception`.
+register watchpoints and console I/O, and a protection violation in the
+program as a `stopped` event with reason `exception`.
 
-The complete per-command test matrix (usage variants and results) is in
+Every command, with the ways to use it and its test result, is in
 `docs/DAP_COMMAND_TEST_MATRIX.md`.
 
 ## DAP on a domain started from the shell (`--monitor --dap`)
-
-Moved here 2026-12-12 from the hand-over note of 2026-08-11 (deleted).
 
 A domain typed at the `@` prompt is stepped by the shell's own run loop (today in
 `src/mon/nd500_run.c`), not by `nd500_dbg_run()`'s background `run_thread`. Three things
@@ -187,15 +184,12 @@ make the DAP server work with it:
   no DAP client attached the run ends as before, so a stray breakpoint cannot hang the
   `@` prompt.
 
-`--monitor --dap` used to start no shell at all (the headless wait loop came first); the
-wait loop is now `if (!debug && !monitor_mode)`.
-
-Checked 2026-08-11 with `LINKAGE-LOAD-H02` under user `FLOPPY-USER`:
+An example, with the program `LINKAGE-LOAD-H02` under user `FLOPPY-USER`:
 `./build/bin/nd500x --monitor --user FLOPPY-USER --sintran-root <root> --dap 4717`, input
 from a file kept open with `tail -f` (a closed stdin ends the guest's input wait). PC
 parked at the `Nll:` prompt 0xB001CAF3; `ispace:0xB0000DD1` reads instruction bytes
 while the plain (data space) read of the same address gives zeros - separate I and D
-space, correct; a breakpoint at 0xB0000649 stops and the domain stays alive.
+space; a breakpoint at 0xB0000649 stops and the domain stays alive.
 
 Limits: a DAP step while a shell loop is parked steps the CPU from the DAP thread (safe
 under the lock, but two mechanisms drive the CPU); the park polls rather than waits on a

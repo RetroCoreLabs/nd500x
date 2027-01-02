@@ -1243,7 +1243,5 @@ register, `bp del` on an unknown id, and `loadmap` on a missing file.
 
 ## See Also
 
-- `CLAUDE.md` - Development guidelines and architecture
-- `docs/cpu_implementation_changes.md` - CPU implementation details
 - `docs/INIT_SCRIPT_FORMAT.md` - Init script format for automation
 - `docs/DAP_INTEGRATION.md` - Driving the same features from an IDE over DAP

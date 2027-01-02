@@ -143,7 +143,7 @@ EXPOSE 23 2400
 
 # The guest takes ~45 s to reach a login prompt and the auto-config runs after
 # that, so start-period has to be generous or Docker marks a healthy machine
-# unhealthy while it is still booting. See trap 9 in the notes: everything on
+# unhealthy while it is still booting. See trap 9 in docs/NDIX-NETWORKING.md: everything on
 # this machine is slow.
 HEALTHCHECK --interval=15s --timeout=10s --start-period=240s --retries=3 \
     CMD /opt/nd500x/bin/healthcheck.sh

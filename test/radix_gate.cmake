@@ -3,7 +3,8 @@
 # Three number systems share this source tree and its logs: hex (0x8E30),
 # C octal (a LEADING ZERO is octal), and ND octal written with a B suffix
 # (46B, 102B). Confusing them has produced wrong conclusions that then
-# survived several rounds of analysis - see docs/INVESTIGATION-TRAPS.md.
+# survived several rounds of analysis: a table stride of 100 decimal was
+# once written 0100 (64) in C, and every entry then seemed to be missing.
 #
 # WHAT THIS DOES NOT DO. It does not ban C octal literals. There are 779 of
 # them across 190 files and nearly all are CORRECT: the ND machine's addresses
@@ -91,8 +92,7 @@ if(OFFENDERS)
         "A literal is written in OCTAL while the comment on the same line "
         "documents the same digits as DECIMAL:\n${OFFENDERS_TEXT}\n\n"
         "A leading zero makes a C literal octal, so 0100 is 64. Write the "
-        "decimal value and put the octal in the comment, not the reverse. "
-        "See docs/INVESTIGATION-TRAPS.md section 1.")
+        "decimal value and put the octal in the comment, not the reverse.")
 endif()
 
 message(STATUS "radix_gate: clean - no octal literal contradicts its own comment")

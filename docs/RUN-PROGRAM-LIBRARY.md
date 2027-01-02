@@ -1,11 +1,12 @@
 # Running one program as a library call, and the MON handler with a context
 
-Asked by the sintranx session (sintranx `src/docs/emulator-run-program-request.md`, 2026-12-01).
-The same change is made in nd100x (its `docs/RUN-PROGRAM-LIBRARY.md`).
+How a program outside nd500x, such as a desktop SINTRAN, runs one ND-500 program on the emulator, and
+how it answers the program's monitor calls. nd100x has the same for ND-100 programs (its
+`docs/RUN-PROGRAM-LIBRARY.md`).
 
-## What changes
+## The parts
 
-1. **The CPU takes a MON handler with a context.** `Nd500Cpu` gets `mon_handler` and
+1. **The CPU takes a MON handler with a context.** `Nd500Cpu` has `mon_handler` and
    `mon_context`, set with
 
        typedef struct Nd500MonCall {
@@ -18,23 +19,17 @@ The same change is made in nd100x (its `docs/RUN-PROGRAM-LIBRARY.md`).
                                       const Nd500MonCall* call, uint32_t* out_resolved);
        void nd500_cpu_set_mon_handler(Nd500Cpu* cpu, Nd500MonHandler h, void* context);
 
-   The handler returns an `IndirectCallResult` (HANDLED, WAIT, ERROR, BREAK), as the seam
-   did. It runs on the thread that steps the CPU, inside the step, so it may block: nothing
+   The handler returns an `IndirectCallResult` (HANDLED, WAIT, ERROR, BREAK). It runs on the thread that steps the CPU, inside the step, so it may block: nothing
    else steps or changes this CPU while it has not returned (the nd500x shell holds the CPU
    lock across the step; a DAP read waits for it). With no handler set, a SINTRAN MON call
-   stops the machine by name, as the `ND500X_WITH_NDMON=OFF` stub did. MON 600 (the NDIX
-   front-end call) and the attached-host lane are not changed.
+   stops the machine by name. MON 600 (the NDIX front-end call) does not go to the handler.
 
-2. **`nd500_cpu` no longer compiles any ndmonlib code.** The other things the CPU and machine
-   asked of the seam (file table init and reset, the debugger's trace console, CALL argument
+2. **`nd500_cpu` holds no ndmonlib code.** The other things the CPU and machine need (file table init and reset, the debugger's trace console, CALL argument
    logging, MON names for the disassembly) are a table of functions given once per process:
-   `nd500_mon_set_services(const Nd500MonServices*)`. NULL entries do what the stub did.
-   (The file table init and reset are no longer asked for: the host sets the SINTRAN tables up once.)
-   The link-time choice between `nd500_mon_sintran.c` and `nd500_mon_sintran_stub.c` is gone;
-   the stub's behaviour is the CPU's own "no handler" path.
+   `nd500_mon_set_services(const Nd500MonServices*)`. An entry may be NULL. The host sets the
+   SINTRAN tables up once.
 
-3. **The glue is a library of its own: `nd500_mon`** (`src/mon/`). It is the old
-   `nd500_mon_sintran.c`, moved: the memory callbacks, the `MonContext` from the CPU, the
+3. **The glue is a library of its own: `nd500_mon`** (`src/mon/`): the memory callbacks, the `MonContext` from the CPU, the
    dispatch, the wait, halt and break handling. Its handler is
 
        int nd500_mon_glue_call(void* context /* Nd500MonGlue* or NULL */, Nd500Cpu* cpu,
@@ -53,13 +48,7 @@ The same change is made in nd100x (its `docs/RUN-PROGRAM-LIBRARY.md`).
 5. **One ndmonlib.** When the parent build already has a `mon` target (sintranx, or nd100x),
    nd500x uses it and does not add `external/ndmonlib` again.
 
-## Not changed
-
-The CPU's `nd500_mon_sintran_call` and the seam header keep their names, so `nd500_indirect.c`,
-`Call.c`, `io.c` and `debug_api.c` are untouched apart from what the header says.
-Several programs at once in one process: see "Several programs in one process" below.
-
-## The machine and CPU as one call (added 2026-12-01, evening)
+## The machine and CPU as one call
 
 `nd500_run_machine_start(machine, cpu, glue, mem_size)` in `nd500_run` sets up the
 `Nd500Machine` and `Nd500Cpu` the caller owns exactly as `nd500x --shell` does: the
@@ -69,14 +58,14 @@ monitor-call services, `nd500_machine_init` (0 = `ND500_RUN_MACHINE_MEMORY`, 16 
 the caller, since it resets the SINTRAN state of the whole process; segment 31 is set per
 program by the :DOM loader when `nd500_run_place` places a domain.
 
-## Every ndmonlib call on the host's own thread (added 2026-12-01, night)
+## Every ndmonlib call on the host's own thread
 
 A host such as sintranx keeps the SINTRAN state on one thread (its kernel thread) and runs each
 terminal's CPU on that terminal's thread. Two kinds of ndmonlib call happen during a run:
 
 - **the CPU's monitor calls** go to `mon_handler`; the host's handler hands each one to its
-  own thread and calls `nd500_mon_glue_call` there (this was already possible);
-- **the library's own calls.** Read from `nd500_run.c` on 2026-12-01: stage and place make
+  own thread and calls `nd500_mon_glue_call` there;
+- **the library's own calls.** Stage and place make
   none (the :DOM loader in `src/ndlib` calls no ndmonlib function). Execute makes them before
   the first instruction (`mon_session_serve`, `mon_program_load`, `mon_set_command_buffer`,
   `mon_config_set_domain`, `mon_file_table_set_console`, `mon_config_get_auto_scratch_64`,
@@ -86,17 +75,16 @@ terminal's CPU on that terminal's thread. Two kinds of ndmonlib call happen duri
   `mon_set_command_buffer`). Release makes
   one (`mon_config_set_domain(NULL)`).
 
-**The choice: one hook in the request,** `mon_enter`:
+**One hook in the request,** `mon_enter`:
 
     int (*mon_enter)(void* mon_host, int (*fn)(void* arg), void* arg);
     void* mon_host;
 
 The library's own calls are grouped in steps (begin, poll for ESCAPE, note the input wait,
 take what came of a device-0 line, release), and each step runs as `mon_enter(mon_host, step, &args)`. The host runs `step(args)`
-on its own thread and returns what it returned. NULL calls the step directly, so the shell and
-every host that does not set it run the same code as before, in the same order. Each step
+on its own thread and returns what it returned. NULL calls the step directly, as the shell does. Each step
 serves the run's session for its own calls and puts the one before back, so no session stays
-served between steps (before, the run's session stayed served for the whole run).
+served between steps.
 
 Why this and not splitting the steps into calls the host makes itself: the poll and the input
 wait happen inside the run loop, so a split would need the loop to stop and return to the host
@@ -104,7 +92,7 @@ there and be started again; the host would then have to copy the loop's logic, a
 and sintranx would run different code. With the hook the loop stays one piece and the only
 thing a host adds is "run this on my thread". No step waits for input (next section).
 
-**The input wait is on the program's thread (2026-12-02, sintranx S6).** The calls that wait
+**The input wait is on the program's thread.** The calls that wait
 for input are 1B, 21B, 50B (a name from the terminal), 310B, 503B and 511B. ndmonlib does not
 commit them (`wait_requested`), and the run loop does the rest:
 
@@ -118,16 +106,14 @@ commit them (`wait_requested`), and the run loop does the rest:
 
 The call's own state is never read or changed on the CPU's thread. With `mon_enter` set, begin
 sets `MonSession.reads_wait_outside`: 503B and 511B then wait for a whole line the same way, in
-place of reading the console byte by byte inside the call. Without it (the shell) nothing
-changed for them.
+place of reading the console byte by byte inside the call.
 
 What the host must do: the console's wait functions may be called on the program's thread while
 its other functions are called on the MON thread; and to end a run, set `stop_flag` and make the
-console's wait return (an abort that only sets a flag does not wake it). There is no new field
-in the request. The arguments of a monitor call are logged (DEBUG) by `nd500_mon_glue_call`, not
+console's wait return (an abort that only sets a flag does not wake it). The arguments of a monitor call are logged (DEBUG) by `nd500_mon_glue_call`, not
 by the CALL instruction, so that they are logged on the MON thread.
 
-**A call's own wait (ndmonlib `mon_wait.h`, 2026-12-02).** A call may wait for something other
+**A call's own wait (ndmonlib `mon_wait.h`).** A call may wait for something other
 than typed input (a window's event, a message). Its handler calls `mon_request_wait` with a
 `MonCallWait` and returns; the glue notes it (`Nd500MonGlue.wait`) and puts P back to the call, and `nd500_run_execute` calls
 `wait` on the program's thread, with nothing held, then makes the call again. The second
@@ -148,7 +134,7 @@ ABORTED too.
 handler uses. The end of the run reads `program_ended` and `stop_text` from it, as it reads its
 own glue without a handler. With a handler and no `mon_glue` the library cannot tell whether a
 MON halt was the program's own end: it says so, `ND500_RUN_MON_STOP` with a text naming
-`mon_glue`. (Before, any halt was taken as the program's own end.)
+`mon_glue`.
 
 **MonProgram.** Begin calls `mon_program_load(MON_CPU_ND500, name, 0)` for the run's session,
 as nd100x's loader does for a :PROG: `name` is `program_name`, or the domain's name; the start
@@ -159,6 +145,7 @@ word is not set for ND-500 (ndmonlib `mon_session.h`); the domain follows from
 handler and `mon_enter` on a second thread. Every ndmonlib function the nd500x libraries call
 is wrapped with the linker's `--wrap`, and no call may come from the CPU thread; the ctest
 `run_mon_thread_list` checks with `nm` that the wrap list still names every such function.
+
 ## A program that faults without end
 
 The run call switches on the CPU's fault loop measure (`Nd500FaultLoop`, `src/cpu/cpu_protos.h`):

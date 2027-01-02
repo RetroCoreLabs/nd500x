@@ -1052,8 +1052,9 @@ uint32_t nd500_mmu_translate_domain(Nd500Cpu* cpu, uint32_t virtual_addr, int is
              * reported to SINTRAN and never reached this allocator.
              *
              * The same gate as the monitor-call seam in nd500_indirect.c, and for
-             * the same reason - see docs/INVESTIGATION-TRAPS.md section 6. A
-             * standalone nd500x has no host and is unaffected, which is where
+             * the same reason: with a real SINTRAN attached, SINTRAN answers every
+             * monitor call and every fault, and an answer made up here is one no
+             * machine ever gave. A standalone nd500x has no host and is unaffected, which is where
              * demand mapping is needed: NC codegen touches work-segments it never
              * GSWSP-allocated, and segment 29's u-area relies on it before the
              * NDIX kernel tables exist.
@@ -1757,7 +1758,7 @@ void nd500_mmu_clear_program_cache_tsb(Nd500Cpu* cpu) {
  * tables, so without this the caller resumes with a wrong virtual-to-
  * physical translation (heap vars, THA vector, stack limits all read from
  * another domain's pages). See
- * docs/SINTRAN-SHELL-SPEC.md, "The NC-A06 stack-overflow trap after a compile (settled)". */
+ * docs/SINTRAN-SHELL-SPEC.md, "The NC-A06 stack-overflow trap after a compile". */
 
 typedef struct {
     PhysicalSegmentTableEntry pst[MAX_PST];

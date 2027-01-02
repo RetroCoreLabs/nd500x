@@ -202,8 +202,7 @@ static int run_single_test(Nd500Machine* m, cJSON* test, int test_num, int total
  *   2. The case is still executed and still printed, as QUARANTINED.
  *   3. If it starts passing, the run FAILS telling you to delete the entry.
  *      A stale quarantine is a bug too.
- *   4. It must be reported to the generator side. Both entries below are in
- *      docs/SPEC-CORPUS-SOLO-TUTTI-DT-DE.md and shared-file item 14.
+ *   4. It must be reported to the generator side (RetroCore's ND-500 tests).
  * ------------------------------------------------------------------------- */
 static const struct { const char* name; const char* reason; }
 conformance_quarantine[] = {

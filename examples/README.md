@@ -922,7 +922,6 @@ After working through these examples:
 
 - **Main README:** `../README.md`
 - **Architecture:** `../docs/architecture/`
-- **Toolchain Status:** `../TOOLCHAIN_STATUS.md`
 
 ### Quick Tips
 
@@ -962,4 +961,3 @@ This examples directory provides:
 ---
 
 Happy coding with ND-500! 🚀
-

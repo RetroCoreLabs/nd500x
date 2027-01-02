@@ -135,41 +135,20 @@ the guest never asked for.
 The underlying fragility is in the emulated XMSG path or the 1988 driver, not in
 the container. Feeding a 1988 ethernet driver traffic before its interface
 exists is not something anyone did in 1988, so it is not surprising that it
-falls over — but it is worth chasing in `nd500x` rather than only being worked
-around here.
+falls over.
 
-### Starting several at once — FIXED 2026-08-10
+### Starting several at once
 
-**This used to be the most important warning on the page. It no longer applies.**
-`docker compose up -d` is fine now. The history is kept because the symptom was
-so misleading.
-
-A guest booting while another emulator was already running used to hang: `et0`
-UP and transmitting, receiving nothing. Booting alone always worked. It was
-**two separate emulator bugs wearing the same symptom**, and fixing only the
-first left it looking unfixed:
-
-| # | Bug | Why two machines were needed to see it |
-|---|---|---|
-| 1 | A received frame was booked as an XMSG allocation, so the next `XFGET` was refused with `XEXBF` — `et0: bad XFGET, (Attach To Server), T reg = 0xffffffe5` | A neighbour's ARP broadcast arrives during the attach handshake. Alone, the handshake finishes before any traffic exists. |
-| 2 | The XMSG ring buffers were read through **whichever domain was executing**, not the kernel's. The uplink poll runs off the 50 Hz clock tick, so it landed in user processes — `[MMU] TRAP: No data capability! domain=4 segment=6 vaddr=0x30000800` | One idle guest sits in domain 0 nearly all the time. Two busy ones do not. |
-
-Both are fixed (nd500x `b4ff6c9` and the domain-0 ring access). Measured after,
-with **both containers started simultaneously**: both `healthy`, zero MMU traps,
-zero `bad XFGET`, cross-container ping 4/4 each way, and guest-to-guest from the
-NDIX console `4 of 5` (the first packet is lost while ARP resolves, which is
-normal for this `ping`).
+`docker compose up -d` may start all machines at the same time. From the NDIX console the first `ping`
+packet to another guest is lost while ARP resolves; that is normal for this `ping`.
 
 If a guest ever does come up not receiving — `netstat -i` frozen while `Opkts`
-climbs — check the container log for either signature above before assuming it
-is load.
+climbs — look in the container log for `bad XFGET` or `No data capability`.
 
-Give the Docker VM room, too. The VM this was measured on had 20 CPUs and only
-**2 GB of RAM**, and each emulated machine wants 16 MB of guest memory plus the
-emulator's own working set. Memory pressure is a plausible part of this and has
-not been ruled out.
+Give the Docker VM room: each emulated machine wants 16 MB of guest memory plus the emulator's own
+working set.
 
-It is also the only design that can work on Kubernetes, where pods are a layer-3
+Routing is also the only design that can work on Kubernetes, where pods are a layer-3
 network and never share an ethernet segment.
 
 ### Reaching a guest from outside

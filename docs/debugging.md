@@ -126,7 +126,7 @@ Documentation:
 * [DAP_INTEGRATION.md](DAP_INTEGRATION.md) - architecture, address
   spaces, dataId contract, scopes, build notes
 * [DAP_COMMAND_TEST_MATRIX.md](DAP_COMMAND_TEST_MATRIX.md) - every
-  supported command with usage variants and live test results
+  supported command with the ways to use it and its test result
 
 Unit tests for the adapter run as part of `ctest` (test name `dap_adapter`).
 Building without DAP: `make without-dap`.

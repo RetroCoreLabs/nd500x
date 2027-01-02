@@ -281,8 +281,9 @@ void nd500_instr_Solo(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * INFERRED, not proven: the counter itself is not in the microcode - it is
      * hardware watching that modus bit - so this rests on the absence of a
      * reset in the SOLO path rather than on seeing the counter. Strong, but an
-     * argument from absence. Corpus case T9 in
-     * docs/SPEC-CORPUS-SOLO-TUTTI-DT-DE.md is the test that pins it.
+     * argument from absence. The sequence that tells the two readings apart:
+     * SOLO with PIA clear, 200 instructions, SOLO again, 100 more. DT must
+     * come, because the whole is over 256.
      *
      * Raising DT immediately on the nested SOLO instead is a different and
      * wrong reading for the ND-5000: it traps two cycles into a region the manual allows to

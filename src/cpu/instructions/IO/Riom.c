@@ -269,9 +269,8 @@ static int riom_trace(void)
  * The response then was to disable the trace whenever the CPU was embedded. That made
  * ND500X_RIOMDBG DEAD on the only lane that needs it: RIOM exists to read the ND-100's
  * memory, so every question about it is a question about the embedded lane. An
- * instrument that cannot observe its own subject is the failure mode recorded in
- * docs/INVESTIGATION-TRAPS.md section 2 - its silence then reads as a fact about the
- * machine.
+ * instrument that cannot observe its own subject prints nothing, and its silence then
+ * reads as a fact about the machine.
  *
  * stderr satisfies both: the guest console never sees it, and the knob works where it
  * is needed. This is the same stream the mfbus bridge's own instruments use. */

@@ -17,7 +17,7 @@ Two forms are used, and only these two:
 
 | Variable | Tree |
 |---|---|
-| `NDIX` | NDIX-C checkout: disk images, `kernel/MASTER/`, and `notes/` |
+| `NDIX` | NDIX-C checkout: disk images, `kernel/MASTER/` |
 | `NDIX_B` | NDIX-B checkout: authentic 1988 headers and sources |
 | `PCC_ND500` | pcc-nd500 checkout - the cross toolchain, its `bin/` |
 | `RETROCORE` | RetroCore checkout - the C# ND-500 CPU |
@@ -33,12 +33,6 @@ Two forms are used, and only these two:
 | `ND500X_WORK` | Scratch/work area. Defaults to `$REPO_ROOT/work`, which is gitignored |
 | `ND500X_TAPE` | SIMH `.tap` image for the tape device (generic 2) |
 | `ND500X_DISK` | Root disk image |
-
-## Working notes
-
-Notes, handoffs, session write-ups and investigation logs are **not** repository
-content. They live in `$NDIX/notes/`. Only material that has become real
-reference documentation belongs in `docs/`.
 
 ## Build and test tooling
 

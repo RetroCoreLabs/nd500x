@@ -1,13 +1,8 @@
 # NDIX working scripts
 
-Boot drivers, guest-image builders and measurement harnesses written while
-debugging NDIX on nd500x. They lived in a session scratch directory, which
-meant the reproduction steps referenced from `docs/` pointed at a temporary
-path that would vanish. They are kept here so the repros survive.
-
-These are working tools, not a polished suite: each was written for one
-investigation. They are here because re-deriving them costs more than keeping
-them.
+Scripts for working on NDIX under nd500x: start it, drive its console, build guest disk images and
+programs, and measure how often a fault comes. Each was written for one job; read a script before
+running it.
 
 ## Environment
 
@@ -28,10 +23,10 @@ configured.
 
 | Script | What it does |
 |---|---|
-| `exp4.py` | Two-terminal telnet login churn. **The** reproduction for the open `resume()` / unmapped u-area crash - see `docs/HANDOFF_NDIX_RESUME_UAREA_2026-07-31.md`. Takes a telnet port. |
+| `exp4.py` | Two terminals log in and out again and again over telnet. Takes a telnet port. |
 | `exp3.py`, `churn.py` | Earlier, simpler churn drivers. |
 | `verify.sh`, `verify_auto.sh` | Boot-and-check gates: run a boot and assert on what the log contains. |
-| `hitrate.sh`, `tnrate.sh`, `zrep.sh` | Repeat a boot N times and report how often a fault reproduces. Built for the ~4-in-6 crash rate measurement. |
+| `hitrate.sh`, `tnrate.sh`, `zrep.sh` | Repeat a boot N times and report how often a fault reproduces. |
 | `mkimage.sh`, `stage.sh`, `stage.py`, `stage2.py` | Build a populated guest root filesystem image from the NDIX-B/NDIX-C trees. |
 | `mkar.py` | Build an ND-500 `a.out` archive with a ranlib TOC, matching the 1988 `ar`/`ranlib` layout. |
 | `mkobj.sh`, `mkprog.sh`, `build1.sh` | Compile/assemble/link single guest objects and programs through the cross toolchain. |
@@ -42,6 +37,4 @@ configured.
 
 ## Caveat
 
-Most of these were run once or twice against a specific tree state. Treat them
-as a starting point and read before running - several write files, and the
-image builders create multi-megabyte images.
+Several of these write files, and the image builders create images of several megabytes.

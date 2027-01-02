@@ -59,8 +59,7 @@
  * Consequence of the old code: any unprivileged program using Fn INTR took an
  * IIC trap instead of getting a rounded float, and any privileged one silently
  * got 0. There was no corpus coverage - a search of all 40088 cases found zero
- * INTR tests - which is why this survived. Corpus cases are specified in
- * docs/SPEC-CORPUS-SOLO-TUTTI-DT-DE.md's companion entry for INTR.
+ * INTR tests - which is why this survived.
  *
  * ROUNDING MODE - INFERRED, NOT PROVEN.
  * The manual says only "The result is rounded." round() below is

@@ -451,7 +451,7 @@ int nd500_heap_alloc_block(Nd500Cpu* cpu, uint8_t log_size, uint32_t pc,
          * with nested UECOM programs each establishing their own heaps at the same
          * segment VAs, plus the RAM snapshot/restore around the nested run, the
          * heap-vars get written from several sources and the injected heap
-         * conflicts. Reverted - see NC_CRASH_...md UPDATE 76c. The overflow stays
+         * conflicts. Reverted. The overflow stays
          * cosmetic (the :NRF is written before it and the process exits). */
         if (block_addr == 0) {
             if (nd500_settings()->heapdbg) {
@@ -3059,7 +3059,7 @@ float nd500_float_to_ieee754(uint32_t nd500_bits) {
     // Converged onto the full-range native codec (nd500_native_single_to_double).
     // The narrowing (float) cast preserves the historical narrow-range behaviour for
     // callers that only ever see IEEE-single-range values, while removing the old
-    // denormal disagreement with the C# side. See docs/cpu_implementation_changes.md section 26.
+    // denormal disagreement with the C# side.
     return (float)nd500_native_single_to_double(nd500_bits);
 }
 
@@ -3077,7 +3077,7 @@ float nd500_float_to_ieee754(uint32_t nd500_bits) {
 uint32_t nd500_float_from_ieee754(float ieee_value) {
     // Converged onto the full-range native codec (nd500_native_single_from_double),
     // which applies the same overflow-to-max / underflow-to-zero rules but over the
-    // whole native range. See docs/cpu_implementation_changes.md section 26.
+    // whole native range.
     return nd500_native_single_from_double((double)ieee_value, NULL, NULL);
 }
 
@@ -3212,7 +3212,6 @@ int64_t nd500_double_to_int64(uint64_t nd500_bits) {
  */
 double nd500_double_to_ieee754(uint64_t nd500_bits) {
     // Converged onto the full-range native codec (nd500_native_double_to_double).
-    // See docs/cpu_implementation_changes.md section 26.
     return nd500_native_double_to_double(nd500_bits);
 }
 
@@ -3229,7 +3228,6 @@ double nd500_double_to_ieee754(uint64_t nd500_bits) {
  */
 uint64_t nd500_double_from_ieee754(double ieee_value) {
     // Converged onto the full-range native codec (nd500_native_double_from_double).
-    // See docs/cpu_implementation_changes.md section 26.
     return nd500_native_double_from_double(ieee_value, NULL, NULL);
 }
 

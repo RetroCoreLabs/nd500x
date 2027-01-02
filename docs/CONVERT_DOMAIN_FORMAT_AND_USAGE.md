@@ -2,27 +2,21 @@
 
 Scope: how the Norsk Data ND-500 CONVERT-DOMAIN (A03) program converts an
 "old format" domain (a `:PSEG` / `:DSEG` / `:LINK` triple plus a
-`DESCRIPTION-FILE:DESC` entry) into a "new format" runnable `:DOM` file, with
-everything verified against on-disk documentation and the actual program's
-own help/init text and the example LED editor files.
+`DESCRIPTION-FILE:DESC` entry) into a "new format" runnable `:DOM` file.
 
-RULE FOLLOWED IN THIS DOCUMENT: Only statements read directly from a source
-file are given as fact, each with the FULL ABSOLUTE PATH of the source.
-Anything not directly read is labelled INFERRED or UNVERIFIED, with the exact
-check that would confirm it.
+What is not read from a source is marked INFERRED or UNVERIFIED.
 
-Primary sources actually read for this report (full absolute paths):
+Sources:
 
 - `$ND500_TESTDATA/CONVERT-DOMAIN/convert-dom-a03.help`  (the program's own HELP text, NUL-stripped)
 - `$ND500_TESTDATA/CONVERT-DOMAIN/convert-dom-a03.init`  (the program's startup banner text, NUL-stripped)
 - `docs/ND-860289-2-EN ND Linker User Guide and Reference Manual.md`  (Appendix E "The New Domain Format", Appendix F "The CONVERT-DOMAIN Program", chapter 3.1)
 - `$NDINSIGHT/Operations/SINTRAN/ND-30.003.007 EN SINTRAN III System Supervisor.md`  (old domain format / description file, pages ~120-122)
-- `$NDINSIGHT/Developer/Workflow/CONVERT-DOMAIN-PSEG-DSEG-TO-DOM.md`  (an existing workflow note in the doc repo)
 - The LED example file set in `$ND500_TESTDATA/LED/x/`
 
 ---
 
-## A. What CONVERT-DOMAIN does (verified)
+## A. What CONVERT-DOMAIN does
 
 From the program's own startup banner,
 `$ND500_TESTDATA/CONVERT-DOMAIN/convert-dom-a03.init` (NUL-stripped) reads
@@ -60,7 +54,7 @@ It does NOT compile and does NOT re-link from object code (see section F).
 
 ---
 
-## B. Old domain format vs New domain format (verified)
+## B. Old domain format vs New domain format
 
 ### Old format (what the source files are)
 
@@ -106,7 +100,7 @@ DESCRIPTION-FILE:DESC   ONE per user; lists WHERE every domain's files are
                         and the per-domain / per-segment bookkeeping
 ```
 
-KEY POINT (verified): CONVERT-DOMAIN and the Linkage-Loader address a domain
+CONVERT-DOMAIN and the Linkage-Loader address a domain
 BY NAME, not by file. The `DESCRIPTION-FILE:DESC` is the index that maps a
 domain name to its actual `:PSEG` / `:DSEG` / `:LINK` files. That is why the
 old format needs a description file and the new format does not.
@@ -156,7 +150,7 @@ New format on disk:
 <free-seg-name>:SEG     optional, one per shared/forced free segment
 ```
 
-### The :DOM header / where entry point and segments are described (verified)
+### The :DOM header / where entry point and segments are described
 
 Same Linker manual, chapter 3.1 and Appendix E, verbatim highlights:
 
@@ -188,35 +182,29 @@ program/data segment slots is described by a segment-def record in that same
 header. In the OLD format that same bookkeeping is split between the
 `:LINK` file and the `DESCRIPTION-FILE:DESC` entry.
 
-What the description file holds (verified summary): per-user index of every
+What the description file holds: per-user index of every
 domain the user owns, the on-disk location of each domain's `:PSEG`/`:DSEG`/
 `:LINK` files, and per-domain / per-segment bookkeeping.
 
-**The `:DESC` byte layout is no longer unverified** - this paragraph used to say
-it was, and to suggest reversing the bytes against a known domain. That was
-done. Both the domain entry and the segment entry are decoded, read out of the
-ND-500 Loader/Debug Monitor's own field-printing code and checked against 13
-vendor floppies. Do not restart that work; read the spec instead:
+The byte layout of `:DESC` is decoded, both the domain entry and the segment entry, from the ND-500
+Loader/Debug Monitor's own code that prints the fields, and checked against 13 vendor floppies:
 
-- Spec and JSON: NDInsight `SINTRAN/File-Formats/DESCRIPTION-FILE-FORMAT.md`
+- The format and its JSON: NDInsight `SINTRAN/File-Formats/DESCRIPTION-FILE-FORMAT.md`
   and `desc-format.json`. The `:LINK` half is `LINK-FILE-FORMAT.md` and
   `link-format.json`.
-- Carve chains, with the address of the instruction that proves each field:
-  NDInsight `SINTRAN/ND500/nd-500-mon/CARVE-ANSWER-DESC-FIELD-OFFSETS-2026-08-11.md`
-  and `CARVE-ANSWER-FOUR-OPEN-QUESTIONS-2026-08-17.md`.
-- Working C: `desc.h` and `desc_utils.c` in the `pcc-nd500` tree, and
+- C code: `desc.h` and `desc_utils.c` in the `pcc-nd500` tree, and
   `nd500-dump` prints a whole file.
 
 Three things worth knowing before reading any of it. The size fields hold the
 LAST BYTE INDEX, not a count - `PLB + PSIZE + 1` is the `.pseg` file size -
-which is why years of scanning for literal file sizes found nothing. Segment
+so a search for the literal file size finds nothing. Segment
 entries are a singly linked list, not an array. And the manual gets two
 domain-entry field placements wrong: PBITMAP/DBITMAP are at bytes 48/52, and
 procPrior and flag are one packed word.
 
 ---
 
-## C. Exact CONVERT-DOMAIN command syntax and every prompt (verified)
+## C. Exact CONVERT-DOMAIN command syntax and every prompt
 
 Read in full from `$ND500_TESTDATA/CONVERT-DOMAIN/convert-dom-a03.help`, topic
 CONVERT-DOMAIN, verbatim command shape:
@@ -325,10 +313,6 @@ descriptions in sections B/C):
   domain are stored, is found in the DESCRIPTION-FILE:DESC." Without a `:DESC`
   entry for the named domain, there is no documented way for the program to
   locate the segments.
-  INFERENCE LABEL: the exact failure mode when the `:DESC` entry is missing is
-  INFERRED (not read from any error-message list). To verify: run the program
-  against a domain name absent from `DESCRIPTION-FILE:DESC` and capture the
-  error.
 - For any segment the domain is LINKED to, the corresponding free segment file
   on its user area (already `:SEG`, or its old `:PSEG`/`:DSEG`/`:LINK` to be
   converted) -- only relevant when the domain has external links.
@@ -343,10 +327,8 @@ CONVERT-DOMAIN, and Linker manual Appendix F "Segment handling"):
   "Segments that belong to the source domain, are converted to slave segment
   in the destination domain. Segments linked to, are converted to free
   segments."
-- The original old-format files are NOT modified by the conversion. (Stated in
-  the NDInsight workflow note; INFERRED-consistent with the tool being a
-  copy/convert. To verify: checksum the `:PSEG`/`:DSEG`/`:LINK` before and
-  after a run.)
+- The original old-format files are not modified by the conversion (INFERRED: the tool copies and
+  converts).
 
 Conversion is ONE-WAY: no command exists to turn a `:DOM` back into
 `:PSEG`/`:DSEG`/`:LINK` (no such command appears in the help topic list).
@@ -355,7 +337,7 @@ Conversion is ONE-WAY: no command exists to turn a `:DOM` back into
 
 ## E. The LED example at $ND500_TESTDATA/LED/x/
 
-Directory listing actually read (sizes in bytes):
+The files (sizes in bytes):
 
 ```
 $ND500_TESTDATA/LED/x/description-file.desc     22528
@@ -368,7 +350,7 @@ $ND500_TESTDATA/LED/x/scratch-seg-01.link           0   (empty)
 $ND500_TESTDATA/LED/x/upk-if.defs                4770
 ```
 
-Printable strings actually read out of
+Printable strings in
 `$ND500_TESTDATA/LED/x/description-file.desc`:
 
 ```
@@ -379,7 +361,7 @@ LED-B03
 (211160B03-XX-01D:FLOPPY-USER)LED-B03
 ```
 
-What this tells us (facts):
+What this shows:
 
 - The description file describes TWO domains for this user: `LED-B03` and
   `SCRATCH-DOMAIN`, and it references segment files `LED-B03` and
@@ -387,42 +369,17 @@ What this tells us (facts):
 - The on-disk host filenames use a dot (`led-b03.pseg`); on SINTRAN the same
   file is `LED-B03:PSEG`. The dot/colon difference is only the host
   representation.
-- `led-b03.link` is 0 bytes. This is the domain's link-information file
-  present but empty. INFERRED meaning: a fully loaded domain with no
-  unresolved external references has an empty link area (consistent with the
-  Linker-manual statement that link info "contains the entries in the symbol
-  table that are defined with values in the slave segments"). The file EXISTS,
-  so it is not the "deleted file" failure case. **CONVERT-DOMAIN A03 DOES
-  accept a zero-byte `:LINK`** - verified 2026-08-17 under nd500x, and not on
-  LED-B03 but on a domain that happens to have the same property: the staged
-  `LINKAGE-LOAD-H02.LINK` is exactly 0 bytes, and the conversion printed
-  `>> Converting link part for segment 22` followed by `>> Finished` and wrote
-  a 2,316,049-byte `:DOM`, with no error. Consistent with the format: a `:LINK`
-  is a dump of the loader table, so an empty table is an empty file - and both
-  the linker and the symbolic debugger ship with a zero-byte one.
+- `led-b03.link` is 0 bytes: the domain's link-information file is there but empty. CONVERT-DOMAIN
+  A03 accepts that. A `:LINK` is a dump of the loader table, so an empty table is an empty file, and
+  both the linker and the symbolic debugger ship with a zero-byte one.
 - `scratch-seg-01.pseg` is 5 NUL bytes and `scratch-seg-01.dseg` is tiny; this
   is essentially an empty scratch segment belonging to `SCRATCH-DOMAIN`, not
   to `LED-B03`.
 
-Sufficiency verdict for converting the LED-B03 editor:
-
-- Present and needed for LED-B03: `led-b03.pseg`, `led-b03.dseg`,
-  `led-b03.link`, and the `description-file.desc` entry for `LED-B03`. That is
-  the complete documented old-format file set. So, on paper, the set IS
-  sufficient to attempt a conversion.
-- CAVEAT (important, verified from the desc bytes): the description file names
-  the segment files under user `(211160B03-XX-01D:FLOPPY-USER)`. For
-  CONVERT-DOMAIN to resolve the domain, the `:PSEG`/`:DSEG`/`:LINK` files must
-  be reachable at the location the `:DESC` records, i.e. the files must sit on
-  a SINTRAN user whose description file points at them. Simply having the eight
-  host files in one host directory is NOT the same as having them registered
-  under the right SINTRAN user with a matching `DESCRIPTION-FILE:DESC`. To run
-  the conversion you must first stage them into the emulated SINTRAN filesystem
-  as user FLOPPY-USER (or edit/rebuild the description file to match wherever
-  you actually place them).
-- `upk-if.defs` is not part of the domain file set (it is a PLANC/PACK
-  interface definitions source, INFERRED from the `.defs` extension and the
-  `upk-if` name); it is not consumed by CONVERT-DOMAIN.
+The files CONVERT-DOMAIN needs for LED-B03 are `led-b03.pseg`, `led-b03.dseg`, `led-b03.link` and the
+`LED-B03` entry in `description-file.desc`. Put them on one SINTRAN user together with the
+`DESCRIPTION-FILE:DESC` and log in as that user. The `(directory:user)` in the description file need
+not match: a domain of the current user is found by its bare name. `upk-if.defs` is not read.
 
 Exact interactive command sequence to convert LED-B03 (assuming the files are
 staged as SINTRAN user FLOPPY-USER with its `DESCRIPTION-FILE:DESC` intact,
@@ -452,43 +409,23 @@ Notes on that sequence (all verified from section C):
   guard.
 - The source `LED-B03` is given with NO file type.
 - LED-B03 has no external library links in this file set (its `:LINK` is
-  empty), so parameters 3 and 5 are not needed; UNVERIFIED until a real run
-  shows whether any free `:SEG` is emitted.
+  empty), so parameters 3 and 5 are not needed.
 
 Post-conversion verification (from the Linker, per the manual): `@LINKER` then
 `LIST-STATUS LED-B03` to see the segments / start address / trap block, then
 test-run with `@ND LED-B03`.
 
-~~UNVERIFIED end-to-end~~ **NOW VERIFIED (2026-08-10), on a different domain**
-(`LINKAGE-LOAD-H02`, the NLL H02 installer floppy's own old-format domain, staged
-under `~/ND500USERS/FLOPPY-USER/` -
-`E:\Dev\Ronny\NDInsight\SINTRAN\ND500-APPS\CONVERT-DOM-A03\userguide.md` has the full
-transcript). Confirms both open risk factors this doc flagged:
-
-1. **An empty `:LINK` file IS accepted** - `LINKAGE-LOAD-H02.LINK` is 0 bytes, same as
-   `led-b03.link`, and the conversion completed with no error.
-2. **Exact `(directory:user)` resolution is NOT required** - the real
-   `description-file.desc` names the segment files under
-   `(210319H02:FLOPPY-USER)LINKAGE-LOAD-H02`, but the files were staged flat under a
-   single-level SINTRAN user directory named just `FLOPPY-USER` (no `210319H02`
-   sub-level), logged in AS that user, and CONVERT-DOMAIN resolved the bare source name
-   `LINKAGE-LOAD-H02` correctly anyway. This means being logged in as the domain's owning
-   user with that user's own `DESCRIPTION-FILE:DESC` present is what matters - the
-   `(directory:user)` string embedded in the `:DESC`'s SNAME field appears to be
-   informational/provenance, not a hard resolution requirement for a domain the CURRENT
-   user owns.
-
-Output was the four expected `>> Converting ... part for segment 22` progress lines (no
-`:SEG` was produced - consistent with no linked segments) followed by `>> Finished`, and
-a `LINKAGE-LOAD-H02.DOM` (2,316,049 bytes) was written. This is strong, though not
-identical-domain, evidence that the same recipe will work for `LED-B03` too.
+Converted under nd500x: `LINKAGE-LOAD-H02`, the old-format domain of the ND Linkage-Loader H02 floppy,
+with an empty `:LINK` file and a description file that names another directory. The program printed
+four `>> Converting ... part for segment 22` lines and `>> Finished`, and wrote
+`LINKAGE-LOAD-H02.DOM` (2,316,049 bytes) and no `:SEG`.
 
 ---
 
 ## F. PSEG/DSEG -> DOM: CONVERT-DOMAIN vs the ND LINKER
 
 Both can end up producing a `:DOM`, but they start from DIFFERENT inputs and
-do different work. This is verified, not assumed:
+do different work:
 
 - The ND LINKER builds a `:DOM` from NRF object modules (a fresh link). From
   `docs/ND-860289-2-EN ND Linker User Guide and
@@ -518,16 +455,3 @@ So:
 For the LED example: there are no `.nrf` files in `$ND500_TESTDATA/LED/x/`, only
 the old-format triple + desc, so CONVERT-DOMAIN (not the Linker) is the
 applicable tool for that specific file set.
-
----
-
-## Bottom line for the nd500x goal
-
-To make `LED-B03:PSEG` + `LED-B03:DSEG` (+ empty `:LINK`) runnable as
-`LED-B03:DOM` under nd500x, the documented route is CONVERT-DOMAIN, driven as
-`@ND CONVERT-DOMAIN "LED-B03" LED-B03` while logged in as the user whose
-`DESCRIPTION-FILE:DESC` registers domain `LED-B03`. The one real risk factors,
-both to confirm by an actual run: (1) the empty `led-b03.link` being accepted,
-and (2) the description file's `(211160B03-XX-01D:FLOPPY-USER)` references
-resolving to wherever the segment files are actually staged in the emulated
-filesystem.

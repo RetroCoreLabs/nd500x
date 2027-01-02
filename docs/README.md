@@ -3,14 +3,8 @@
 What each document is for, so there is an obvious place to look and an obvious
 place to put something new.
 
-Two rules keep this folder from silting up again:
-
-1. **A document earns its place by being read, not by being written.** Progress
-   reports, completion summaries and status snapshots go stale the day after
-   they are written and are then actively misleading. Record the *finding*, not
-   the fact that you worked on it.
-2. **Cite the evidence.** Byte offsets, file and line, a manual page, a carve
-   address. A claim that cannot be checked cannot be trusted later, by anyone.
+Every document gives its evidence: byte offsets, file and line, a manual page, or an address in
+SINTRAN III. Plans and working notes are not kept here.
 
 ---
 
@@ -27,9 +21,9 @@ Two rules keep this folder from silting up again:
 | [how-it-works.md](how-it-works.md) | The parts of the emulator. |
 | [DEBUGGER_COMMAND_REFERENCE.md](DEBUGGER_COMMAND_REFERENCE.md) | Every interactive debugger command, the `.map` source-map format, debugging recipes, and manual verification procedures. The main reference. |
 | [DAP_INTEGRATION.md](DAP_INTEGRATION.md) | Running the DAP server on port 4500 and attaching VS Code or another DAP client. |
-| [DAP_COMMAND_TEST_MATRIX.md](DAP_COMMAND_TEST_MATRIX.md) | Every DAP command the adapter supports, with live test results. |
+| [DAP_COMMAND_TEST_MATRIX.md](DAP_COMMAND_TEST_MATRIX.md) | Every DAP command the adapter supports, with its test result. |
 | [INIT_SCRIPT_FORMAT.md](INIT_SCRIPT_FORMAT.md) | The debugger-command script format used to set up state before a run. |
-| [SINTRAN-SHELL-SPEC.md](SINTRAN-SHELL-SPEC.md) | The `--monitor` SINTRAN shell: command set, and the C compile+link+run workflow. |
+| [SINTRAN-SHELL-SPEC.md](SINTRAN-SHELL-SPEC.md) | The SINTRAN shell (`--monitor`): what SINTRAN III does, the command set, and the C compile+link+run workflow. |
 | [PATH_CONVENTIONS.md](PATH_CONVENTIONS.md) | Why no tracked file names a path on a particular machine, and the two forms that are allowed. |
 
 ## The CPU
@@ -40,9 +34,7 @@ Two rules keep this folder from silting up again:
 | [instructions/](instructions/) | Per-instruction reference, 241 of each. The `yaml/*.yaml` are generated from `instructions.json` by `generate_yaml_instructions.py` and can be regenerated freely. The `asm/*.md` are **written by hand from the manual** - there is no generator for them, and there must not be one. The scaffolder that produced the original empty skeletons was deleted for overwriting them. |
 | [ND-500-TRAPS.md](ND-500-TRAPS.md) | The 64 status bits and the 40 defined trap conditions, by category. |
 | [ND500_PACKED_BCD.md](ND500_PACKED_BCD.md) | Packed BCD format and the decimal instructions (manual chapter 17). |
-| [cpu_implementation_changes.md](cpu_implementation_changes.md) | Corrections made to the emulator's CPU, each anchored to the validation test that caught it. |
 | [CONFORMANCE-CORPUS.md](CONFORMANCE-CORPUS.md) | The ND500 Conformance Corpus `test/nd500-conformance.json`: what a case can assert, the trap bit map, the coverage gate, how trap cases are justified. |
-| [INSTRUCTION-VALIDATION-REPORT.md](INSTRUCTION-VALIDATION-REPORT.md) | Functional validation audit: operation result, status flags and traps, anchored per source file and line. |
 
 ## Vendor manuals
 
@@ -58,31 +50,15 @@ The primary sources. Everything else defers to these.
 
 | Document | Covers |
 |---|---|
-| [mon_tests_SCHEMA.md](mon_tests_SCHEMA.md) | The shared MON test spec that `test/mon_tests.json` follows. Marked DRAFT. |
-| [NC_INTERACTIVE_COMMANDS.md](NC_INTERACTIVE_COMMANDS.md) | How NC (A06) talks to the terminal, probed live. |
+| [NC_INTERACTIVE_COMMANDS.md](NC_INTERACTIVE_COMMANDS.md) | How the C compiler NC (A06) talks to the terminal, and its commands. |
 | [CONVERT_DOMAIN_FORMAT_AND_USAGE.md](CONVERT_DOMAIN_FORMAT_AND_USAGE.md) | Old vs new domain format, and converting PSEG/DSEG to `:DOM`. |
-| [CONVERT_DOMAIN_MON_ANALYSIS.md](CONVERT_DOMAIN_MON_ANALYSIS.md) | Which MON calls CONVERT-DOMAIN makes, observed under nd500x. |
 | [VTM-FILE-FORMAT.md](VTM-FILE-FORMAT.md) | Byte-level format of the SINTRAN VTM terminal-table file. |
 
-### Carve findings
-
-Answers established against the byte-verified SINTRAN III segment carve, rather
-than inferred from behaviour.
-
-| Document | Covers |
-|---|---|
-| NDInsight `tools/sintran-segment-carver/versions/L-VSX-500/re/segments-ref/006-S3FS/CARVE-ANSWER-UNQUALIFIED-OPEN-USER-SYSTEM-FALLBACK.md` | **Answered:** an unqualified OPEN tries the own directory, then `(SYSTEM)`, inside SINTRAN's own resolver (GFILI); built in ndmonlib `mon_translate_path_lookup`. |
+An open of a file name with no user in it tries the own directory first and then `(SYSTEM)`. SINTRAN's
+own name resolver does this (GFILI); ndmonlib's `mon_translate_path_lookup` does the same.
 
 ## NDIX (BSD on the ND-5000)
 
 | Document | Covers |
 |---|---|
 | [NDIX_FECALL_MON600_SPEC.md](NDIX_FECALL_MON600_SPEC.md) | The front-end call interface implemented as MON 600, which backs the kernel's disk, console and init I/O. |
-
-## Cross-emulator sync (`SYNC-*`)
-
-Findings that must land identically in the C emulator and the C# RetroCore
-emulator. Each states its ground truth and what changed.
-
-| Document | Covers |
-|---|---|

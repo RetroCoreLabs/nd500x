@@ -94,8 +94,7 @@ Microcode 000201 BP -> 011540 BP_1 -> 011541 (AND with MIC,TE) -> 011542 (BPT te
 -> 011552 BP_2. Manual section 16.4 "Break point" (page 292); trap definitions
 page ~2086 (BPT) and page ~2213 (IIC).
 
-Note: the emulator (Bp.c) currently only logs the hit and does not yet consult a real
-BPT-enable bit (its own TODO). Mechanism above is from microcode/manual, not the C stub.
+The mechanism above is from the microcode and the manual.
 
 ---
 
@@ -436,8 +435,7 @@ trap discussion page ~2265-2273.
 
 Note: the manual mnemonic terminating SOLO is TUTTI (16.2, 177001B); the emulator source
 comments describe "conditional branch" termination, which is not what the manual states.
-The emulator Solo.c is a logging stub (its PSD effect is a TODO); the mechanism above is
-from microcode/manual, not the C stub.
+The mechanism above is from the microcode and the manual.
 
 ---
 

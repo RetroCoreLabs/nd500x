@@ -30,7 +30,6 @@ by instructions.json: each class gets its reference page as section index and
 its instructions below it, sorted by mnemonic.
 
 OFF the site (OFF_SITE below), linked to github.com where a page points at them:
-  CLAUDE.md                        tool instructions, not documentation
   docs/instructions/yaml/          same content as the asm pages, machine form
   docs/instructions/instructions.md  1,086-row table; the generated index replaces it
   docs/instructions/*.json, *.py   data and tooling, not pages
@@ -102,7 +101,6 @@ SECTIONS = [
         "docs/RUN-PROGRAM-LIBRARY.md",
         "docs/NC_INTERACTIVE_COMMANDS.md",
         "docs/PATH_CONVENTIONS.md",
-        "docs/EXTERNAL-ARTIFACTS.md",
         "src/frontend/nd500wasm/web/demo/README.md",
         ("Examples", [
             "examples/README.md",
@@ -130,11 +128,7 @@ SECTIONS = [
         ("Instructions by class", ["@instructions"]),
         "docs/ND-500-TRAPS.md",
         "docs/ND500_PACKED_BCD.md",
-        "docs/cpu_implementation_changes.md",
         "docs/CONFORMANCE-CORPUS.md",
-        "docs/INSTRUCTION-VALIDATION-REPORT.md",
-        "docs/SPEC-CORPUS-SOLO-TUTTI-DT-DE.md",
-        "test/TRAP_TEST_PLAN.md",
         "docs/instructions/README.md",
         "docs/instructions/DOCUMENTATION_STANDARDS.md",
         ("Norsk Data manuals", [
@@ -147,11 +141,9 @@ SECTIONS = [
         "docs/SINTRAN-CONVENTIONS.md",
         "docs/CONVERT_DOMAIN_FORMAT_AND_USAGE.md",
         "docs/VTM-FILE-FORMAT.md",
-        "docs/mon_tests_SCHEMA.md",
         "docs/NDIX-NETWORKING.md",
         "docs/HOWTO-TEST-NDIX-NETWORKING.md",
         "docs/NDIX_FECALL_MON600_SPEC.md",
-        "docs/ND5000-OCTOBUS-SHARED-MEMORY-ARCHITECTURE.md",
         "tools/README.md",
         "tools/gen-asm-map.md",
         "tools/git-hooks/README.md",
@@ -160,16 +152,9 @@ SECTIONS = [
         "tools/ndix/userland/bsd43/README.md",
         "docs-site/README.md",
     ]),
-    ("Working notes", [
-        "docs/CURRENT-PLAN.md",
-        "docs/INVESTIGATION-TRAPS.md",
-        "docs/CONVERT_DOMAIN_MON_ANALYSIS.md",
-        "docs/TEST-PLAN-NDIX-NETWORKING.md",
-    ]),
 ]
 
 OFF_SITE = [
-    "CLAUDE.md",
     "docs/instructions/yaml/*.md",
     "docs/instructions/instructions.md",
     "docker/DOCKERHUB.md",

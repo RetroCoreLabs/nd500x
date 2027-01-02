@@ -69,8 +69,6 @@ Flag resolution (was UNKNOWN in the flags-only pass):
   O are CLEARED (reset to 0). Microcode and manual agree. K is NOT covered by that
   rule: it is not a data status bit (Table 7 lists Z C S O IVO DZ FU FO BO), and
   the cells cited below carry ST,SAVA but no K field, so K is UNCHANGED.
-  (Corrected 2026-09-18: this line used to say K was cleared too; the ND5000
-  microcode sweep of the flag-preset twins confirms K is kept.)
 
 Microcode citations: dispatch 000350-000413; cores SHL_C_1 003260 / SHA_C_1
 003277 / SHR_C_1 003316; loop bodies SHL_PSC_2 003276, SHL_NSC_2 003272,

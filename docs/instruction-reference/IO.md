@@ -165,17 +165,9 @@ confirms by never issuing a status-save, so every bit is preserved, not cleared.
 - Microcode and manual AGREE: privileged (IIC on privilege failure), DMA halfword
   copy from I/O processor memory to an ND-500 buffer, all data status bits
   Unaffected.
-- DISAGREEMENT with the C emulator source
-  `src/cpu/instructions/IO/Riom.c`:
-  1. Riom.c SETS Z if count==0 and CLEARS Z otherwise (lines ~258-262). This
-     contradicts BOTH the microcode (no ST,SAV*) and the manual ("Data status bits:
-     Unaffected"). Per ground truth, RIOM must leave Z (and all flags) UNCHANGED.
-  2. Riom.c does NOT perform the privilege (IIC) check - it has a TODO for PIA and
-     "for now, we allow the instruction to execute" (lines ~166-169). The microcode
-     performs a mandatory MIC.STS privilege test and traps to ILLEG when unset.
-  3. Riom.c range-checks count to 16 bits and ND-100 address to 22 bits and raises
-     `trap_illegal_operand`; the specific bit-widths and IOV trigger are not
-     confirmed by the traced microcode (UNKNOWN origin) - treat as inferred.
+- The emulator (`src/cpu/instructions/IO/Riom.c`) leaves the status bits unchanged too. It refuses a
+  count above 16 bits and an ND-100 address above 24 bits with `trap_illegal_operand`. Neither limit
+  is in the manual or in the traced microcode: treat them as limits of the emulator.
 
 ### Citations
 

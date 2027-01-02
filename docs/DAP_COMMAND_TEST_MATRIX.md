@@ -1,7 +1,5 @@
 # nd500x DAP command test matrix
 
-**Full path of this document:** `docs/DAP_COMMAND_TEST_MATRIX.md`
-
 Every DAP command supported by the nd500x adapter, its usage (following the
 nd100x conventions), and the live test result. All live tests were run against
 the NC compiler DOM:
@@ -11,7 +9,7 @@ cd build/nc_sandbox
 ../bin/nd500x --dom $ND500_TESTDATA/FraTor/nc/nc-a06.dom --dap 4500
 ```
 
-driven by the dap-debugger MCP client, on 2026-07-11. Unit-level coverage is
+driven by the dap-debugger MCP client. Unit-level coverage is
 in `test/test_dap_adapter.c` (ctest name
 `dap_adapter`, 103 checks).
 

@@ -36,7 +36,7 @@
  *
  * ND_DIAG_BUDGET prints one line when the budget is exhausted, naming itself
  * and its limit, so the log says "I stopped reporting here" instead of saying
- * nothing. See docs/INVESTIGATION-TRAPS.md section 2.
+ * nothing. Silence after a spent budget is not evidence that nothing happened.
  *
  * USAGE
  *

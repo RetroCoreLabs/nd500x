@@ -1,10 +1,9 @@
 # NDIX networking on nd500x
 
-How to get a 1988 ND-5000 running 4.3BSD onto a network you can reach, what
-works today, and the traps that cost real time getting here.
+How to get a 1988 ND-5000 running 4.3BSD onto a network you can reach, and what to look out for.
 
-Everything below is **measured on the machine**, not derived from the manuals.
-Where something is unverified it says so.
+Everything below is measured on the machine, not derived from the manuals. Where something is
+unverified it says so.
 
 ---
 
@@ -85,11 +84,11 @@ guest **from the host** is the only way to exercise TCP at all.
 
 ---
 
-## Traps, all paid for in full
+## Traps
 
 ### 1. Trailers kill every IP packet between two NDIX machines
 
-The single most expensive one. Symptom: `et0` UP, ARP table populated,
+Symptom: `et0` UP, ARP table populated,
 `netstat -i` counting both ways — and every IP packet fails with
 `sendto: Protocol not supported`.
 
@@ -119,15 +118,13 @@ Look for `flags=63<UP,BROADCAST,NOTRAILERS,RUNNING>`. Talking to a Linux host yo
 technically only need the guest flag, because Linux never sends trailer ARP — but
 set it anyway so the same command works against another NDIX box.
 
-**Do NOT fix this in nd500x.** Filtering `arp_pro = 0x1000` at the `*ENUM0`
-server would be an emulator rewriting NDIX's protocol to hide an NDIX bug. The
-wire was already correct; the host configuration was what was wrong.
+nd500x does not filter that reply: what is on the wire is correct, the configuration of the host is
+what has to change.
 
 ### 2. `EPROTONOSUPPORT` from `sendto` is not a socket error
 
-Grepping `sys/` alone finds it only in `socreate()` (`sys/uipc_socket.c:66`) and
-sends you hunting the socket layer for nothing. It is also in the ethernet
-driver. **Grep the whole kernel.**
+In `sys/` it is only in `socreate()` (`sys/uipc_socket.c:66`), but it is also in the ethernet driver,
+and that is the one you meet here.
 
 ### 3. Root cannot log in over the network, and the error does not say so
 
@@ -150,7 +147,7 @@ machine to a network you do not control.
 
 **UNVERIFIED:** root logs in fine on the console even though `grep secure
 /etc/ttys` finds nothing, which by the source above should refuse it there too.
-I do not know why the two differ.
+Why the two differ is not known.
 
 ### 4. This `ping` has no `-c`
 
@@ -184,7 +181,7 @@ file from `baseline/` on the host instead, where possible.
 
 ---
 
-## What is proven, and what is not
+## What is tested, and what is not
 
 | | Status |
 |---|---|
@@ -210,9 +207,9 @@ file from `baseline/` on the host instead, where possible.
 | Nothing on the wire | `./tools/ndix-tap.sh status`; NO-CARRIER means nothing has the device open |
 | Connection accepted then dropped | your client, most likely — `nc` closes stdin at once and telnetd exits with it |
 | Sub-device hung, nothing printed | the XMSG response's `func` must echo the request's, see `src/cpu/nd500_xmsg.h` |
-| `bad XFGET, (Attach To Server), T reg = 0xffffffe5` | **fixed 2026-08-10**, see trap 9 below. If it reappears, the message-space bookkeeping has regressed |
+| `bad XFGET, (Attach To Server), T reg = 0xffffffe5` | see 9 below: the message-space bookkeeping |
 
-### 9. A received frame is not an allocation (fixed, kept as a warning)
+### 9. A received frame is not an allocation
 
 `0xffffffe5` is `-27` is `-033` octal is `XEXBF`, "message already has Xmsg
 buffer" (`if/xmsg.h:153`).

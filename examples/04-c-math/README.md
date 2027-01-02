@@ -169,10 +169,3 @@ make clean     # Clean generated files
 
 - `../../docs/toolchain/compiler/` - PCC compiler documentation
 - `../../README.md` - Main project README
-- `../../TOOLCHAIN_STATUS.md` - Toolchain component status (if exists)
-
----
-
-*Created: 2025-01-11*  
-*Status: Assembler works, C compiler needs configuration*
-
