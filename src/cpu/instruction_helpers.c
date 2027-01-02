@@ -830,10 +830,10 @@ uint32_t nd500_load_own_trap_enable(Nd500Cpu* cpu, uint32_t pc, int half, uint32
     uint32_t old = *ote;
 
     /* TEMM gating (manual 16.5 - 16.7): a bit may only be changed when its TEMM bit is on.
-     * The register stays. Z and S are the caller's: OTE1:= and OTE2:= leave them alone
-     * when the load is refused (6.5.3.1), SETE and CLTE never change them. */
+     * The register stays. Z and S are the caller's: OTE1:= and OTE2:= set them from the
+     * register that stays, SETE and CLTE never change them. */
     if (!nd500_temm_allows_change(value ^ old, temm)) {
-        /* The instruction ends as a NOOP (6.5.3.1), and NOOP leaves the data status bits
+        /* SETE and CLTE end as a NOOP (6.5.3.1), and NOOP leaves the data status bits
          * unaffected (15.10): the bits that were reset before it ran are put back. */
         cpu->ST1 |= cpu->replaced_status;
         cpu->replaced_status = 0;
@@ -968,15 +968,40 @@ int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool* too_big) {
  * Both microprograms store the low part of the whole number, a negative one in
  * two's complement, and set O when the number does not fit: ND-500 EX,CTI and
  * EX,CTIR with 002726B, 002732B, 002736B; ND-5000 FL_INT 023636B-023674B,
- * DFL_INT 023675B-023736B, and CTBY, CTHW, CTW 027542B-027616B. */
+ * DFL_INT 023675B-023736B, and CTBY, CTHW, CTW 027542B-027616B.
+ *
+ * Two things in a double on the ND-500 are not as the manual says (15.2, "truncation of
+ * the most significant bits" and "not rounded"), but are right after the microprogram and
+ * Norsk Data's test program N500-VERIFY, modules FLOAT-CONV-F and FLOAT-CONR:
+ *  - From 2 to the power 63 on, the converter has no place left to move the number to and
+ *    gives its low bits as they are: D WCONR of 5FDCE0E9A53831E4 is 3831E400, not 0. The
+ *    ND-5000 gives 0.
+ *  - BYCONV, HCONV and WCONV add 1 to the last bit of the 64-bit number first (002744B,
+ *    002746B, 002750B, with the carry at 002760B): D WCONV of that number is 3831E500, and
+ *    D HCONV of the last number below 32768 is 32768, with overflow. */
 uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded,
-                               unsigned width, bool* fits)
+                               unsigned width, Nd500Generation generation, bool* fits)
 {
     bool negative = false;
     uint64_t significand = 0;
     int scale = 0;
     uint64_t magnitude = 0;
     bool above_64_bits = false;
+
+    if (is_double && generation == ND500_GENERATION_ND500)
+    {
+        if (!rounded)
+        {
+            bits++;
+        }
+        /* Exponent 319 puts the last of the 64 places at the units. A larger one moves nothing. */
+        if (((bits >> 54) & 0x1FFu) > 319u)
+        {
+            uint32_t low = (uint32_t)(bits << 8);
+            *fits = false;
+            return (bits >> 63) ? (0u - low) : low;
+        }
+    }
 
     nd500_fx_decode(bits, is_double, &negative, &significand, &scale);
     if (scale >= 0)
@@ -1309,6 +1334,32 @@ void nd500_float_status_after_product(Nd500Cpu* cpu, uint32_t pc, uint64_t bits,
         return;
     }
     nd500_float_status(cpu, pc, bits, exc, is_double);
+}
+
+uint64_t nd500_float_add(const Nd500Cpu* cpu, uint64_t a, uint64_t b, bool is_double, unsigned* exc)
+{
+    return (cpu->generation == ND500_GENERATION_ND500) ? nd500_fx_adder_add(a, b, is_double, exc)
+                                                       : nd500_fx_add(a, b, is_double, exc);
+}
+
+uint64_t nd500_float_subtract(const Nd500Cpu* cpu, uint64_t a, uint64_t b, bool is_double, unsigned* exc)
+{
+    return (cpu->generation == ND500_GENERATION_ND500) ? nd500_fx_adder_sub(a, b, is_double, exc)
+                                                       : nd500_fx_sub(a, b, is_double, exc);
+}
+
+uint64_t nd500_float_divide(const Nd500Cpu* cpu, uint64_t a, uint64_t b, bool is_double, unsigned* exc)
+{
+    uint64_t quotient = nd500_fx_div(a, b, is_double, exc);
+
+    if ((*exc & ND500_FX_DZ) && cpu->generation == ND500_GENERATION_ND500)
+    {
+        uint32_t upper = (uint32_t)(is_double ? (a >> 32) : a);
+        uint64_t sign = is_double ? 0x8000000000000000ull : 0x80000000ull;
+        uint64_t largest = is_double ? 0x7FFFFFFFFFFFFFFFull : 0x7FFFFFFFull;
+        quotient = (upper == 0u) ? 0u : ((a & sign) | largest);
+    }
+    return quotient;
 }
 
 void nd500_float_divide_by_zero(Nd500Cpu* cpu, uint32_t pc, uint64_t quotient, bool is_double)

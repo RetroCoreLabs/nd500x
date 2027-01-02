@@ -91,7 +91,7 @@ void nd500_instr_Subtract(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         }
         /* Exact result, rounded by the manual's rule (float_exact.h). */
         unsigned exc = 0;
-        uint64_t r = nd500_fx_sub(a, b, is_double, &exc);
+        uint64_t r = nd500_float_subtract(cpu, a, b, is_double, &exc);
         nd500_write_float_reg(cpu, reg_num, r, is_double);
         nd500_float_status(cpu, fi->address, r, exc, is_double);
         return;

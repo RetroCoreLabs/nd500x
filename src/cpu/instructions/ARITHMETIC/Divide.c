@@ -104,7 +104,7 @@ void nd500_instr_Divide(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
         unsigned exc = 0;
-        uint64_t r = nd500_fx_div(a, b, is_double, &exc);
+        uint64_t r = nd500_float_divide(cpu, a, b, is_double, &exc);
         if (exc & ND500_FX_DZ) {
             /* The quotient is stored, then DZ is set and trapped (manual 6.5.1, DZ). */
             nd500_write_float_reg(cpu, reg_num, r, is_double);

@@ -100,7 +100,7 @@ A SINTRAN program asks its operating system for help through monitor calls; the 
 
 Version 1.0.8. The source code is ahead of it.
 
-- **Instructions:** 1,078 instruction variants, tested with 119,740 cases in every build on GitHub.
+- **Instructions:** 1,078 instruction variants, tested with 119,914 cases in every build on GitHub.
 - **NDIX:** starts, compiles and runs C programs, and has a network on Linux.
 - **SINTRAN programs:** the C compiler, the PLANC compiler and the linker work in a build of today's source code. In version 1.0.8 the C
   compiler works and **the linker does not**.

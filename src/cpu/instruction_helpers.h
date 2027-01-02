@@ -478,6 +478,19 @@ void nd500_float_status_after_product(Nd500Cpu* cpu, uint32_t pc, uint64_t bits,
                                       unsigned sum_exc, bool is_double);
 
 /*
+ * Add, subtract and divide for the instructions, on the bits (float_exact.h), as the machine
+ * of this CPU does it. The machines differ for a number with exponent 0 and other bits set.
+ * The manual calls it exactly zero (7.2.5), and so does the ND-5000. The ND-500 does not,
+ * which is right after its microprogram: add and subtract count the bits (nd500_fx_adder_add;
+ * Norsk Data's test program N500-VERIFY, module FLOAT-CONR), and a divide by zero asks whether
+ * the upper 32 bits of the dividend are all 0 (001261B, 001277B, 001312B) and gives the
+ * largest value when they are not.
+ */
+uint64_t nd500_float_add(const Nd500Cpu* cpu, uint64_t a, uint64_t b, bool is_double, unsigned* exc);
+uint64_t nd500_float_subtract(const Nd500Cpu* cpu, uint64_t a, uint64_t b, bool is_double, unsigned* exc);
+uint64_t nd500_float_divide(const Nd500Cpu* cpu, uint64_t a, uint64_t b, bool is_double, unsigned* exc);
+
+/*
  * Floating divide by zero (manual 6.5.1, DZ). The caller has stored the quotient from
  * nd500_fx_div (the largest value with the sign of the dividend, or zero for a zero
  * dividend). This sets Z and S from that quotient, clears C and O and the FO and FU
@@ -1185,11 +1198,12 @@ int64_t nd500_round_to_integer(uint64_t bits, bool is_double, bool* too_big);
  * @param is_double The type of bits
  * @param rounded   true: rounded, a half away from zero; false: the fraction is cut off
  * @param width     Bits of the destination: 8, 16 or 32
+ * @param generation The machine
  * @param fits      Set to whether the number fits in a signed integer of that width
  * @return The low 32 bits of the number, a negative one in two's complement
  */
 uint32_t nd500_real_to_integer(uint64_t bits, bool is_double, bool rounded,
-                               unsigned width, bool* fits);
+                               unsigned width, Nd500Generation generation, bool* fits);
 
 /**
  * The end of a conversion to BY, H or W: store the low part in operand 1, set Z and S

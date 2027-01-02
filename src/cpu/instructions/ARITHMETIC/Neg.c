@@ -44,7 +44,7 @@
  * Flags: Z (zero), S (sign), C (carry), O (overflow)
  *   Z = 1 if result is zero
  *   S = 1 if result sign bit is set
- *   C = 1 if negating zero (integer only)
+ *   C = 1 if negating zero (a floating zero too, see the code)
  *   O = 1 if overflow (greatest negative integer negated)
  *
  * Trap conditions: Integer overflow (O)
@@ -90,9 +90,17 @@ void nd500_instr_Neg(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             result = (value == 0) ? 0u : (value ^ 0x80000000);
             nd500_write_float_register(cpu, fi->target_register, (uint32_t)result);
         } else { /* Double (D) */
-            result = (value == 0) ? 0ull : (value ^ 0x8000000000000000ULL);
+            /* One operation code serves F and D, and both machines test the upper word alone
+             * (ND-500 000041B, ND-5000 003244B with TYP,F): an upper word of 0 is not changed,
+             * and the lower word never is. */
+            result = ((value >> 32) == 0) ? value : (value ^ 0x8000000000000000ULL);
             nd500_write_double_register(cpu, fi->target_register, result);
         }
+        /* C is on after the negation of a floating 0. The manual says "Carry is zero except when
+         * integer zero is negated" (10.12); this is right after the microprogram (ND-500 001143B
+         * and 001144B) and Norsk Data's test program N500-VERIFY, module FLOAT-COMP, on all three
+         * machines. */
+        carry = (fi->data_type == ND500_DTYPE_DOUBLEWORD) ? (value >> 32) == 0 : value == 0;
     } else {
         /* Integer: two's complement (like C# lines 72-91) */
         result = (~value + 1);
@@ -121,6 +129,11 @@ void nd500_instr_Neg(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         carry = (value == 0);
     }
 
-    /* Update status flags: Z, S, C, O (like C# line 94) */
+    /* Update status flags: Z, S, C, O (like C# line 94). Z and S of a D number are those of the
+     * upper word too: the status is saved from that word. */
+    if (fi->data_type == ND500_DTYPE_DOUBLEWORD) {
+        nd500_set_flags_zsco(cpu, result >> 32, ND500_DTYPE_WORD, carry, overflow);
+        return;
+    }
     nd500_set_flags_zsco(cpu, result, fi->data_type, carry, overflow);
 }

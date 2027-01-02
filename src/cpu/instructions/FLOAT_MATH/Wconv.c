@@ -87,7 +87,7 @@ void nd500_instr_Wconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
         bool fits = true;
-        word_result = (int32_t)nd500_real_to_integer(float_bits, false, false, 32, &fits);
+        word_result = (int32_t)nd500_real_to_integer(float_bits, false, false, 32, cpu->generation, &fits);
         overflow = !fits;
     } else if (fi->opcode == 0xFD60) {
         /* D WCONV: Double to word (truncate toward zero) */
@@ -108,7 +108,7 @@ void nd500_instr_Wconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
          * O is bit 9, which NDIX does NOT arm, so the guest ignores this - the
          * same reason BYCONV's trap was safe to restore. */
         bool fits = true;
-        word_result = (int32_t)nd500_real_to_integer(double_bits, true, false, 32, &fits);
+        word_result = (int32_t)nd500_real_to_integer(double_bits, true, false, 32, cpu->generation, &fits);
         overflow = !fits;
     } else {
         printf("[ERROR] WCONV at PC=0x%08X: Unknown opcode 0x%04X\n",

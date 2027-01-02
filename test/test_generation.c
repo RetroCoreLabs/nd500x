@@ -355,6 +355,84 @@ int main(void)
             }
         }
 
+        /* The rare cases where the machines do not do what ND-05.009.4 says, but what both
+         * microprograms and Norsk Data's test program N500-VERIFY (DESMODUR version 88.02.01) say.
+         * The comment over each group names the module of the test program. Same values as
+         * TestND500_NorskDataTestProgram.cs in RetroCore. */
+        {
+            enum { Z = 0x20, C = 0x40, S = 0x80, O = 0x200, DZ = 0x1000, FU = 0x2000 };
+            static const struct {
+                const char *what;
+                uint8_t code[5];
+                uint32_t a1, e1, a2, e2, a3, e3, i2, i3;
+                bool in_i1;   /* the result is in I1, otherwise in A1 */
+                uint32_t result500, status500, result5000, status5000;
+            } rows[] = {
+                /* FLOAT-COMP: NEG of a floating 0 sets C (10.12 has it for a whole 0 only). */
+                {"D NEG of 0", {0x94}, 0, 0, 0, 0, 0, 0, 0, 0, false, 0, Z | C, 0, Z | C},
+                {"D NEG, upper word 0", {0x94}, 0, 0x12345678, 0, 0, 0, 0, 0, 0, false, 0, Z | C, 0, Z | C},
+                {"D NEG of -0", {0x94}, 0x80000000, 0, 0, 0, 0, 0, 0, 0, false, 0, Z, 0, Z},
+                /* FLOAT-FUNC: IXI with a result that does not fit (6.5.1 has the low bits). */
+                {"BY IXI 2 8", {0xFC, 0xC8, 0xD1, 0xD2}, 0, 0, 0, 0, 0, 0, 2, 8, true, 0x7F, O, 0, O | Z},
+                {"H IXI 2 16", {0xFC, 0xCC, 0xD1, 0xD2}, 0, 0, 0, 0, 0, 0, 2, 16, true, 0x7FFF, O, 0, O | Z},
+                {"W IXI 2 32", {0xFC, 0xD0, 0xD1, 0xD2}, 0, 0, 0, 0, 0, 0, 2, 32, true, 0x7FFFFFFF, O, 0, O | Z},
+                {"BY IXI -10 3", {0xFC, 0xC8, 0xD1, 0xD2}, 0, 0, 0, 0, 0, 0, 0xFFFFFFF6, 3, true, 0x80, O | S, 0x18, O},
+                {"BY IXI -2 7", {0xFC, 0xC8, 0xD1, 0xD2}, 0, 0, 0, 0, 0, 0, 0xFFFFFFFE, 7, true, 0x80, S, 0x80, S},
+                /* FLOAT-CONV-F and FLOAT-CONR: D numbers that do not fit (15.2, 15.3). */
+                {"D HCONV", {0xFD, 0x5F, 0xD1, 0xD0}, 0, 0, 0x5FDCE0E9, 0xA53831E4, 0, 0, 0, 0, true, 0xE500, O | S, 0, O | Z},
+                {"D HCONR", {0xFE, 0x73, 0xD1, 0xD0}, 0, 0, 0x5FDCE0E9, 0xA53831E4, 0, 0, 0, 0, true, 0xE400, O | S, 0, O | Z},
+                {"D WCONV", {0xFD, 0x60, 0xD1, 0xD0}, 0, 0, 0x5FDCE0E9, 0xA53831E4, 0, 0, 0, 0, true, 0x3831E500, O, 0, O | Z},
+                {"D WCONR", {0xFE, 0x75, 0xD1, 0xD0}, 0, 0, 0x5FDCE0E9, 0xA53831E4, 0, 0, 0, 0, true, 0x3831E400, O, 0, O | Z},
+                {"D HCONV below 32768", {0xFD, 0x5F, 0xD1, 0xD0}, 0, 0, 0x43FFFFFF, 0xFFFFFFFF, 0, 0, 0, 0, true, 0x8000, O | S, 0x7FFF, 0},
+                /* FLOAT-CONR: exponent 0 and other bits set (7.2.5 has it as zero). */
+                {"D FCONR of 1 bit", {0xFE, 0x84, 0xD2, 0xD0}, 0x40400000, 0, 0, 0, 0, 1, 0, 0, false, 0, FU, 0, Z},
+                {"D FCONV of 1 bit", {0xFD, 0x61, 0xD2, 0xD0}, 0x40400000, 0, 0, 0, 0, 1, 0, 0, false, 0, FU, 0, Z},
+                {"F DCONV of 1 bit", {0xFD, 0x5C, 0xD2, 0xD0}, 0x40400000, 0, 0, 0, 0x80000001, 0, 0, 0, false, 0x80000000, FU | S, 0, Z},
+                {"D ADD3 of 1 bit", {0xFC, 0x6B, 0xD1, 0xD2, 0xD0}, 0x40400000, 0, 0, 0, 0, 1, 0, 0, false, 0, FU, 0, Z},
+                {"D SUB3 of 1 bit", {0xFC, 0x70, 0xD1, 0xD2, 0xD0}, 0x40400000, 0, 0, 0, 0, 1, 0, 0, false, 0x80000000, FU | S, 0, Z},
+                {"D TEST of 1 bit", {0x46, 0xD2}, 0x40400000, 0, 0, 0, 0, 1, 0, 0, false, 0x40400000, FU, 0x40400000, Z},
+                {"D2 COMP with 1 bit", {0x3D, 0xD2}, 0x40400000, 0, 0, 0, 0, 1, 0, 0, false, 0x40400000, FU | S, 0x40400000, Z},
+                {"D DIV3 of a small number by 0", {0xFC, 0x7A, 0xD2, 0xD1, 0xD0}, 0x40400000, 0, 0, 0, 1, 0, 0, 0, false, 0x7FFFFFFF, DZ, 0, DZ | Z},
+            };
+            for (unsigned r = 0u; r < sizeof rows / sizeof rows[0]; r++) {
+                build(gen, rows[r].code, sizeof rows[r].code);
+                cpu.A[0] = rows[r].a1;
+                cpu.E[0] = rows[r].e1;
+                cpu.A[1] = rows[r].a2;
+                cpu.E[1] = rows[r].e2;
+                cpu.A[2] = rows[r].a3;
+                cpu.E[2] = rows[r].e3;
+                cpu.I[1] = rows[r].i2;
+                cpu.I[2] = rows[r].i3;
+                step();
+                snprintf(name, sizeof name, "%s: %s", kind(gen), rows[r].what);
+                check(name, (rows[r].in_i1 ? cpu.I[0] : cpu.A[0]) == (nd500 ? rows[r].result500 : rows[r].result5000) &&
+                                (cpu.ST1 & 0x7AE0u) == (nd500 ? rows[r].status500 : rows[r].status5000));
+                done();
+            }
+
+            /* SPEC-REG: OTE1:= and OTE2:= that TEMM refuses. Z and S are those of the register that
+             * stays, C and O are off (6.5.3.1 has the instruction as a NOOP). */
+            static const uint32_t own[3] = {0u, 0x80000000u, 4u};
+            static const uint32_t status[3] = {Z, S, 0u};
+            for (unsigned r = 0u; r < 6u; r++) {
+                const uint8_t code[] = {0xFD, r < 3u ? 0xBB : 0xBC, 0xD1};
+                build(gen, code, sizeof code);
+                cpu.OTE1 = own[r % 3u];
+                cpu.OTE2 = own[r % 3u];
+                cpu.TEMM1 = 0u;
+                cpu.TEMM2 = 0u;
+                cpu.I[1] = 0x40u;
+                cpu.ST1 = C | O;
+                step();
+                snprintf(name, sizeof name, "%s: OTE%u:= refused with %08X in the register", kind(gen), r < 3u ? 1u : 2u,
+                         own[r % 3u]);
+                check(name, (r < 3u ? cpu.OTE1 : cpu.OTE2) == own[r % 3u] &&
+                                (cpu.ST1 & (uint32_t)(Z | C | S | O | TRAP_IOV)) == (status[r % 3u] | (uint32_t)TRAP_IOV));
+                done();
+            }
+        }
+
         /* SOLO inside an open region: switch error (bit 31) in the ND-500, nothing in the ND-5000. */
         {
             static const uint8_t code[] = {0xFE, 0x00};

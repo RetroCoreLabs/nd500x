@@ -11,6 +11,7 @@
 #include "instructions_protos.h"
 #include "machine_protos.h"
 #include "instruction_helpers.h"
+#include "float_exact.h"
 #include <stdio.h>
 
 /**
@@ -40,8 +41,7 @@
  * Flags: Z (zero), S (sign), C (carry)
  *   Z = 1 if operand is zero
  *   S = 1 if operand sign bit is set (no overflow for test against zero)
- *   C = 1 for BY/H/W integer TEST; C = 0 for BI TEST (microcode CS 003243 SC5-256
- *       always borrows -> C=0, Ronny-adjudicated over manual 10.11); float TEST no C
+ *   C = 1 for integer TEST, BI too; float TEST no C
  *
  * Trap conditions: Addressing traps only
  *
@@ -81,6 +81,15 @@ void nd500_instr_Test(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         uint64_t exponent = is_double ? ((value >> 54) & 0x1FF) : ((value >> 22) & 0x1FF);
         bool sign = is_double ? ((value >> 63) & 1) != 0 : ((value >> 31) & 1) != 0;
         cpu->ST1 &= ~(ND500_FLAG_Z | ND500_FLAG_S | ND500_FLAG_C | ND500_FLAG_O);
+        if (cpu->generation == ND500_GENERATION_ND500 &&
+            nd500_fx_has_bits_at_exponent_zero(value, is_double)) {
+            /* The ND-500 tests with its adder too, and there such a number is too small and not
+             * zero: see nd500_fx_adder_add, and the module FLOAT-CONR of Norsk Data's test
+             * program N500-VERIFY. Not as the manual says. */
+            nd500_float_compare_status(cpu, fi->address, sign ? (is_double ? 1ull << 63 : 1ull << 31) : 0u,
+                                       ND500_FX_FU, is_double);
+            return;
+        }
         if (exponent == 0) {
             cpu->ST1 |= ND500_FLAG_Z;
         } else if (sign) {

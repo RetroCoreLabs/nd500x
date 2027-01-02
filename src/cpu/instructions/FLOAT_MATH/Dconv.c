@@ -11,6 +11,7 @@
 #include "instructions_protos.h"
 #include "machine_protos.h"
 #include "instruction_helpers.h"
+#include "float_exact.h"
 #include <stdio.h>
 #include <stdint.h>
 
@@ -101,6 +102,19 @@ void nd500_instr_Dconv(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
         double_result = nd500_single_to_double(float_bits);
+        /* Exponent 0 and other bits set: too small on the ND-500, not zero as in the manual
+         * (7.2.5). The number goes through the adder (000424B) as in D FCONR, which Norsk Data's
+         * test program N500-VERIFY has in the module FLOAT-CONR. */
+        if (cpu->generation == ND500_GENERATION_ND500 &&
+            nd500_fx_has_bits_at_exponent_zero(float_bits, false)) {
+            double_result = (uint64_t)(float_bits & 0x80000000u) << 32;
+            nd500_write_operand_value(cpu, &fi->operands[1], double_result, ND500_DTYPE_DOUBLEWORD);
+            if (nd500_trap_occurred() || cpu->instr_aborted) {
+                return;
+            }
+            nd500_float_status(cpu, fi->address, double_result, ND500_FX_FU, true);
+            return;
+        }
     } else {
         printf("[ERROR] DCONV at PC=0x%08X: Unknown opcode 0x%04X\n",
                fi->address, fi->opcode);

@@ -97,7 +97,7 @@ void nd500_instr_Comp2(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
          * nd500_float_compare_status: C=0 from ST,SAVF (not op1 >= op2), FU and
          * FO cleared on the ND-5000; the ND-500 reports them. */
         unsigned exc = 0;
-        uint64_t r = nd500_fx_sub(a, b, is_double, &exc);
+        uint64_t r = nd500_float_subtract(cpu, a, b, is_double, &exc);
         nd500_float_compare_status(cpu, fi->address, r, exc, is_double);
         return;
     }

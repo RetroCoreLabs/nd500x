@@ -248,14 +248,9 @@ static bool account(Nd500Machine *m, const cJSON *test)
         }
     }
 
-    /* A load that the mask refuses ends as a NOOP (6.5.3.1: "will be terminated (act as a NOOP
-     * instruction)"), and NOOP leaves the data status bits unaffected (15.10): IOV alone is
-     * replaced then. */
-    if ((strcmp(name, "ote1:=") == 0 || strcmp(name, "ote2:=") == 0) && (alone & IOV_BIT) != 0u)
-    {
-        stays = true;
-        replaced = IOV_BIT;
-    }
+    /* A load of OTE1 or OTE2 that the mask refuses replaces the data status bits too, by those
+     * of the register that stays. 6.5.3.1 says otherwise ("act as a NOOP instruction"); both
+     * microprograms and Norsk Data's test program (N500-VERIFY, module SPEC-REG) say this. */
 
     /* A descriptor operand sets or resets DR, whatever the instruction (8.15). */
     for (uint32_t i = 0; i < fi.operand_count; i++)

@@ -123,6 +123,18 @@ void nd500_instr_Ixi(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         }
     }
 
+    /* Too large: the ND-500 stores the largest number, or the most negative one for a negative
+     * number to an odd power (001703B to 001706B). The manual has the least significant part
+     * (6.5.1, O), and so has the ND-5000; this is right after the microprogram and Norsk Data's
+     * test program N500-VERIFY, module FLOAT-FUNC, which has 7F, 7FFF and 7FFFFFFF with O in its
+     * tables for the ND-500/I. */
+    if (overflow && cpu->generation == ND500_GENERATION_ND500) {
+        int64_t largest = (fi->data_type == ND500_DTYPE_BYTE)       ? INT8_MAX
+                          : (fi->data_type == ND500_DTYPE_HALFWORD) ? INT16_MAX
+                                                                    : INT32_MAX;
+        result = (base_val < 0 && (exponent & 1) != 0) ? (-largest - 1) : largest;
+    }
+
     /* Mask result to data type size */
     uint32_t masked_result;
     switch (fi->data_type) {

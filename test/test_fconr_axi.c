@@ -181,9 +181,13 @@ static void test_fconr_rule(void) {
     check_u64(do_fconr(D(0, 257, 0x0000000180000000ULL), &st1), F(0, 257, 2), "tie, L=1, by hand");
     check_u64(do_fconr(D(0, 255, 0x15555555555555ULL), &st1), 0x3FD55555u, "1/3 by hand (G=0: cut)");
     check_u64(do_fconr(D(0, 300, 0x3FFFFF80000000ULL), &st1), F(0, 301, 0), "carry by hand");
-    /* Exponent field 0 is exactly zero, whatever the sign and mantissa (7.2.6). */
-    check_u64(do_fconr(D(1, 0, 0x123456789ABCDULL), &st1), 0, "exponent 0 gives 0");
-    check_true((st1 & ND500_FLAG_Z) != 0, "exponent 0 sets Z");
+    /* Exponent field 0 is exactly zero, whatever the sign and mantissa (7.2.6). That is so on
+     * the ND-5000; the ND-500 has such a number as too small, a zero with the sign and FU
+     * (Norsk Data's test program N500-VERIFY, module FLOAT-CONR; test_generation.c has both). */
+    check_u64(do_fconr(D(1, 0, 0x123456789ABCDULL), &st1), 0x80000000u, "exponent 0 with other bits, ND-500");
+    check_true((st1 & (ND500_FLAG_Z | ND500_FLAG_FU)) == ND500_FLAG_FU, "FU without Z");
+    check_u64(do_fconr(D(1, 0, 0), &st1), 0, "exponent 0 and no other bits gives 0");
+    check_true((st1 & (ND500_FLAG_Z | ND500_FLAG_FU)) == ND500_FLAG_Z, "Z without FU");
 }
 
 static void test_fconr_overflow(void) {

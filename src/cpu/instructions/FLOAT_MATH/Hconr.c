@@ -54,7 +54,7 @@ void nd500_instr_Hconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         }
         /* 15.3 "The result is rounded": a half goes away from zero. */
         bool fits = true;
-        source_value = nd500_real_to_integer(double_bits, true, true, 16, &fits);
+        source_value = nd500_real_to_integer(double_bits, true, true, 16, cpu->generation, &fits);
         overflow = !fits;
     } else {
         /* F HCONR: Float to halfword (rounded, 15.3 and 7.2.7).
@@ -68,7 +68,7 @@ void nd500_instr_Hconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
             return;
         }
         bool fits = true;
-        source_value = nd500_real_to_integer(float_bits, false, true, 16, &fits);
+        source_value = nd500_real_to_integer(float_bits, false, true, 16, cpu->generation, &fits);
         overflow = !fits;
     }
 

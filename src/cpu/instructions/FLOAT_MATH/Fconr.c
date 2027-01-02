@@ -38,6 +38,7 @@ void nd500_instr_Fconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* Determine source type from opcode */
     bool is_double_source = (fi->opcode == 0xFE84);
+    bool too_small = false;   /* exponent 0 and other bits set, on the ND-500 */
     uint32_t float_result = 0;
     unsigned round_exc = 0;   /* ND500_FX_FO when D FCONR rounds up out of the largest single */
 
@@ -59,6 +60,16 @@ void nd500_instr_Fconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
          * 23, so a word whose 24th bit was 1 came out one unit too low or too
          * high (1.0E-3 and 1/3 printed one unit high in the 7th digit). */
         float_result = nd500_fx_d_to_f(double_bits, &round_exc);
+        /* Exponent 0 and other bits set: too small on the ND-500, a zero with the sign, FU and no
+         * Z. The manual calls it zero (7.2.5), but this is right after the microprogram (the adder,
+         * 002767B) and Norsk Data's test program N500-VERIFY, module FLOAT-CONR (status 2000 in
+         * the ND-500 table at DSEG 2DC0, 0020 in the ND-5000 table at 2E08). */
+        too_small = cpu->generation == ND500_GENERATION_ND500 &&
+                    nd500_fx_has_bits_at_exponent_zero(double_bits, true);
+        if (too_small) {
+            float_result = (uint32_t)(double_bits >> 32) & 0x80000000u;
+            round_exc = ND500_FX_FU;
+        }
     } else {
         /* W FCONR: Word to float */
         int32_t word_val = (int32_t)nd500_read_operand_value(cpu, &fi->operands[0], ND500_DTYPE_WORD);
@@ -98,7 +109,7 @@ void nd500_instr_Fconr(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
 
     /* The rounding overflowed (the largest single rounded up): the largest
      * value with the sign and FO, as every other rounding float op (6.5.1). */
-    if (round_exc & ND500_FX_FO) {
+    if ((round_exc & ND500_FX_FO) || too_small) {
         nd500_float_status(cpu, fi->address, float_result, round_exc, false);
     }
 }

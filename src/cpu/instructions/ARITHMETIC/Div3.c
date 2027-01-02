@@ -80,7 +80,7 @@ void nd500_instr_Div3(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (nd500_quotient_refused(cpu, &fi->operands[2], ((b >> (is_double ? 54 : 22)) & 0x1FFu) == 0)) return;
         /* Exact result, rounded by the manual's rule (float_exact.h). */
         unsigned exc = 0;
-        uint64_t r = nd500_fx_div(a, b, is_double, &exc);
+        uint64_t r = nd500_float_divide(cpu, a, b, is_double, &exc);
         if (exc & ND500_FX_DZ) {
             /* The quotient is stored, then DZ is set and trapped (manual 6.5.1, DZ). */
             nd500_write_float_operand(cpu, &fi->operands[2], r, is_double);

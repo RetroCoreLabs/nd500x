@@ -186,12 +186,34 @@ uint64_t nd500_fx_round(bool negative, u128 magnitude, int scale,
     return sign | ((uint64_t)exponent << mb) | (u_low64(q) & (((uint64_t)1 << mb) - 1));
 }
 
-static uint64_t add_signed(uint64_t a, uint64_t b, bool negate_b, bool is_double, unsigned* exc) {
+bool nd500_fx_has_bits_at_exponent_zero(uint64_t bits, bool is_double) {
+    int mb = mantissa_bits(is_double);
+    return ((bits >> mb) & 0x1FF) == 0 && (bits & (((uint64_t)1 << mb) - 1)) != 0;
+}
+
+/* nd500_fx_decode, but the bits of a number with exponent 0 count (see nd500_fx_adder_add). */
+static void decode_for_adder(uint64_t bits, bool is_double, bool* negative,
+                             uint64_t* significand, int* scale) {
+    nd500_fx_decode(bits, is_double, negative, significand, scale);
+    if (nd500_fx_has_bits_at_exponent_zero(bits, is_double)) {
+        int mb = mantissa_bits(is_double);
+        *significand = bits & (((uint64_t)1 << mb) - 1);
+        *scale = -256 - (mb + 1);
+    }
+}
+
+static uint64_t add_signed(uint64_t a, uint64_t b, bool negate_b, bool bits_count, bool is_double,
+                           unsigned* exc) {
     bool na, nb;
     uint64_t sa, sb;
     int xa, xb;
-    nd500_fx_decode(a, is_double, &na, &sa, &xa);
-    nd500_fx_decode(b, is_double, &nb, &sb, &xb);
+    if (bits_count) {
+        decode_for_adder(a, is_double, &na, &sa, &xa);
+        decode_for_adder(b, is_double, &nb, &sb, &xb);
+    } else {
+        nd500_fx_decode(a, is_double, &na, &sa, &xa);
+        nd500_fx_decode(b, is_double, &nb, &sb, &xb);
+    }
     nb = nb != negate_b;
     if (sa == 0) {
         return sb == 0 ? 0 : nd500_fx_round(nb, u_from(sb), xb, false, is_double, exc);
@@ -240,11 +262,19 @@ static uint64_t add_signed(uint64_t a, uint64_t b, bool negate_b, bool is_double
 }
 
 uint64_t nd500_fx_add(uint64_t a, uint64_t b, bool is_double, unsigned* exc) {
-    return add_signed(a, b, false, is_double, exc);
+    return add_signed(a, b, false, false, is_double, exc);
 }
 
 uint64_t nd500_fx_sub(uint64_t a, uint64_t b, bool is_double, unsigned* exc) {
-    return add_signed(a, b, true, is_double, exc);
+    return add_signed(a, b, true, false, is_double, exc);
+}
+
+uint64_t nd500_fx_adder_add(uint64_t a, uint64_t b, bool is_double, unsigned* exc) {
+    return add_signed(a, b, false, true, is_double, exc);
+}
+
+uint64_t nd500_fx_adder_sub(uint64_t a, uint64_t b, bool is_double, unsigned* exc) {
+    return add_signed(a, b, true, true, is_double, exc);
 }
 
 uint64_t nd500_fx_mul(uint64_t a, uint64_t b, bool is_double, unsigned* exc) {

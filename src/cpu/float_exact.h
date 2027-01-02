@@ -64,6 +64,25 @@ static inline nd500_u128 nd500_u128_from_u64(uint64_t v) {
 
 uint64_t nd500_fx_add(uint64_t a, uint64_t b, bool is_double, unsigned* exc);
 uint64_t nd500_fx_sub(uint64_t a, uint64_t b, bool is_double, unsigned* exc);   /* a - b */
+
+/* Add and subtract as the adder of the ND-500 does it with a number that has
+ * exponent 0 and other bits set: the exponent only takes the leading 1 away,
+ * and the other bits count. The sum of 0 and such a number is then too small: a
+ * zero with the sign, and ND500_FX_FU.
+ *
+ * This is not what the manual says (7.2.5: "exactly zero, with no respect to
+ * the sign nor the mantissa"). It is right after the microprogram of the
+ * ND-500, which hands both numbers to the adder in one word (EX,SUM 000050B and
+ * 000052B, EX,DIFF 000054B and 000056B), after the drawing of the adder (5008
+ * sheet 1), and after Norsk Data's test program N500-VERIFY, module FLOAT-CONR:
+ * D FCONR of 0000000000000001 gives status 2000 on the ND-500 and 0020 on the
+ * ND-5000. */
+uint64_t nd500_fx_adder_add(uint64_t a, uint64_t b, bool is_double, unsigned* exc);
+uint64_t nd500_fx_adder_sub(uint64_t a, uint64_t b, bool is_double, unsigned* exc);
+
+/* True for a number with exponent 0 and other bits set; the sign does not count. */
+bool nd500_fx_has_bits_at_exponent_zero(uint64_t bits, bool is_double);
+
 uint64_t nd500_fx_mul(uint64_t a, uint64_t b, bool is_double, unsigned* exc);
 uint64_t nd500_fx_div(uint64_t a, uint64_t b, bool is_double, unsigned* exc);   /* a / b */
 

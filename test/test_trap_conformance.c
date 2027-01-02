@@ -323,8 +323,9 @@ static const TrapCase CASES[] = {
 
   { "D WCONV: 1e18 out of word range -> O", s_wconv_double_clamp, nd500_instr_Wconv,
     ND500_FLAG_O, TRAP_O | TRAP_IVO | TRAP_IOV,
-    /* 10**18 = 0DE0B6B3A7640000H; 15.2 "by truncation of the most significant bits" */
-    TRAP_O, 2, 0xA7640000u,
+    /* 10**18 = 0DE0B6B3A7640000H; 15.2 "by truncation of the most significant bits". The ND-500
+     * adds 1 to the last bit of the double first (002750B), and that bit is worth 32 here. */
+    TRAP_O, 2, 0xA7640020u,
     "ND-05.009.4 15.2; RetroCore's Wconv.cs raises it too", 0, NULL },
 
   { "AXI F: 0 ** -1 -> IOV", s_axi_zero_negative_power, nd500_instr_Axi,
