@@ -4,7 +4,7 @@ The tests, the source folders, how a release is made, and how to send a change. 
 
 ## Tests
 
-The emulator includes an instruction validation suite: `test_conformance` has **119,914 cases**, and ctest has more than 100 test programs. GitHub runs all of it for every
+The emulator includes an instruction validation suite: `test_conformance` has **119,946 cases**, and ctest has more than 100 test programs. GitHub runs all of it for every
 change, built with every warning as an error.
 
 ### Running Tests
@@ -139,7 +139,7 @@ nd500x/
 ├── external/               # External dependencies (git submodules)
 │   ├── libdap/             # Debug Adapter Protocol library (optional)
 │   └── ndmonlib/           # The monitor calls of SINTRAN III
-├── test/                   # Test suite (119,914 instruction validation tests)
+├── test/                   # Test suite (119,946 instruction validation tests)
 │   ├── nd500-conformance.json    # Master test file with all test cases
 │   └── test_conformance.c  # Test runner with negative test support
 ├── build/                  # Build output (created by CMake, not in git)

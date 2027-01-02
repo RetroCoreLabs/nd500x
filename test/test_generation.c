@@ -360,7 +360,7 @@ int main(void)
          * The comment over each group names the module of the test program. Same values as
          * TestND500_NorskDataTestProgram.cs in RetroCore. */
         {
-            enum { Z = 0x20, C = 0x40, S = 0x80, O = 0x200, DZ = 0x1000, FU = 0x2000 };
+            enum { Z = 0x20, C = 0x40, S = 0x80, O = 0x200, DZ = 0x1000, FU = 0x2000, FO = 0x4000 };
             static const struct {
                 const char *what;
                 uint8_t code[5];
@@ -390,7 +390,16 @@ int main(void)
                 {"F DCONV of 1 bit", {0xFD, 0x5C, 0xD2, 0xD0}, 0x40400000, 0, 0, 0, 0x80000001, 0, 0, 0, false, 0x80000000, FU | S, 0, Z},
                 {"D ADD3 of 1 bit", {0xFC, 0x6B, 0xD1, 0xD2, 0xD0}, 0x40400000, 0, 0, 0, 0, 1, 0, 0, false, 0, FU, 0, Z},
                 {"D SUB3 of 1 bit", {0xFC, 0x70, 0xD1, 0xD2, 0xD0}, 0x40400000, 0, 0, 0, 0, 1, 0, 0, false, 0x80000000, FU | S, 0, Z},
-                {"D TEST of 1 bit", {0x46, 0xD2}, 0x40400000, 0, 0, 0, 0, 1, 0, 0, false, 0x40400000, FU, 0x40400000, Z},
+                /* From a register it goes through the adder first (000037B) and is 0 in the test. */
+                {"D TEST of 1 bit in a register", {0x46, 0xD2}, 0x40400000, 0, 0, 0, 0, 1, 0, 0, false, 0x40400000, Z, 0x40400000, Z},
+                /* The sign bit of a zero y counts: -pi (ND-500 006135B, 007022B; ND-5000 024750B, 025062B). */
+                {"F ATAN2 of -0 and -1", {0xFF, 0x70, 0xD0, 0xD1}, 0x80000000, 0, 0xC0400000, 0, 0, 0, 0, 0, false, 0xC0A487ED, S, 0xC0A487ED, S},
+                {"D ATAN2 of -0 and -1", {0xFF, 0x9C, 0xD0, 0xD1}, 0x80000000, 0, 0xC0400000, 0, 0, 0, 0, 0, false, 0xC0A487ED, S, 0xC0A487ED, S},
+                /* REM, the quotient goes to A1. 0 by 0 and a too large quotient: 10.33 and 6.5.1 have 0 and FO.
+                 * ND-500 002073B, 002074B, 002101B, D 002113B; ND-5000 023216B, 025533B, D 023540B. */
+                {"F2 REM of 0 and 0", {0xFE, 0x59, 0xD1, 0xD2, 0xD0}, 0x40400000, 0, 0, 0, 0, 0, 0, 0, false, 0x7FFFFFFF, DZ | Z, 0, DZ | Z},
+                {"D2 REM of 0 and 0", {0xFE, 0x5D, 0xD1, 0xD2, 0xD0}, 0x40400000, 0, 0, 0, 0, 0, 0, 0, false, 0x7FFFFFFF, DZ | Z, 0, DZ | Z},
+                {"F2 REM, quotient too large", {0xFE, 0x59, 0xD1, 0xD2, 0xD0}, 0x40400000, 0, 0x7FFFFFFF, 0, 0x00400000, 0, 0, 0, false, 0x7FFFFFFF, 0, 0x7FFFFFFF, FO | Z},
                 {"D2 COMP with 1 bit", {0x3D, 0xD2}, 0x40400000, 0, 0, 0, 0, 1, 0, 0, false, 0x40400000, FU | S, 0x40400000, Z},
                 {"D DIV3 of a small number by 0", {0xFC, 0x7A, 0xD2, 0xD1, 0xD0}, 0x40400000, 0, 0, 0, 1, 0, 0, 0, false, 0x7FFFFFFF, DZ, 0, DZ | Z},
             };
@@ -408,6 +417,18 @@ int main(void)
                 snprintf(name, sizeof name, "%s: %s", kind(gen), rows[r].what);
                 check(name, (rows[r].in_i1 ? cpu.I[0] : cpu.A[0]) == (nd500 ? rows[r].result500 : rows[r].result5000) &&
                                 (cpu.ST1 & 0x7AE0u) == (nd500 ? rows[r].status500 : rows[r].status5000));
+                done();
+            }
+
+            /* FLOAT-CONR has its numbers in memory, where D TEST sees them as they are (000036B). */
+            {
+                static const uint8_t code[] = {0x46, 0xC4, 0x00, 0x00, 0x20, 0x00};
+                build(gen, code, sizeof code);
+                nd500_bus_write32(&m, 0x2000u, 0u);
+                nd500_bus_write32(&m, 0x2004u, 1u);
+                step();
+                snprintf(name, sizeof name, "%s: D TEST of 1 bit in memory", kind(gen));
+                check(name, (cpu.ST1 & 0x7AE0u) == (nd500 ? (uint32_t)FU : (uint32_t)Z));
                 done();
             }
 

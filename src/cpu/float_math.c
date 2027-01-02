@@ -417,9 +417,9 @@ static void fx_atan_unit(Cx* c, Fx r, Fx z) {
 /* atan2(y, x) of two fixed-point values, the angle of the point (x, y) in
  * -pi..pi: the ratio of the smaller to the larger magnitude, atan of it,
  * then the octant. */
-static void fx_atan2(Cx* c, Fx r, Fx y, Fx x) {
+static void fx_atan2(Cx* c, Fx r, Fx y, Fx x, bool y_sign_bit) {
     Fx ay = fx_new(c), ax = fx_new(c), t = fx_new(c), pi = fx_new(c), pi2 = fx_new(c);
-    bool yneg = nd500_bi_sign(y.v) < 0, xneg = nd500_bi_sign(x.v) < 0;
+    bool yneg = nd500_bi_sign(y.v) < 0 || y_sign_bit, xneg = nd500_bi_sign(x.v) < 0;
     nd500_bi_abs(&c->ar, ay.v, y.v);
     nd500_bi_copy(&c->ar, ay.e, y.e);
     nd500_bi_abs(&c->ar, ax.v, x.v);
@@ -498,6 +498,7 @@ typedef struct {
     int which;           /* sin 0, cos 1, tan 2; acos 1 / asin 0; log base */
     bool d;
     bool neg, neg2;
+    bool y_sign_bit;   /* atan2: the sign bit of y, on for a minus zero too */
     uint64_t sig, sig2;
     int scale, scale2;
     int64_t e2;          /* ALOG: x = m * 2**e2 */
@@ -595,9 +596,9 @@ static uint64_t attempt_asin_acos(Cx* c, Args* a) {
     fx_exact_bi(c, om, num, -s2);
     fx_sqrt(c, root, om);
     if (a->which == 1) {
-        fx_atan2(c, v, root, xf);
+        fx_atan2(c, v, root, xf, false);
     } else {
-        fx_atan2(c, v, xf, root);
+        fx_atan2(c, v, xf, root, false);
     }
     unsigned e = 0;
     return resolve(c, v, 0, a->d, &e);
@@ -669,7 +670,11 @@ static uint64_t attempt_atan2(Cx* c, Args* a) {
         Fx yf = fx_new(c), xf = fx_new(c);
         fx_exact(c, yf, a->neg, a->sig, a->scale);
         fx_exact(c, xf, a->neg2, a->sig2, a->scale2);
-        fx_atan2(c, v, yf, xf);
+        /* Both machines give the angle the sign bit of y, also when y is a zero with that bit
+         * on: -pi for a negative x (ND-500 006135B and 007022B; ND-5000 024750B with the
+         * angles 025037B to 025045B, D 025062B). By 7.2.5 a zero has no sign, so the manual
+         * would give +pi. */
+        fx_atan2(c, v, yf, xf, a->y_sign_bit);
     }
     unsigned e = 0;
     return resolve(c, v, 0, a->d, &e);
@@ -680,6 +685,7 @@ static uint64_t atan2_fd(uint64_t y, uint64_t x, bool d, unsigned* exc) {
     a.d = d;
     nd500_fx_decode(y, d, &a.neg, &a.sig, &a.scale);
     nd500_fx_decode(x, d, &a.neg2, &a.sig2, &a.scale2);
+    a.y_sign_bit = ((y >> (d ? 63 : 31)) & 1) != 0;
     if (a.sig == 0 && a.sig2 == 0) {       /* both zero: invalid operation, as the earlier code did */
         *exc |= ND500_FX_IVO;
         return 0;

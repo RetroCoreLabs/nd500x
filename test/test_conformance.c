@@ -1007,13 +1007,16 @@ static int run_single_test(Nd500Machine* m, cJSON* test, int test_num, int total
                 { 1u << 26, "IllegalIndex"        },  /* IX: ignorable (manual 6.5.3) */
             };
             uint32_t new_flags = cpu->ST1 & ~initial_st1;
+            /* One instruction can set several bits. All of them are compared; the name is that of
+             * the expected bit when it is among them. */
             for (size_t t = 0; t < sizeof ignorable / sizeof ignorable[0]; t++) {
                 if (!(new_flags & ignorable[t].bit)) continue;
+                if (!trap_occurred || strcmp(ignorable[t].name, expected_trap) == 0) {
+                    strncpy(actual_trap_type, ignorable[t].name, sizeof(actual_trap_type) - 1);
+                }
                 trap_occurred = 1;
-                strncpy(actual_trap_type, ignorable[t].name, sizeof(actual_trap_type) - 1);
-                actual_trap_bits = (uint64_t)ignorable[t].bit;
+                actual_trap_bits |= (uint64_t)ignorable[t].bit;
                 trap_pc = cpu->PC;
-                break;
             }
             if (trap_occurred) break;
         }

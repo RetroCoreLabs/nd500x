@@ -64,7 +64,20 @@ bool nd500_dec_load_desc(Nd500Cpu* cpu, uint32_t pc, uint32_t desc_addr, Nd500De
     out->fw = (uint8_t)(w0 & 0x1F);
     out->address = w1;
     if (out->fw == 0) {
+        /* Not in the manual: BCD overflow (bit 15) and K come on with it. The ND-500 sets bit 15
+         * (007446B), then goes to the descriptor range trap when that one is enabled (007451B) and
+         * sets K only when it is not (007454B); a BCD overflow trap that is enabled comes after
+         * that (000266B). The ND-5000 sets the three at once (017625B). */
+        cpu->ST1 |= (uint32_t)TRAP_BO | ND500_FLAG_K;
+        if (cpu->generation == ND500_GENERATION_ND500) {
+            cpu->ST1 &= ~(uint32_t)ND500_FLAG_K;
+        }
         trap_descriptor_range(cpu, pc);
+        if (dec_faulted(cpu)) {
+            return false;
+        }
+        cpu->ST1 |= ND500_FLAG_K;
+        trap_bcd_overflow(cpu, pc);
         return false;
     }
     return true;
@@ -378,6 +391,15 @@ bool nd500_dec_store_packed(Nd500Cpu* cpu, const Nd500DecDesc* dest, const Nd500
     uint8_t nib[32];
     memset(nib, 0, sizeof(nib));
     nib[total - 1] = sign;
+    if (total > dest->fw) {
+        /* With an odd width the left half of the first byte is not in the field. Both machines
+         * read the byte and keep that half (ND-500 007427B to 007432B, ND-5000 020523B to
+         * 020525B). "the leftmost nibble is not significant" is all the manual says. */
+        nib[0] = (uint8_t)((dec_read_byte(cpu, dest, 0) >> 4) & 0x0F);
+        if (dec_faulted(cpu)) {
+            return false;
+        }
+    }
     for (int i = 0; i < cap; i++) {
         nib[total - 2 - (uint32_t)i] = s.digit[i];
     }

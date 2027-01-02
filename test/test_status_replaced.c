@@ -68,6 +68,13 @@ static const char *const s_string[] = {
     "sskip", "sscan", "sspan", "smatch", "schpar",
 };
 
+/* The decimal instructions reset DR too: K,1IFZ in the first word of each (ND-500 001022B to
+ * 001040B). The manual has it for the width zero only, as a trap condition. */
+static const char *const s_decimal[] = {
+    "padd",  "paddr",  "psub",   "psubr",   "pmpy",   "pmpyr",  "pcomp", "pshift",
+    "pshiftr", "ppack", "ppackr", "pupack", "pupackr", "pwconv", "wpconv",
+};
+
 /* Not looked at: they load the whole status word, or the manual says nothing. */
 static const char *const s_left_out[] = {
     "st1:=", "lcntxt", "lregbl", "rett", "entt", "ps:=", "scntxt", "sregbl", "rext", "wext",
@@ -238,7 +245,7 @@ static bool account(Nd500Machine *m, const cJSON *test)
         {
             replaced |= IOV_BIT;
         }
-        if (IN_LIST(name, s_string))
+        if (IN_LIST(name, s_string) || IN_LIST(name, s_decimal))
         {
             replaced |= DR_BIT;
         }

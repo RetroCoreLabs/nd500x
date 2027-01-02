@@ -82,7 +82,7 @@ static const ReplacedStatus s_replaced[] = {
     /* Comparison. */
     {nd500_instr_Comp, DATA_BITS},             {nd500_instr_Comp2, DATA_BITS},
     {nd500_instr_Test, DATA_BITS},             {nd500_instr_Set1, DATA_BITS},
-    {nd500_instr_Tset, DATA_BITS},             {nd500_instr_Pcomp, DATA_BITS},
+    {nd500_instr_Tset, DATA_BITS},             {nd500_instr_Pcomp, DATA_BITS | DR_BIT},
     /* Chapter 10, arithmetic, logic and shifts. */
     {nd500_instr_Abs, DATA_BITS},              {nd500_instr_Neg, DATA_BITS},
     {nd500_instr_Add, DATA_BITS},              {nd500_instr_Subtract, DATA_BITS},
@@ -144,13 +144,15 @@ static const ReplacedStatus s_replaced[] = {
     {nd500_instr_Bladdr, DATA_BITS},           {nd500_instr_Lind, DATA_BITS},
     {nd500_instr_Cind, DATA_BITS},             {nd500_instr_Plccn, DATA_BITS},
     {nd500_instr_Clread, DATA_BITS},
-    {nd500_instr_Padd, DATA_BITS},             {nd500_instr_Paddr, DATA_BITS},
-    {nd500_instr_Psub, DATA_BITS},             {nd500_instr_Psubr, DATA_BITS},
-    {nd500_instr_Pmpy, DATA_BITS},             {nd500_instr_Pmpyr, DATA_BITS},
-    {nd500_instr_Pshift, DATA_BITS},           {nd500_instr_Pshiftr, DATA_BITS},
-    {nd500_instr_Ppack, DATA_BITS},            {nd500_instr_Ppackr, DATA_BITS},
-    {nd500_instr_Pupack, DATA_BITS},           {nd500_instr_Pupackr, DATA_BITS},
-    {nd500_instr_Pwconv, DATA_BITS},           {nd500_instr_Wpconv, DATA_BITS},
+    /* The first word of every decimal instruction has K,1IFZ, which resets DR: 001022B to 001040B
+     * on the ND-500, 002044B to 002100B on the ND-5000. PCOMP is above. */
+    {nd500_instr_Padd, DATA_BITS | DR_BIT},             {nd500_instr_Paddr, DATA_BITS | DR_BIT},
+    {nd500_instr_Psub, DATA_BITS | DR_BIT},             {nd500_instr_Psubr, DATA_BITS | DR_BIT},
+    {nd500_instr_Pmpy, DATA_BITS | DR_BIT},             {nd500_instr_Pmpyr, DATA_BITS | DR_BIT},
+    {nd500_instr_Pshift, DATA_BITS | DR_BIT},           {nd500_instr_Pshiftr, DATA_BITS | DR_BIT},
+    {nd500_instr_Ppack, DATA_BITS | DR_BIT},            {nd500_instr_Ppackr, DATA_BITS | DR_BIT},
+    {nd500_instr_Pupack, DATA_BITS | DR_BIT},           {nd500_instr_Pupackr, DATA_BITS | DR_BIT},
+    {nd500_instr_Pwconv, DATA_BITS | DR_BIT},           {nd500_instr_Wpconv, DATA_BITS | DR_BIT},
     /* Chapter 16, reads of the machine's own state. */
     {nd500_instr_Rdus, DATA_BITS},             {nd500_instr_Wdus, DATA_BITS},
     {nd500_instr_Rwip, DATA_BITS},             {nd500_instr_Rpgu, DATA_BITS},

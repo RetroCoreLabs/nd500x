@@ -140,6 +140,39 @@ int main(void)
             check(machine, name, "the second trapping P", nd500_bus_read32(&m, SAVED_TRAPPING_P), CODE_ADDR + 2u);
             nd500_machine_free(&m);
         }
+
+        /* A decimal field of width zero (PCOMP): DR, BO and K, and which trap comes with what on.
+         * The manual has the descriptor range trap only. ND-500: 007446B to 007454B and 000266B,
+         * the DR trap comes before K is set and the BO trap at the end. ND-5000: 017625B sets the
+         * three bits at once. The trap routine takes the bit of the trap itself out of the saved
+         * status (ND-500 011365B). */
+        {
+            static const uint8_t code[] = {0xFE, 0xB3, 0xC4, 0x00, 0x00, 0x20, 0x00, 0xC4, 0x00, 0x00, 0x20, 0x08};
+            static const struct {
+                uint32_t enabled, trap, status[2];
+            } rows[] = {
+                {0u, 0u, {0x02008100u, 0x02008100u}},
+                {1u << 25, 25u, {0x00008000u, 0x00008100u}},
+                {1u << 15, 15u, {0x02000100u, 0x02000100u}},
+            };
+            /* The ND-5000 with the BCD overflow trap alone: the words after 017625B are not read. */
+            const uint32_t count = g == 0 ? 3u : 2u;
+            for (uint32_t r = 0u; r < count; r++) {
+                const char *name = "PCOMP with width zero";
+                build(gen, code, sizeof code);
+                cpu.OTE1 = rows[r].enabled;
+                nd500_cpu_step(&cpu);
+                if (rows[r].trap == 0u) {
+                    check(machine, name, "the next instruction", cpu.PC, CODE_ADDR + sizeof code);
+                    check(machine, name, "the status", cpu.ST1, rows[r].status[g]);
+                } else {
+                    check(machine, name, "the handler", cpu.PC, HANDLER_OF(rows[r].trap));
+                    nd500_cpu_step(&cpu);
+                    check(machine, name, "the saved status", nd500_bus_read32(&m, SAVED_STATUS), rows[r].status[g]);
+                }
+                nd500_machine_free(&m);
+            }
+        }
     }
     printf("%d passed, %d failed\n", tests_passed, tests_failed);
     return tests_failed == 0 ? 0 : 1;

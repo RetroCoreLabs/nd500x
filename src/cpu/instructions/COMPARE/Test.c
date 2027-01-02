@@ -81,7 +81,12 @@ void nd500_instr_Test(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         uint64_t exponent = is_double ? ((value >> 54) & 0x1FF) : ((value >> 22) & 0x1FF);
         bool sign = is_double ? ((value >> 63) & 1) != 0 : ((value >> 31) & 1) != 0;
         cpu->ST1 &= ~(ND500_FLAG_Z | ND500_FLAG_S | ND500_FLAG_C | ND500_FLAG_O);
-        if (cpu->generation == ND500_GENERATION_ND500 &&
+        /* A D value from a register goes through the adder once before the test, plus zero
+         * (000037B, D,AM#20), and that word saves no status. The too small number comes out as
+         * zero, so the test that follows (001141B) sees a zero: Z, and no FU. A D value from memory
+         * (000036B, 001140B) and every F value (000035B, 001137B) reach the test as they are. */
+        bool made_zero_on_the_way = is_double && fi->operands[0].mode == ND500_ADDR_REGISTER;
+        if (cpu->generation == ND500_GENERATION_ND500 && !made_zero_on_the_way &&
             nd500_fx_has_bits_at_exponent_zero(value, is_double)) {
             /* The ND-500 tests with its adder too, and there such a number is too small and not
              * zero: see nd500_fx_adder_add, and the module FLOAT-CONR of Norsk Data's test

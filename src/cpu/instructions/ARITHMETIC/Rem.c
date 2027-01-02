@@ -118,8 +118,12 @@ void nd500_instr_Rem(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
          * say what the register gets. The microprogram of the ND-500 puts zero in
          * it and saves the status of that zero, so Z is set and S is not
          * (F: 002071B and 002072B, D: 002110B to 002112B), and then adds DZ
-         * (005221B). Where the two differ the manual is followed: the
-         * microprogram also stores the largest value for zero divided by zero.
+         * (005221B).
+         * Zero divided by zero: the ND-500 stores the largest value there too,
+         * with the sign bit of the dividend. That is not what the manual says,
+         * but it is what the microprogram does: its test for a zero divisor
+         * comes first and nothing looks at the dividend (F: 002073B and 002074B,
+         * D: 002113B). The ND-5000 does as the manual says (023216B, 023540B).
          * Same as RetroCore Rem.cs. */
         bool x_zero = ((x >> mb) & 0x1FF) == 0;
         bool x_negative = ((x >> (is_double ? 63 : 31)) & 1) != 0;
@@ -127,7 +131,8 @@ void nd500_instr_Rem(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
         if (x_negative) {
             largest |= is_double ? 0x8000000000000000ull : 0x80000000ull;
         }
-        nd500_write_operand_value(cpu, &fi->operands[2], x_zero ? 0 : largest, fi->data_type);
+        nd500_write_operand_value(cpu, &fi->operands[2],
+                                  x_zero && cpu->generation != ND500_GENERATION_ND500 ? 0 : largest, fi->data_type);
         if (nd500_trap_occurred() || cpu->instr_aborted) {
             return;
         }
@@ -163,6 +168,19 @@ void nd500_instr_Rem(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     // Convert results back to ND-500 format and store:
     // integer part of quotient -> <q> operand, remainder -> register n
     uint64_t rem_bits = remainder;
+
+    // The ND-500 saves the status of the subtraction and of nothing else (F: 002101B,
+    // D: 002124B, ST,SAVA with EX,DIFF): a quotient that was too large or too small
+    // leaves no FO or FU. The manual has both in its list (10.33), so the two differ.
+    // The ND-5000 looks at the status of the division: after FO the remainder is zero
+    // and FO stays on (025533B to 025535B, D 025557B to 025561B).
+    unsigned status_exc = div_exc | mul_exc | sub_exc;
+    if (cpu->generation == ND500_GENERATION_ND500) {
+        status_exc = sub_exc;
+    } else if ((div_exc & ND500_FX_FO) != 0) {
+        rem_bits = 0;
+        status_exc = div_exc;
+    }
     if (is_double) {
         nd500_write_operand_value(cpu, &fi->operands[2], q, fi->data_type);
         nd500_write_double_register(cpu, reg_num, rem_bits);
@@ -172,7 +190,7 @@ void nd500_instr_Rem(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     }
 
     // Data status bits: remainder = 0 -> Z, remainder sign -> S, and FO or FU
-    // of any of the three steps with its trap (10.33: "floating underflow -> FU",
+    // of the steps chosen above with its trap (10.33: "floating underflow -> FU",
     // "floating overflow -> FO").
-    nd500_float_status(cpu, fi->address, rem_bits, div_exc | mul_exc | sub_exc, is_double);
+    nd500_float_status(cpu, fi->address, rem_bits, status_exc, is_double);
 }
