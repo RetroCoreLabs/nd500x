@@ -20,6 +20,8 @@
  * deref a wild pointer (a real SIGSEGV in ENTT). That whole class of bug is
  * gone: this file reads a struct field now, not the environment. */
 
+#define PROGRAM_COPY_SIZE 40u   /* bytes: ten words */
+
 /**
  * ENTT instruction - CALL class
  *
@@ -293,6 +295,10 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* The local data field follows immediately after the vector table */
     uint32_t trap_frame_base = cpu->THA + 256;
 
+    /* The domain whose program is copied into the frame, and where the copy begins. */
+    const uint32_t trapped_domain = cpu->trap_cross_domain ? cpu->trap_saved_CED : cpu->CED;
+    const uint32_t program_copy = cpu->trap_saved_PC & ~3u;
+
     /* EVERY FRAME PAGE FIRST, BEFORE ANY REGISTER IS TOUCHED - AND THE FAULT
      * NAMES THE ORIGINAL TRAPPING INSTRUCTION, NOT THIS ENTT.
      *
@@ -362,6 +368,26 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
                  * disagreed. Nothing was raised, so carry on with the frame. */
                 cpu->PC = entry_pc;
             }
+        }
+
+        /* The ND-500 fetches the ten words of the program that go into the frame like any other, so
+         * a missing page or the end of the segment is a fault (011665B-011673B, run on the
+         * microprogram). The ND-5000 reads them through its instruction memory (013315B) and gives
+         * no fault: NDIX takes the page fault of an instruction in a handler, and the first of the
+         * ten words is then in the missing page. */
+        const uint32_t checked = cpu->generation == ND500_GENERATION_ND500 ? PROGRAM_COPY_SIZE : 0u;
+        for (uint32_t off = 0; off < checked; off += 4u) {
+            if (nd500_mmu_peek_space(cpu, program_copy + off, (uint8_t)trapped_domain, 1) != 0xFFFFFFFFu) continue;
+            const uint32_t entry_pc = cpu->PC;
+            const uint32_t handling_domain = cpu->CED;
+            cpu->PC = fault_pc;
+            cpu->CED = trapped_domain;
+            (void)nd500_mmu_translate(cpu, program_copy + off, 0 /* read */, 1 /* program */);
+            cpu->CED = handling_domain;
+            if (nd500_trap_occurred() || cpu->instr_aborted) {
+                return;
+            }
+            cpu->PC = entry_pc;
         }
     }
 
@@ -504,8 +530,9 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     nd500_write_memory_32(cpu, trap_frame_base + 104, cpu->LL);
     nd500_write_memory_32(cpu, trap_frame_base + 108, cpu->HL);
 
-    /* arg24 (B+112): THA */
-    nd500_write_memory_32(cpu, trap_frame_base + 112, cpu->THA);
+    /* arg24 (B+112): THA of the program that trapped, not that of the mother (ND-5000 013063B, before
+     * the change of domain) */
+    nd500_write_memory_32(cpu, trap_frame_base + 112, nd500_trap_table_of_domain(cpu, trapped_domain));
 
     /* arg25-26 (B+116..B+120): CED, CAD.
      * For a cross-domain (mother-domain) trap, raise_trap already switched the
@@ -557,17 +584,16 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Step 9 (clear the causing trap bit) is done above, before ST1/ST2 are
      * stored in the register block. */
 
-    /* ========================================================================
-     * Step 4: Copy 10 words of program memory for diagnostics (arg41-50)
-     * Note: This is diagnostic data only. We skip it for now because:
-     * - The MMU translate for program memory may trigger page faults
-     * - Since we're inside a trap handler (OTE=0), page faults would be fatal
-     * - The SINTRAN trap handler doesn't appear to use this data
-     * TODO: Implement safe read that doesn't raise traps on page fault
-     * ======================================================================== */
-    /* Skip program memory copy for now - just zero the area */
-    for (int i = 0; i < 10; i++) {
-        nd500_write_memory_32(cpu, trap_frame_base + 180 + i * 4, 0);
+    /* Step 4: arg41-50 are a copy of ten words of the program, from the word with the trapping P on
+     * (ND-500 011665B-011673B; ND-5000 013306B-013323B). A word that is not there is 0; what the
+     * ND-5000 writes for it is not known. */
+    for (uint32_t i = 0; i < PROGRAM_COPY_SIZE; i += 4u) {
+        uint32_t word = 0;
+        for (uint32_t j = 0; j < 4u; j++) {
+            const uint32_t at = nd500_mmu_peek_space(cpu, program_copy + i + j, (uint8_t)trapped_domain, 1);
+            word = (word << 8) | (at == 0xFFFFFFFFu ? 0u : nd500_bus_read8(cpu->machine, at));
+        }
+        nd500_write_memory_32(cpu, trap_frame_base + 180u + i, word);
     }
 
     /* NOW THE REGISTERS, AND NOT BEFORE. The reference's order exactly:
@@ -595,6 +621,7 @@ void nd500_instr_Entt(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     /* Only the ND-5000 keeps PSD there (013143B), so the SOLO region is open again after RETT. */
     if (cpu->generation == ND500_GENERATION_ND500) cpu->ST1 &= ~ND500_FLAG_PSD;
     nd500_keep_trapped_status(cpu);
+    nd500_note_trapped_domain(cpu, entt_ced, entt_cad);   /* for RETT */
 
     /* The handler runs without the process switch bits: DT, DE and PSD are off in it (ND-500 011700B, 011736B; ND-5000 014134B, 014135B). */
     cpu->ST1 &= ~((uint32_t)(TRAP_DT | TRAP_DE) | ND500_FLAG_PSD);

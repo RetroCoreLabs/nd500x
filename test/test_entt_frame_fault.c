@@ -17,6 +17,8 @@
  * RetroCore's Entt.cs writes the frame with ordinary WriteMemory calls, so its
  * fault always comes out of the MMU walk. ENTT here now takes the fault through
  * nd500_mmu_translate as a data write, and this test pins the record it leaves.
+ *
+ * The last part is about the ten words of the program that ENTT copies into the frame.
  */
 
 #include <stdio.h>
@@ -39,6 +41,7 @@ static int tests_failed = 0;
 #define PSTP_AT        0x30000u
 #define DITBASE_AT     0x38000u
 #define DATA_SEGMENT   4           /* logical segment holding THA and the frame */
+#define PROGRAM_SEGMENT 5u         /* a program segment on the same page */
 #define FRAME_PSN      9u          /* its physical segment */
 #define FRAME_PFN      0x50u       /* the ONE resident page, PS_AZI direct */
 #define STALE_PSN      11u         /* what the previous fault left behind */
@@ -177,6 +180,32 @@ int main(void)
           "the fault address is the first frame word in the absent page");
     CHECK(cpu.B == B_BEFORE, "B is untouched, so the retry sees the pre-trap frame");
     CHECK(cpu.PC == TRAPPING_PC, "P names the original trapping instruction");
+
+    /* --- The ten words of the program that go into the frame: the fourth is in a page that does
+     * not translate. The ND-500 gives the page fault of a fetch. The ND-5000 gives none, or a
+     * program entered at a missing page would never reach its page fault handler. --- */
+    nd500_bus_write8(&m, DITBASE_AT + PROGRAM_SEGMENT * 2u, 0);
+    nd500_bus_write8(&m, DITBASE_AT + PROGRAM_SEGMENT * 2u + 1u, (uint8_t)FRAME_PSN);
+    nd500_mmu_enable(&cpu);           /* forgets what was translated before */
+    const uint32_t near_end = ((uint32_t)PROGRAM_SEGMENT << SGSHIFT) | 0x7F4u;
+    nd500_bus_write32(&m, (FRAME_PFN << PGSHIFT) | 0x7F4u, 0x12345678u);
+    for (int kind = 0; kind < 2; kind++) {
+        cpu.generation = kind == 0 ? ND500_GENERATION_ND500 : ND500_GENERATION_ND5000;
+        arm_entt(&m, &cpu, THA_INSIDE);
+        cpu.trap_saved_PC = near_end + 1u;
+        nd500_instr_Entt(&cpu, &entt);
+        printf("  %s, program page missing: trap=%d is_write=%d fault_addr=0x%08X B=0x%08X\n", kind == 0 ? "ND-500" : "ND-5000",
+               nd500_trap_occurred(), cpu.trap_saved_is_write, cpu.trap_saved_fault_addr, cpu.B);
+        if (kind == 0) {
+            CHECK(nd500_trap_occurred(), "ND-500: a missing program page is a fault");
+            CHECK(cpu.trap_saved_fault_addr == near_end + 12u, "the fault address is the first word in the missing page");
+            CHECK(cpu.trap_saved_is_write == 0, "the record says READ");
+            CHECK(cpu.B == B_BEFORE, "B is untouched");
+        } else {
+            CHECK(!nd500_trap_occurred() && cpu.B == THA_INSIDE + 256u, "ND-5000: no fault, the frame is made");
+            CHECK(nd500_bus_read32(&m, (FRAME_PFN << PGSHIFT) | (0x500u + 180u)) == 0x12345678u, "a word that is there is copied");
+        }
+    }
 
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
     nd500_machine_free(&m);

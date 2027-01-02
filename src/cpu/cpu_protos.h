@@ -842,6 +842,12 @@ void nd500_dit_write_tha(Nd500Cpu* cpu, uint32_t domain, uint32_t value);
 /* THA belongs to the domain: after a change of CED the live one is made that of the domain now
  * executing. Nothing is done without a domain information table. */
 void nd500_load_domain_tha(Nd500Cpu* cpu);
+/** THA of a domain: the register for the executing one, else the domain information table. */
+uint32_t nd500_trap_table_of_domain(Nd500Cpu* cpu, uint32_t domain);
+/** Notes the domain that trapped in the table of the executing domain, which handles the trap. */
+void nd500_note_trapped_domain(Nd500Cpu* cpu, uint32_t trapped, uint32_t alternative);
+/** Goes back from the domain that handled a trap to the one that trapped, with this THA. */
+void nd500_return_to_trapped_domain(Nd500Cpu* cpu, uint32_t tha);
 /* ND-5000: takes TEMM1 and TEMM2 from the domain information table, where there is one. */
 void nd500_take_trap_enable_mask(Nd500Cpu* cpu);
 /* Apply a domain's PiA (privilege) to live ST1; privilege follows CED across

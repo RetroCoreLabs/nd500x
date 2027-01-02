@@ -6,6 +6,8 @@
  *    the frame. Bits 5-17 and 19-29 come from the frame, the others and ST2 from the copy.
  *  - A trap bit that the handler sets in the frame is on after the return.
  *  - RETT does not ask whether a handler is active.
+ *  - RETT loads THA from the frame, but not PS, CED, CAD, CTE, MTE and TEMM.
+ *  - The frame has a copy of ten words of the program.
  *
  * The program runs through nd500_cpu_step(): a word addition that overflows, a handler that is
  * ENTT and RETT, and a change to the frame in between.
@@ -55,6 +57,7 @@ static bool enter_handler(uint32_t status, bool with_table)
     nd500_trap_clear();
     nd500_bus_write8(&m, PROGRAM, NEG_W1);
     nd500_bus_write8(&m, PROGRAM + 1u, NEG_W1);
+    for (uint32_t i = 2u; i < 44u; i++) nd500_bus_write8(&m, PROGRAM + i, (uint8_t)(i - 1u));
     nd500_bus_write32(&m, THA_BASE + 9u * 4u, HANDLER_AT);
     const uint8_t handler[] = { ENTT, 0xCD, 0x7F, 0xCD, 0x7F, RETT };
     for (uint32_t i = 0; i < sizeof handler; i++) nd500_bus_write8(&m, HANDLER_AT + i, handler[i]);
@@ -178,6 +181,34 @@ int main(void)
         CHECK(cpu.OTE1 == 0u, "own traps are off while the handler runs");
     }
     nd500_machine_free(&m);
+
+    for (int kind = 0; kind < 2; kind++) {
+        machine_kind = kind == 0 ? ND500_GENERATION_ND500 : ND500_GENERATION_ND5000;
+        for (int table = 0; table < 2; table++) {
+            printf("=== the rest of the frame, %s, %s ===\n", kind == 0 ? "ND-500" : "ND-5000",
+                   table ? "with a domain information table" : "without a table");
+            CHECK(enter_handler(0u, table != 0), "the handler is entered");
+            CHECK(nd500_bus_read32(&m, FRAME + 112u) == THA_BASE, "THA is in the frame");
+            CHECK(nd500_bus_read32(&m, FRAME + 180u) == ((uint32_t)NEG_W1 << 24 | (uint32_t)NEG_W1 << 16 | 0x0102u),
+                  "the first word of the program");
+            CHECK(nd500_bus_read32(&m, FRAME + 180u + 36u) == 0x23242526u, "the tenth word of the program");
+            /* arg20, 25, 26 and 33 to 38 */
+            static const uint32_t not_loaded[] = { 96u, 116u, 120u, 148u, 152u, 156u, 160u, 164u, 168u };
+            for (uint32_t i = 0; i < sizeof not_loaded / sizeof not_loaded[0]; i++)
+                nd500_bus_write32(&m, FRAME + not_loaded[i], 7u);
+            cpu.THA = 0xFFFFFFFFu;
+            cpu.ST1 |= BIT(29);
+            CHECK(nd500_cpu_step(&cpu) && cpu.PC == PROGRAM + 1u, "RETT goes on after the instruction that trapped");
+            CHECK(cpu.THA == THA_BASE, "THA comes from the frame");
+            CHECK(cpu.PS == 0u && cpu.CED == 0u && cpu.CAD == 0u, "PS, CED and CAD do not");
+            CHECK(cpu.CTE1 == 0u && cpu.CTE2 == 0u && cpu.MTE1 == 0u && cpu.MTE2 == 0u && cpu.TEMM1 == 0u && cpu.TEMM2 == 0u,
+                  "CTE, MTE and TEMM do not");
+            CHECK(((cpu.ST1 & BIT(29)) != 0u) == (kind == 1),
+                  "a programmed trap of the handler is still on in the ND-5000 only");
+            nd500_machine_free(&m);
+        }
+    }
+    machine_kind = ND500_GENERATION_ND500;
 
     printf("\n%d passed, %d failed\n", tests_passed, tests_failed);
     return tests_failed == 0 ? 0 : 1;

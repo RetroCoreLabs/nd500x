@@ -1479,6 +1479,38 @@ void nd500_load_domain_tha(Nd500Cpu* cpu) {
     cpu->THA = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_THA);
 }
 
+uint32_t nd500_trap_table_of_domain(Nd500Cpu* cpu, uint32_t domain) {
+    if (!cpu->machine || !cpu->dit_configured || domain == cpu->CED) return cpu->THA;
+    return ndix_dit_r32(cpu, domain, DIT_OFF_THA);
+}
+
+void nd500_note_trapped_domain(Nd500Cpu* cpu, uint32_t trapped, uint32_t alternative) {
+    if (!cpu->machine || !cpu->dit_configured) return;
+    ndix_dit_w8(cpu, cpu->CED, DIT_OFF_TRAPPED,  (uint8_t)trapped);       /* ND-5000 013141B */
+    ndix_dit_w8(cpu, cpu->CED, DIT_OFF_TRAP_ALT, (uint8_t)alternative);   /* 013142B */
+}
+
+/* The domain number comes from the table, not from the trap frame, so a handler cannot choose the
+ * domain (ND-5000 013452B-013456B). Without a table there is one domain, and its registers stay
+ * (ND-500 011743B, 011744B, 011751B, 011752B). */
+void nd500_return_to_trapped_domain(Nd500Cpu* cpu, uint32_t tha) {
+    if (cpu->machine && cpu->dit_configured) {
+        const uint32_t handling = cpu->CED;
+        cpu->CAD = ndix_dit_r8(cpu, handling, DIT_OFF_TRAP_ALT);
+        cpu->CED = ndix_dit_r8(cpu, handling, DIT_OFF_TRAPPED);
+        if (cpu->CED != handling) {
+            cpu->CTE1 = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_CTE1);
+            cpu->CTE2 = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_CTE2);
+            cpu->MTE1 = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_MTE1);
+            cpu->MTE2 = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_MTE2);
+            cpu->TEMM1 = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_TEMM1);
+            cpu->TEMM2 = ndix_dit_r32(cpu, cpu->CED, DIT_OFF_TEMM2);
+        }
+        ndix_dit_w32(cpu, cpu->CED, DIT_OFF_THA, tha);                    /* 013466B */
+    }
+    cpu->THA = tha;
+}
+
 void nd500_store_domain_limits(Nd500Cpu* cpu) {
     if (!cpu || !cpu->machine || !cpu->DITBASE) return;
     ndix_dit_w32(cpu, cpu->CED, DIT_OFF_TOS, cpu->TOS);

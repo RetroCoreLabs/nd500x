@@ -859,6 +859,9 @@ int main(int argc, char** argv) {
          * while stdin stays on the terminal for guest console input. */
         if (ndix_image) {
             CmdContext bctx = {0};
+            /* NDIX is a system for the ND-5000. nd500_ndix_boot says so too, but the route with a
+             * <kernel>.init does not pass there, and the processor was then an ND-500. */
+            cpu.generation = ND500_GENERATION_ND5000;
             if (nd500x_ndix_autoboot_needed()) {
                 /* No <kernel>.init beside the kernel: do the setup ourselves,
                  * deriving the load addresses from the .pseg/.dseg files. An

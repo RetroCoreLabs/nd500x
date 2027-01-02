@@ -222,36 +222,24 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     uint32_t saved_ST1 = nd500_read_memory_32(cpu, trap_frame_base + 88);
     uint32_t saved_ST2;   /* not from the frame, see step 4 */
 
-    /* PS */
-    uint32_t saved_PS = nd500_read_memory_32(cpu, trap_frame_base + 96);
+    /* Not loaded: PS (arg20), CED and CAD (arg25, arg26), CTE, MTE and TEMM (arg33-38). The ND-500
+     * loads arguments 2 to 30 and puts back its own PS, CED and CAD (011742B-011754B); the ND-5000
+     * steps over them (013373B-013433B). */
 
     /* TOS, LL, HL */
     uint32_t saved_TOS = nd500_read_memory_32(cpu, trap_frame_base + 100);
     uint32_t saved_LL = nd500_read_memory_32(cpu, trap_frame_base + 104);
     uint32_t saved_HL = nd500_read_memory_32(cpu, trap_frame_base + 108);
 
-    /* THA - don't restore, keep current */
-    /* CED, CAD - restore for domain context */
-    uint32_t saved_CED = nd500_read_memory_32(cpu, trap_frame_base + 116);
-    uint32_t saved_CAD = nd500_read_memory_32(cpu, trap_frame_base + 120);
+    /* THA (ND-500 010451B; ND-5000 013431B, 013466B). Norsk Data's test program N500-VERIFY, module
+     * ERBE-ENTT, changes THA in the handler and wants the old one back after RETT. */
+    uint32_t saved_THA = nd500_read_memory_32(cpu, trap_frame_base + 112);
 
     /* OTE1, OTE2 - Per ND-500 manual, OTE should be loaded from DIT, not register block.
      * For now we use the OTE saved by invoke_trap_handler() before ENTT cleared them.
      * This preserves the pre-trap OTE which is the correct behavior. */
     uint32_t saved_OTE1 = was_in_handler ? cpu->trap_saved_OTE1 : cpu->OTE1;
     uint32_t saved_OTE2 = was_in_handler ? cpu->trap_saved_OTE2 : cpu->OTE2;
-
-    /* CTE1, CTE2 */
-    uint32_t saved_CTE1 = nd500_read_memory_32(cpu, trap_frame_base + 148);
-    uint32_t saved_CTE2 = nd500_read_memory_32(cpu, trap_frame_base + 152);
-
-    /* MTE1, MTE2 */
-    uint32_t saved_MTE1 = nd500_read_memory_32(cpu, trap_frame_base + 156);
-    uint32_t saved_MTE2 = nd500_read_memory_32(cpu, trap_frame_base + 160);
-
-    /* TEMM1, TEMM2 */
-    uint32_t saved_TEMM1 = nd500_read_memory_32(cpu, trap_frame_base + 164);
-    uint32_t saved_TEMM2 = nd500_read_memory_32(cpu, trap_frame_base + 168);
 
     /* ========================================================================
      * Step 4: which status bits a handler may change
@@ -313,13 +301,12 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
     if ((saved_ST1 & ND500_FLAG_PSD) != 0u && (cpu->ST1 & ND500_FLAG_PSD) == 0u) {
         cpu->solo_start_icount = cpu->instruction_count;   /* the SOLO region is open again */
     }
-    /* A programmed trap that was given to this process while it was in the handler stays on
-     * (ND-5000 014432B-014467B). */
-    cpu->ST1 = saved_ST1 | (cpu->ST1 & (uint32_t)TRAP_PRT);
+    /* In the ND-5000 a programmed trap that was given to this process while it was in the handler
+     * stays on (014432B-014467B). The ND-500 takes nothing from the status of the handler
+     * (011770B-012012B); ERBE-ENTT has a table for each of the two. */
+    const uint32_t given_meanwhile = cpu->generation == ND500_GENERATION_ND500 ? 0u : cpu->ST1 & (uint32_t)TRAP_PRT;
+    cpu->ST1 = saved_ST1 | given_meanwhile;
     cpu->ST2 = saved_ST2;
-
-    /* Process segment */
-    cpu->PS = saved_PS;
 
     /* Stack registers */
     cpu->TOS = saved_TOS;
@@ -331,21 +318,12 @@ void nd500_instr_Rett(Nd500Cpu* cpu, const Nd500FetchedInstruction* fi) {
      * mother's table then said for ever that she was in a handler. */
     nd500_set_in_trap_handler(cpu, false);
 
-    /* Domain registers */
-    const uint32_t handler_CED = cpu->CED;
-    cpu->CED = saved_CED;
-    cpu->CAD = saved_CAD;
-    if (cpu->CED != handler_CED) nd500_load_domain_tha(cpu);
+    /* Domain registers and THA */
+    nd500_return_to_trapped_domain(cpu, saved_THA);
 
-    /* Trap enable registers */
+    /* Own trap enable registers */
     cpu->OTE1 = saved_OTE1;
     cpu->OTE2 = saved_OTE2;
-    cpu->CTE1 = saved_CTE1;
-    cpu->CTE2 = saved_CTE2;
-    cpu->MTE1 = saved_MTE1;
-    cpu->MTE2 = saved_MTE2;
-    cpu->TEMM1 = saved_TEMM1;
-    cpu->TEMM2 = saved_TEMM2;
 
     /* BPT, DR, STO and STU that are enabled do not trap again: the instruction that finds them
      * sets them (ND-500 012001B-012024B, constant 3204000000B). The trace conditions do not come
